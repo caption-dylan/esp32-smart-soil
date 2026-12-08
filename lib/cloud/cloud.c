@@ -254,18 +254,19 @@ static void send_hello(void)
 static int send_config_report(void)
 {
     irrigation_state_t st=irrigation_get_state();
-    float span=(float)(storage_settings()->dry_raw-storage_settings()->wet_raw);
-    if(span<20.0f)return 0;
-    float threshold=((float)storage_settings()->dry_raw-(float)st.threshold_raw)*100.0f/span;
-    float hysteresis=(float)st.hysteresis_raw*100.0f/span;
-    if(threshold<0)threshold=0;if(threshold>95)threshold=95;
-    if(hysteresis<0)hysteresis=0;if(hysteresis>100)hysteresis=100;
-    char payload[400];
-    snprintf(payload,sizeof(payload),
-        "{\"deviceId\":\"%s\",\"autoMode\":%s,\"moistureThreshold\":%.1f,\"moistureHysteresis\":%.1f,\"maxPumpDurationSeconds\":%u,\"pumpCooldownSeconds\":%u,\"reportIntervalSeconds\":%u,\"dryRaw\":%u,\"wetRaw\":%u,\"version\":%u}",
-        storage_settings()->device_id,st.auto_mode?"true":"false",threshold,hysteresis,st.max_runtime_seconds,st.cooldown_seconds,
-        storage_settings()->report_interval_seconds,storage_settings()->dry_raw,storage_settings()->wet_raw,storage_settings()->config_version);
-    return send_message("CONFIG_REPORT",payload);
+    uint16_t dry=storage_settings()->dry_raw,wet=storage_settings()->wet_raw;
+    uint16_t span=(uint16_t)(dry-wet);if(span<20U)return 0;
+    uint32_t threshold_tenths=((uint32_t)(dry-st.threshold_raw)*1000U+span/2U)/span;
+    uint32_t hysteresis_tenths=((uint32_t)st.hysteresis_raw*1000U+span/2U)/span;
+    char payload[480];
+    int n=snprintf(payload,sizeof(payload),
+        "{\"deviceId\":\"%s\",\"autoMode\":%s,\"moistureThreshold\":%lu.%lu,\"moistureHysteresis\":%lu.%lu,\"maxPumpDurationSeconds\":%u,\"pumpCooldownSeconds\":%u,\"reportIntervalSeconds\":%u,\"dryRaw\":%u,\"wetRaw\":%u,\"version\":%u}",
+        storage_settings()->device_id,st.auto_mode?"true":"false",
+        (unsigned long)(threshold_tenths/10U),(unsigned long)(threshold_tenths%10U),
+        (unsigned long)(hysteresis_tenths/10U),(unsigned long)(hysteresis_tenths%10U),
+        st.max_runtime_seconds,st.cooldown_seconds,storage_settings()->report_interval_seconds,
+        dry,wet,storage_settings()->config_version);
+    return n>0&&(size_t)n<sizeof(payload)&&send_message("CONFIG_REPORT",payload);
 }
 static int send_heartbeat(void){return send_message("HEARTBEAT","{}");}
 static int send_state_report(void){return report_state("STATE_REPORT");}
