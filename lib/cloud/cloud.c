@@ -30,6 +30,13 @@
 #ifndef SMART_SOIL_FIRMWARE_VERSION
 #define SMART_SOIL_FIRMWARE_VERSION "0.3.0"
 #endif
+#if PUMP_ENABLED
+#define CLOUD_PUMP_WRITABLE "true"
+#define CLOUD_AUTO_WRITABLE "true"
+#else
+#define CLOUD_PUMP_WRITABLE "false"
+#define CLOUD_AUTO_WRITABLE "false"
+#endif
 
 #define CLOUD_CA_FLASH_SECTOR 0x3F7U
 #define CLOUD_TLS_BUFFER_SIZE 4096U
@@ -320,8 +327,8 @@ static void send_registration(void)
     char proof[65];crypto_hex_encode(mac,sizeof(mac),proof);
     char body[1000];
     int b=snprintf(body,sizeof(body),
-        "{\"hardwareId\":\"%s\",\"model\":\"NodeMCU V2 ESP8266\",\"type\":\"SMART_IRRIGATION\",\"firmwareVersion\":\"%s\",\"protocolVersion\":1,\"sessionId\":\"%s\",\"claimToken\":\"%s\",\"registrationProof\":\"%s\",\"capabilities\":[{\"key\":\"pump\",\"type\":\"Boolean\",\"readable\":true,\"writable\":true},{\"key\":\"soilMoisture\",\"type\":\"Percentage\",\"readable\":true,\"writable\":false,\"unit\":\"%%\"},{\"key\":\"autoMode\",\"type\":\"Boolean\",\"readable\":true,\"writable\":true},{\"key\":\"moistureThreshold\",\"type\":\"Percentage\",\"readable\":true,\"writable\":true,\"unit\":\"%\"}]}",
-        cfg->device_id,SMART_SOIL_FIRMWARE_VERSION,cfg->session_id,cfg->claim_token,proof);
+        "{\"hardwareId\":\"%s\",\"model\":\"NodeMCU V2 ESP8266\",\"type\":\"SMART_IRRIGATION\",\"firmwareVersion\":\"%s\",\"protocolVersion\":1,\"sessionId\":\"%s\",\"claimToken\":\"%s\",\"registrationProof\":\"%s\",\"capabilities\":[{\"key\":\"pump\",\"type\":\"Boolean\",\"readable\":true,\"writable\":%s},{\"key\":\"soilMoisture\",\"type\":\"Percentage\",\"readable\":true,\"writable\":false,\"unit\":\"%%\"},{\"key\":\"autoMode\",\"type\":\"Boolean\",\"readable\":true,\"writable\":%s},{\"key\":\"moistureThreshold\",\"type\":\"Percentage\",\"readable\":true,\"writable\":true,\"unit\":\"%%\"}]}",
+        cfg->device_id,SMART_SOIL_FIRMWARE_VERSION,cfg->session_id,cfg->claim_token,proof,CLOUD_PUMP_WRITABLE,CLOUD_AUTO_WRITABLE);
     if(b<=0||(size_t)b>=sizeof(body)){cloud_phase=CLOUD_FAILED;return;}
     char host_header[80];if(cfg->cloud_port==443)strncpy(host_header,cfg->cloud_host,sizeof(host_header)-1);else snprintf(host_header,sizeof(host_header),"%s:%u",cfg->cloud_host,cfg->cloud_port);
     int n=snprintf(cloud_tx,sizeof(cloud_tx),
@@ -418,7 +425,7 @@ static void process_command(const char *json,const json_token_t *tokens,int coun
         }
         if(expected!=(int)cfg->config_version||version!=expected+1||dry<=wet||dry>1023||wet<0||
            threshold<0||threshold>95||hysteresis<0||threshold+hysteresis>100||
-           max_runtime<1||max_runtime>30||cooldown<30||cooldown>86400||report<2||report>300||
+           max_runtime<1||max_runtime>30||cooldown<30||cooldown>3600||report<2||report>300||
            (auto_mode&&hysteresis<=0)){
             persist_command_status(command_id,"FAILED","CONFIG_VERSION_OR_SAFETY");send_ack(command_id,"FAILED","CONFIG_VERSION_OR_SAFETY");return;
         }
