@@ -118,5 +118,5 @@ static void app_start(void)
  */
 void user_init(void)
 {
-    system_init_done_cb(app_start);
+    app_start();
 }
