@@ -348,17 +348,17 @@ static void handle_registration_response(const char *body,size_t length)
 {
     char json[1200];if(length>=sizeof(json)){cloud_fail();return;}
     memcpy(json,body,length);json[length]='\0';json_token_t tokens[64];int count=json_parse(json,tokens,64);
-    if(count<1){cloud_phase=CLOUD_FAILED;return;}
+    if(count<1){cloud_fail();return;}
     int data=json_object_get(json,tokens,count,0,"data");
     char device_id[DEVICE_ID_CAPACITY],device_token[CLOUD_TOKEN_CAPACITY],ws_url[160];
     if(data<0||!copy_json_string(json,tokens,count,data,"deviceId",device_id,sizeof(device_id))||
        !copy_json_string(json,tokens,count,data,"deviceToken",device_token,sizeof(device_token))||
-       !copy_json_string(json,tokens,count,data,"wsUrl",ws_url,sizeof(ws_url))){cloud_phase=CLOUD_FAILED;return;}
+       !copy_json_string(json,tokens,count,data,"wsUrl",ws_url,sizeof(ws_url))){cloud_fail();return;}
     app_settings_t *cfg=storage_settings();
     strncpy(cfg->device_id,device_id,sizeof(cfg->device_id)-1);
     strncpy(cfg->device_token,device_token,sizeof(cfg->device_token)-1);
     cfg->session_id[0]='\0';cfg->claim_token[0]='\0';cfg->cloud_enabled=1;
-    if(!storage_save()){cloud_phase=CLOUD_FAILED;return;}
+    if(!storage_save()){cloud_fail();return;}
     int stamp=json_object_get(json,tokens,count,0,"timestamp");
     if(stamp>=0){char timestamp[40];if(json_token_copy(json,&tokens[stamp],timestamp,sizeof(timestamp)))set_server_time(parse_iso_epoch(timestamp));}
     begin_websocket_handshake();
@@ -366,7 +366,7 @@ static void handle_registration_response(const char *body,size_t length)
 static void handle_websocket_upgrade(const char *headers)
 {
     char value[64],date[64];
-    if(!http_header(headers,"Sec-WebSocket-Accept",value,sizeof(value))||strcmp(value,websocket_accept)!=0){cloud_phase=CLOUD_FAILED;return;}
+    if(!http_header(headers,"Sec-WebSocket-Accept",value,sizeof(value))||strcmp(value,websocket_accept)!=0){cloud_fail();return;}
     if(http_header(headers,"Date",date,sizeof(date))){
         static const char *months[]={"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
         char weekday[4],month_name[4],zone[4];int day=0,year=0,hour=0,minute=0,second=0,month=0;
@@ -496,11 +496,11 @@ static void process_ws_frames(void)
 static void cloud_receive_cb(void *arg,char *data,unsigned short length)
 {
     (void)arg;
-    if(cloud_rx_length+length>=sizeof(cloud_rx)){cloud_phase=CLOUD_FAILED;cloud_connected=0;return;}
+    if(cloud_rx_length+length>=sizeof(cloud_rx)){cloud_fail();return;}
     memcpy(cloud_rx+cloud_rx_length,data,length);cloud_rx_length+=length;cloud_rx[cloud_rx_length]='\0';
     if(cloud_phase==CLOUD_HTTP_REGISTER||cloud_phase==CLOUD_HTTP_WEBSOCKET){
         size_t total=0,body_length=0;int status=0;const char *body=NULL;int parsed=parse_http_message(&total,&status,&body,&body_length);
-        if(parsed<0){cloud_phase=CLOUD_FAILED;return;}
+        if(parsed<0){cloud_fail();return;}
         if(parsed==0)return;
         if(cloud_phase==CLOUD_HTTP_REGISTER){
             if(status!=201||body_length>=sizeof(registration_body)){printf("Cloud registration HTTP %d\r\n",status);cloud_fail();return;}
@@ -594,6 +594,11 @@ int cloud_init(void)
     if(!outbound_queue||!inbound_queue)return 0;
     uint8_t random[16];if(os_get_random(random,sizeof(random))==0)crypto_hex_encode(random,sizeof(random),boot_id);
     else snprintf(boot_id,sizeof(boot_id),"boot-%08X",(unsigned)system_get_chip_id());
+    if(strcmp(cfg->last_command_status,"EXECUTING")==0){
+        strncpy(cfg->last_command_status,"FAILED",sizeof(cfg->last_command_status)-1);
+        strncpy(cfg->last_command_error,"DEVICE_RESTARTED",sizeof(cfg->last_command_error)-1);
+        (void)storage_save();
+    }
     return 1;
 }
 int cloud_start_provision(const char *server_url,const char *session_id,const char *claim_token)
@@ -605,7 +610,8 @@ int cloud_start_provision(const char *server_url,const char *session_id,const ch
         if(cloud_connected){cloud_paused=0;return 1;}
         cloud_paused=0;cloud_start_requested=1;return 1;
     }
-    if(!session_id||!claim_token||strlen(session_id)>=sizeof(cfg->session_id)||strlen(claim_token)>=sizeof(cfg->claim_token))return 0;
+    if(!session_id||!claim_token||!valid_command_id(session_id)||!valid_command_id(claim_token)||
+       strlen(session_id)>=sizeof(cfg->session_id)||strlen(claim_token)>=sizeof(cfg->claim_token))return 0;
     strncpy(cfg->cloud_host,host,sizeof(cfg->cloud_host)-1);cfg->cloud_port=port;
     strncpy(cfg->cloud_path,"/api/v1/ws/device",sizeof(cfg->cloud_path)-1);
     strncpy(cfg->session_id,session_id,sizeof(cfg->session_id)-1);
