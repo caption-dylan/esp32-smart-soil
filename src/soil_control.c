@@ -1,0 +1,102 @@
+#include "soil_control.h"
+#include "config.h"
+#include <string.h>
+
+static uint32_t elapsed(uint32_t now, uint32_t then) { return now - then; }
+
+void soil_control_init(soil_control_t *s, uint32_t now)
+{
+    memset(s, 0, sizeof(*s));
+    s->config.version = 1;
+    s->config.dry_raw = SOIL_DRY_RAW;
+    s->config.wet_raw = SOIL_WET_RAW;
+    s->config.threshold = 30;
+    s->config.hysteresis = 10;
+    s->config.max_seconds = 10;
+    s->config.cooldown_seconds = 60;
+    s->config.report_seconds = 5;
+    s->stopped_ms = now;
+}
+
+bool soil_config_valid(const soil_config_t *c)
+{
+    return c && c->version > 0 && c->dry_raw <= 1023 &&
+        c->wet_raw <= 1023 && c->dry_raw >= c->wet_raw + 20 &&
+        c->threshold <= 95 && c->hysteresis >= 1 &&
+        c->threshold + c->hysteresis <= 100 &&
+        c->max_seconds >= 1 && c->max_seconds <= 30 &&
+        c->cooldown_seconds >= 30 && c->cooldown_seconds <= 86400 &&
+        c->report_seconds >= 2 && c->report_seconds <= 300 &&
+        (!c->auto_mode || c->calibrated);
+}
+
+void soil_control_stop(soil_control_t *s, uint32_t now)
+{
+    if (s->running) s->stopped_ms = now;
+    s->running = false;
+    s->manual = false;
+    s->duration_ms = 0;
+}
+
+bool soil_control_configure(soil_control_t *s, const soil_config_t *c, uint32_t now)
+{
+    if (!soil_config_valid(c) || c->version != s->config.version + 1) return false;
+    soil_control_stop(s, now);
+    s->config = *c;
+    s->requested = false;
+    s->healthy = false; /* Require a new sample under the new calibration. */
+    return true;
+}
+
+static bool can_start(const soil_control_t *s, uint32_t now)
+{
+    return PUMP_ENABLED && s->healthy && !s->running &&
+        elapsed(now, s->stopped_ms) >= s->config.cooldown_seconds * 1000U;
+}
+
+static void start(soil_control_t *s, uint32_t seconds, bool manual, uint32_t now)
+{
+    s->started_ms = now;
+    s->duration_ms = seconds * 1000U;
+    s->manual = manual;
+    s->running = true;
+}
+
+bool soil_control_manual(soil_control_t *s, bool enabled, uint32_t seconds, uint32_t now)
+{
+    if (!enabled) {
+        soil_control_stop(s, now);
+        s->stopped_ms = now; /* Prevent immediate automatic restart. */
+        return true;
+    }
+    if (!can_start(s, now) || seconds < 1 || seconds > s->config.max_seconds) return false;
+    start(s, seconds, true, now);
+    return true;
+}
+
+void soil_control_tick(soil_control_t *s, uint32_t now)
+{
+    if (s->running && (!s->healthy || elapsed(now, s->started_ms) >= s->duration_ms ||
+        elapsed(now, s->started_ms) >= 30000U)) soil_control_stop(s, now);
+}
+
+void soil_control_sample(soil_control_t *s, bool healthy, uint16_t raw, uint32_t now)
+{
+    s->healthy = healthy && raw <= 1023;
+    if (!s->healthy) {
+        s->requested = false;
+        soil_control_stop(s, now);
+        return;
+    }
+    s->raw = raw;
+    if (raw >= s->config.dry_raw) s->moisture = 0;
+    else if (raw <= s->config.wet_raw) s->moisture = 100;
+    else s->moisture = (uint8_t)((s->config.dry_raw - raw) * 100U /
+                                      (s->config.dry_raw - s->config.wet_raw));
+    if (s->moisture <= s->config.threshold) s->requested = true;
+    else if (s->moisture >= s->config.threshold + s->config.hysteresis) s->requested = false;
+    soil_control_tick(s, now);
+    if (!s->config.auto_mode || !s->requested) {
+        if (s->running && !s->manual) soil_control_stop(s, now);
+    } else if (can_start(s, now)) start(s, s->config.max_seconds, false, now);
+}
