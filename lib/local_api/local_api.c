@@ -16,12 +16,6 @@
 #include <strings.h>
 #include <stdlib.h>
 
-#if defined(__has_include)
-#  if __has_include("device_secrets.h")
-#    include "device_secrets.h"
-#  endif
-#endif
-
 #ifndef SMART_SOIL_DEVICE_SECRET_HEX
 #define SMART_SOIL_DEVICE_SECRET_HEX ""
 #endif
