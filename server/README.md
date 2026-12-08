@@ -69,4 +69,4 @@ Terminate TLS at Caddy or an equivalent trusted reverse proxy. See deploy/Caddyf
 - The current service stores latest sensor state and minute-bucket moisture history, retained for 30 days. Other metric history is not yet implemented.
 - Existing firmware does not yet implement networking or independent safe pump state machine. Never assume cloud checks alone provide hardware safety. Test on a disconnected pump or simulated device first.
 
-See ../protocol/stage-3.md for exact payloads, endpoint inventory and device message format.
+See [protocol/stage-3.md](../protocol/stage-3.md) for exact payloads, endpoint inventory and device message format.
