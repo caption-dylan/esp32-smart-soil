@@ -166,7 +166,7 @@ bool device_local_handle(device_tls_t *tls,bool ap,const char *registration_erro
     if(!raw||!b){free(raw);free(b);return error(tls,503,"STORAGE_ERROR");}
     bool ok=false;cJSON *body=NULL;
     if(!device_http_body(tls,&h,raw,HTTP_LIMIT+1,false)){ok=error(tls,400,"INVALID_ARGUMENT");goto done;}
-    if(raw[0]){body=cJSON_ParseWithOpts(raw,NULL,1);if(!body){ok=error(tls,400,"INVALID_ARGUMENT");goto done;}}
+    if(raw[0]){body=device_json_parse(raw);if(!body){ok=error(tls,400,"INVALID_ARGUMENT");goto done;}}
     if(!device_runtime_binding(b)||b->revoked){ok=error(tls,503,"STORAGE_ERROR");goto done;}
     bool bound=b->device_id[0]!=0;
     if(method(&h,"GET","/local/v1/info")){
