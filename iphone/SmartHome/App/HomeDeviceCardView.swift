@@ -74,6 +74,7 @@ struct HomeDeviceCardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(HomePressStyle())
+            .accessibilityIdentifier("deviceCard." + card.id)
             .accessibilityHint("打开设备概览")
             .accessibilityAddTraits(selected ? .isSelected : [])
             if card.device.supports("pump", writable: true) {
@@ -93,6 +94,7 @@ struct HomeDeviceCardView: View {
                 .tint(stopping ? palette.danger : palette.accent)
                 .disabled(busy || refreshing || !(stopping || startAllowed))
                 .accessibilityLabel(stopping ? "停止 \(card.device.name) 浇水" : "为 \(card.device.name) 浇水")
+                .accessibilityIdentifier("water." + card.id)
                 if let feedbackText {
                     Text(feedbackText).font(.caption)
                         .foregroundStyle(feedback == .uncertain || feedback == .rejected ? palette.warning : palette.secondary)
