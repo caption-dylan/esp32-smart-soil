@@ -73,17 +73,16 @@ bool device_mdns_start(uint32_t station_ip)
     snprintf(host,sizeof host,"smartsoil-%06lx.local",(unsigned long)system_get_chip_id());
     snprintf(instance,sizeof instance,"SmartSoil-%06lx.%s",(unsigned long)system_get_chip_id(),service);
     fd=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);if(fd<0)return false;
-    int reuse=1;unsigned char ttl=255;unsigned long nonblock=1;
+    unsigned char ttl=255;unsigned long nonblock=1;
     struct sockaddr_in addr;memset(&addr,0,sizeof addr);addr.sin_family=AF_INET;addr.sin_port=htons(DNS_PORT);addr.sin_addr.s_addr=INADDR_ANY;
     memset(&multicast,0,sizeof multicast);multicast.sin_family=AF_INET;multicast.sin_port=htons(DNS_PORT);multicast.sin_addr.s_addr=inet_addr("224.0.0.251");
     struct ip_mreq membership;memset(&membership,0,sizeof membership);membership.imr_multiaddr.s_addr=multicast.sin_addr.s_addr;membership.imr_interface.s_addr=station_ip;
     struct in_addr iface;iface.s_addr=station_ip;
-    if(setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof reuse)<0||
-       bind(fd,(struct sockaddr*)&addr,sizeof addr)<0||
+    if(bind(fd,(struct sockaddr*)&addr,sizeof addr)<0||
        setsockopt(fd,IPPROTO_IP,IP_ADD_MEMBERSHIP,&membership,sizeof membership)<0||
-       setsockopt(fd,IPPROTO_IP,IP_MULTICAST_IF,&iface,sizeof iface)<0||
-       setsockopt(fd,IPPROTO_IP,IP_MULTICAST_TTL,&ttl,sizeof ttl)<0||
        ioctlsocket(fd,FIONBIO,&nonblock)<0){device_mdns_stop();return false;}
+    (void)setsockopt(fd,IPPROTO_IP,IP_MULTICAST_IF,&iface,sizeof iface);
+    (void)setsockopt(fd,IPPROTO_IP,IP_MULTICAST_TTL,&ttl,sizeof ttl);
     ip=station_ip;announce();return true;
 }
 void device_mdns_poll(void)
