@@ -3,3 +3,10 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+
+# Device secrets and provisioning material
+/include/device_secrets.h
+/server/enrollment.json
+/server/device-private.json
+/server/data/
+/server/*.sqlite*
