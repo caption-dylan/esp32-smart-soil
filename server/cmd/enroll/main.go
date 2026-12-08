@@ -9,11 +9,15 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strings"
 
 	"github.com/caption-dylan/esp32-smart-soil/server/internal/model"
 )
 
+func validHardwareID(id string)bool{
+	if id==""||len(id)>128{return false}
+	for _,c:=range id{if !(c>='a'&&c<='z'||c>='A'&&c<='Z'||c>='0'&&c<='9'||c=='-'||c=='_'){return false}}
+	return true
+}
 func writeNew(path string,v any){
 	b,e:=json.MarshalIndent(v,"","  ");if e!=nil{log.Fatal(e)}
 	writeTextNew(path,append(b,'\n'))
@@ -28,7 +32,7 @@ func main(){
 	device:=flag.String("device","device-private.json","Private provisioning material")
 	header:=flag.String("header","../include/device_secrets.h","Generated private ESP8266 firmware secret header")
 	flag.Parse()
-	if *id==""||len(*id)>128||strings.Trim(*id,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")!=""{log.Fatal("invalid hardware ID")}
+	if !validHardwareID(*id){log.Fatal("invalid hardware ID")}
 	var secret,ownership [32]byte
 	if _,e:=rand.Read(secret[:]);e!=nil{log.Fatal(e)}
 	if _,e:=rand.Read(ownership[:]);e!=nil{log.Fatal(e)}
