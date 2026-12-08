@@ -8,3 +8,6 @@
 *.sqlite3-shm
 .env
 enrollment.json
+
+*-private.json
+device-private.json
