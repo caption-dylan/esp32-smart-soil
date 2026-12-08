@@ -7,6 +7,7 @@
 #include "sha1.h"
 #include "jsmn.h"
 #include "esp_common.h"
+#include "user_interface.h"
 #include "espconn.h"
 #include "osapi.h"
 #include "freertos/FreeRTOS.h"
