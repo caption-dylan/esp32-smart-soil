@@ -16,6 +16,7 @@
 #include "lwip/ip_addr.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
 
 #if defined(__has_include)
@@ -89,6 +90,11 @@ static char boot_id[33];
 static int64_t server_epoch_base;
 static uint32_t server_uptime_base;
 static uint8_t server_time_synced;
+static uint8_t tls_ready_pending;
+static uint8_t registration_response_pending;
+static uint8_t initial_reports_pending;
+static char registration_body[1200];
+static uint16_t registration_body_length;
 static irrigation_command_result_t queued_result;
 static uint8_t result_queued;
 
@@ -513,8 +519,7 @@ static void cloud_sent_cb(void *arg){(void)arg;cloud_tx_pending=0;}
 static void cloud_connect_cb(void *arg)
 {
     (void)arg;cloud_connection_live=1;cloud_tx_pending=0;cloud_rx_length=0;cloud_rx[0]='\0';
-    if(storage_settings()->device_token[0])begin_websocket_handshake();
-    else send_registration();
+    cloud_phase=CLOUD_TLS;tls_ready_pending=1;
 }
 static void cloud_fail(void)
 {
