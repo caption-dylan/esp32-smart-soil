@@ -20,7 +20,7 @@ func parseParams(b json.RawMessage,v any){
 	if string(b)=="null"||dec.Decode(v)!=nil{invalid("Invalid command parameters")}
 }
 func validateConfig(v model.DeviceConfig){
-	if v.MoistureThreshold<0||v.MoistureThreshold>95||v.MoistureHysteresis<0||v.MoistureThreshold+v.MoistureHysteresis>100||v.MaxPumpDurationSeconds<1||v.MaxPumpDurationSeconds>30||v.PumpCooldownSeconds<30||v.PumpCooldownSeconds>3600||v.ReportIntervalSeconds<2||v.ReportIntervalSeconds>300{invalid("Configuration outside safety bounds")}
+	if v.MoistureThreshold<0||v.MoistureThreshold>95||v.MoistureHysteresis<0||v.MoistureHysteresis>v.MoistureThreshold||v.MaxPumpDurationSeconds<1||v.MaxPumpDurationSeconds>30||v.PumpCooldownSeconds<30||v.PumpCooldownSeconds>3600||v.ReportIntervalSeconds<2||v.ReportIntervalSeconds>300{invalid("Configuration outside safety bounds")}
 	if (v.DryRaw==nil)!=(v.WetRaw==nil){invalid("Both calibration values required")}
 	if v.DryRaw!=nil&&(*v.DryRaw>1023||*v.WetRaw<0||*v.DryRaw-*v.WetRaw<20){invalid("Invalid calibration range")}
 	if v.AutoMode&&(v.DryRaw==nil||v.MoistureHysteresis<=0){fail(422,"SAFETY_LIMIT_REACHED","Calibration and non-zero hysteresis are required before enabling automation")}
