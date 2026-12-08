@@ -455,8 +455,8 @@ static void process_command(const char *json,const json_token_t *tokens,int coun
 }
 static void process_ws_message(const char *payload,size_t length)
 {
-    char json[CLOUD_RX_CAPACITY];if(length>=sizeof(json))return;
-    memcpy(json,payload,length);json[length]='\0';json_token_t tokens[128];int count=json_parse(json,tokens,128);if(count<1)return;
+    char json[CLOUD_MAX_FRAME+1U];if(length>=sizeof(json))return;
+    memcpy(json,payload,length);json[length]='\0';json_token_t tokens[96];int count=json_parse(json,tokens,96);if(count<1)return;
     char type[32];if(!copy_json_string(json,tokens,count,0,"type",type,sizeof(type)))return;
     int data=json_object_get(json,tokens,count,0,"payload");
     if(strcmp(type,"HEARTBEAT_ACK")==0){
