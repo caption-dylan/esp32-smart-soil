@@ -1,7 +1,6 @@
 #include "wifi_manager.h"
 #include "storage.h"
 #include "esp_common.h"
-#include "user_interface.h"
 #include "osapi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
