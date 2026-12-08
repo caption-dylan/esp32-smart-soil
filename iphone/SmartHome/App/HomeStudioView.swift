@@ -288,9 +288,13 @@ private struct HomeOverview: View {
     private var summary: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("家庭概况").font(.headline).foregroundStyle(palette.primary).accessibilityAddTraits(.isHeader)
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 18) { summaryItems }
+            if dynamicType.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 12) { summaryItems }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 18) { summaryItems }
+                    VStack(alignment: .leading, spacing: 12) { summaryItems }
+                }
             }
         }
         .padding(16)
