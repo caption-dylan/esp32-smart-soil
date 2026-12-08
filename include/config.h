@@ -12,13 +12,19 @@
 
 /* 水泵控制阈值 */
 #define SOIL_PUMP_THRESHOLD   500U
+#define SOIL_HYSTERESIS_RAW     0U
+
+/* 安全控制默认值：尚未通过实物验收前禁止驱动水泵 */
+#define AUTO_MODE_DEFAULT       0U
+#define PUMP_MAX_RUNTIME_SECONDS 10U
+#define PUMP_COOLDOWN_SECONDS   60U
 
 /* 水泵控制引脚 */
 #define PUMP_IA_PIN             5U
 #define PUMP_IB_PIN             4U
 
 /* 水泵开关：0 禁用，1 启用 */
-#define PUMP_ENABLED            1
+#define PUMP_ENABLED            0
 
 /* SG90 舵机参数，暂时保留 */
 #define SG90_PIN               14U
