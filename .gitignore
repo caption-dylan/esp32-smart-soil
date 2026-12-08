@@ -10,3 +10,6 @@
 /server/device-private.json
 /server/data/
 /server/*.sqlite*
+
+# Stage 3B TLS certificate image
+/esp_ca_cert.bin
