@@ -1,0 +1,320 @@
+import SwiftUI
+import SmartHomeCore
+
+enum StudioSection: String, CaseIterable, Identifiable {
+    case home, devices, settings
+    var id: Self { self }
+    var title: String {
+        switch self { case .home: return "家庭"; case .devices: return "设备"; case .settings: return "设置" }
+    }
+    var symbol: String {
+        switch self { case .home: return "house"; case .devices: return "square.grid.2x2"; case .settings: return "gearshape" }
+    }
+}
+
+struct HomeStudioRoot: View {
+    let model: HomeStudioModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var section: StudioSection = .home
+    @State private var selectedID: String?
+    @State private var phonePath: [String] = []
+    @State private var showingAdd = false
+    @State private var pendingWater: String?
+    @State private var showingCreateHome = false
+    @State private var newHomeName = ""
+
+    private var palette: HomePalette { HomePalette(scheme: scheme, contrast: contrast) }
+    private var regular: Bool { sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad }
+    private var selectedCard: HomeDeviceCard? {
+        guard let selectedID, let card = model.card(selectedID), card.device.homeId == model.selectedHomeID else { return nil }
+        return card
+    }
+    var body: some View {
+        Group {
+            if regular { tablet }
+            else { phone }
+        }
+        .tint(palette.accent)
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await model.load()
+            // Demo refreshes only while visible. Live WSS reconciliation is a later stage.
+            guard model.isDemo else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                if Task.isCancelled { return }
+                await model.load()
+            }
+        }
+        .onChange(of: model.selectedHomeID) { _, _ in selectedID = nil; phonePath = [] }
+        .sheet(isPresented: $showingAdd) {
+            NavigationStack {
+                ContentUnavailableView("添加设备", systemImage: "plus.circle",
+                                       description: Text("配对与 Wi-Fi 设置将在阶段 4D 开放。当前不会连接真实设备。"))
+                    .navigationTitle("添加设备")
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showingAdd = false } } }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .alert("创建家庭", isPresented: $showingCreateHome) {
+            TextField("家庭名称", text: $newHomeName)
+            Button("取消", role: .cancel) {}
+            Button("创建") {
+                let name = newHomeName
+                Task { await model.createDemoHome(name: name) }
+            }.disabled(newHomeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: { Text("当前为演示模式，不会创建远端家庭。") }
+        .confirmationDialog("开始浇水？", isPresented: Binding(get: { pendingWater != nil }, set: { if !$0 { pendingWater = nil } }), titleVisibility: .visible) {
+            if let id = pendingWater, let card = model.card(id), let config = card.appliedConfig {
+                let seconds = min(5, config.maxPumpDurationSeconds)
+                Button("浇水 \(seconds) 秒") {
+                    pendingWater = nil
+                    Task { await model.water(deviceID: id, enabled: true, duration: seconds) }
+                }
+            }
+            Button("取消", role: .cancel) { pendingWater = nil }
+        } message: {
+            Text("仅发送一次限时浇水指令，设备负责安全停止。")
+        }
+    }
+    private var phone: some View {
+        TabView(selection: $section) {
+            NavigationStack(path: $phonePath) {
+                overview(grouped: true)
+                    .navigationDestination(for: String.self) { id in
+                        previewDetail(id)
+                    }
+            }
+            .tabItem { Label(StudioSection.home.title, systemImage: StudioSection.home.symbol) }
+            .tag(StudioSection.home)
+            NavigationStack {
+                overview(grouped: false)
+                    .navigationDestination(for: String.self) { id in previewDetail(id) }
+            }
+            .tabItem { Label(StudioSection.devices.title, systemImage: StudioSection.devices.symbol) }
+            .tag(StudioSection.devices)
+            NavigationStack { settingsPlaceholder }
+                .tabItem { Label(StudioSection.settings.title, systemImage: StudioSection.settings.symbol) }
+                .tag(StudioSection.settings)
+        }
+    }
+    private var tablet: some View {
+        NavigationSplitView {
+            List(selection: Binding<StudioSection?>(get: { section }, set: { value in
+                if let value { section = value; selectedID = nil }
+            })) {
+                Section("智能家居") {
+                    ForEach(StudioSection.allCases) { item in
+                        Label(item.title, systemImage: item.symbol).tag(item)
+                    }
+                }
+                if !model.homes.isEmpty {
+                    Section("我的家庭") {
+                        ForEach(model.homes) { home in
+                            Button {
+                                model.selectHome(home.id); section = .home
+                            } label: {
+                                Label(home.name, systemImage: model.selectedHomeID == home.id ? "checkmark.circle.fill" : "house")
+                                    .frame(minHeight: 44)
+                            }.accessibilityAddTraits(model.selectedHomeID == home.id ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .navigationTitle("Smart Home")
+            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 300)
+        } content: {
+            if section == .settings { settingsPlaceholder }
+            else { overview(grouped: section == .home) }
+        } detail: {
+            if section != .settings, let card = selectedCard { previewDetail(card.id) }
+            else {
+                ContentUnavailableView("选择设备", systemImage: "leaf", description: Text("从家庭或设备列表选择一个设备查看概览。"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(palette.background)
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+    private func overview(grouped: Bool) -> some View {
+        HomeOverview(model: model, palette: palette, grouped: grouped, selectedID: regular ? selectedID : nil,
+                     onOpen: { id in
+                         if regular { selectedID = id }
+                         else { phonePath.append(id) }
+                     }, onWater: { id in
+                         if model.card(id)?.canStop == true { Task { await model.water(deviceID: id, enabled: false) } }
+                         else { pendingWater = id }
+                     }, onAdd: { showingAdd = true },
+                     onCreate: { newHomeName = ""; showingCreateHome = true })
+            .navigationTitle(grouped ? (model.selectedHome?.name ?? "家庭") : "设备")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if model.homes.count > 1 && !regular {
+                        Menu {
+                            ForEach(model.homes) { home in
+                                Button {
+                                    model.selectHome(home.id)
+                                } label: {
+                                    Label(home.name, systemImage: model.selectedHomeID == home.id ? "checkmark" : "house")
+                                }
+                            }
+                        } label: {
+                            Label("切换家庭", systemImage: "house").labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }.accessibilityLabel("切换家庭")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showingAdd = true } label: {
+                        Label("添加设备", systemImage: "plus").labelStyle(.iconOnly)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }.accessibilityLabel("添加设备")
+                }
+            }
+    }
+    private func previewDetail(_ id: String) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let card = model.card(id) {
+                    Text(card.device.name).font(.largeTitle.bold()).foregroundStyle(palette.primary)
+                    Label("设备概览", systemImage: "leaf").font(.headline).foregroundStyle(palette.accent)
+                    Text("完整控制、养护历史和校准将在阶段 4C 实现。").foregroundStyle(palette.secondary)
+                } else {
+                    ContentUnavailableView("设备不可用", systemImage: "wifi.slash")
+                }
+            }
+            .padding(24).frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .background(palette.background)
+        .navigationTitle("设备概览")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+    private var settingsPlaceholder: some View {
+        ContentUnavailableView("设置", systemImage: "gearshape", description: Text("连接、身份及外观设置将在阶段 4F 实现。"))
+            .navigationTitle("设置")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.background)
+    }
+}
+
+private struct HomeOverview: View {
+    let model: HomeStudioModel
+    let palette: HomePalette
+    let grouped: Bool
+    let selectedID: String?
+    let onOpen: (String) -> Void
+    let onWater: (String) -> Void
+    let onAdd: () -> Void
+    let onCreate: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var columns: [GridItem] {
+        if dynamicType.isAccessibilitySize || sizeClass == .compact { return [GridItem(.flexible())] }
+        return [GridItem(.adaptive(minimum: 260), spacing: 12, alignment: .top)]
+    }
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 22) {
+                if model.isDemo {
+                    Label("演示模式 · 不控制真实设备", systemImage: "info.circle")
+                        .font(.caption.weight(.medium)).foregroundStyle(palette.secondary)
+                        .accessibilityIdentifier("demoMode")
+                }
+                if model.refreshFailed {
+                    Label("刷新失败，显示上次记录", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                        .font(.subheadline).foregroundStyle(palette.warning)
+                    Button("重新加载") { Task { await model.load() } }.frame(minHeight: 44)
+                }
+                switch model.phase {
+                case .idle, .loading:
+                    ProgressView("正在加载家庭").frame(maxWidth: .infinity, minHeight: 120)
+                case .failed:
+                    ContentUnavailableView {
+                        Label("无法加载家庭", systemImage: "exclamationmark.triangle")
+                    } description: { Text("请检查连接后重试。") } actions: {
+                        Button("重试") { Task { await model.load() } }
+                            .buttonStyle(.borderedProminent).frame(minHeight: 44)
+                    }
+                case .ready:
+                    if model.homes.isEmpty {
+                        ContentUnavailableView {
+                            Label("开始你的智能家庭", systemImage: "house")
+                        } description: { Text("创建家庭后，可以按房间管理设备。") } actions: {
+                            Button("创建家庭", action: onCreate).buttonStyle(.borderedProminent).frame(minHeight: 44)
+                                .disabled(!model.isDemo)
+                        }
+                    } else {
+                        summary
+                        if model.visibleCards.isEmpty {
+                            ContentUnavailableView {
+                                Label("暂无设备", systemImage: "leaf")
+                            } description: { Text("添加第一个智能设备，开始养护你的植物。") } actions: {
+                                Button("添加设备", action: onAdd).buttonStyle(.borderedProminent).frame(minHeight: 44)
+                            }
+                        } else if grouped {
+                            ForEach(model.groups) { group in
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Text(group.room?.name ?? "未分配房间")
+                                        .font(.title2.weight(.semibold)).foregroundStyle(palette.primary)
+                                        .accessibilityAddTraits(.isHeader)
+                                    grid(group.cards)
+                                }
+                            }
+                        } else {
+                            Text("全部设备").font(.title2.weight(.semibold)).foregroundStyle(palette.primary)
+                                .accessibilityAddTraits(.isHeader)
+                            grid(model.visibleCards)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: 980, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .background(palette.background)
+        .refreshable { await model.load() }
+    }
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("家庭概况").font(.headline).foregroundStyle(palette.primary).accessibilityAddTraits(.isHeader)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 18) { summaryItems }
+                VStack(alignment: .leading, spacing: 12) { summaryItems }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(HomeCardSurface(palette: palette))
+    }
+    @ViewBuilder private var summaryItems: some View {
+        stat("设备", count: model.visibleCards.count, symbol: "square.grid.2x2", color: palette.primary)
+        stat("在线", count: model.onlineCount, symbol: "checkmark.circle", color: palette.accent)
+        stat("待关注", count: model.attentionCount, symbol: "exclamationmark.circle", color: palette.warning)
+    }
+    private func stat(_ name: String, count: Int, symbol: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(count.formatted()).font(.title.weight(.semibold)).monospacedDigit().foregroundStyle(color)
+            Label(name, systemImage: symbol).font(.subheadline).foregroundStyle(palette.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityValue(count.formatted())
+    }
+    private func grid(_ cards: [HomeDeviceCard]) -> some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+            ForEach(cards) { card in
+                HomeDeviceCardView(card: card, palette: palette, feedback: model.feedback[card.id],
+                                   busy: model.isBusy(card.id), startAllowed: model.startAllowed(card.id),
+                                   refreshing: model.refreshing, selected: selectedID == card.id,
+                                   open: { onOpen(card.id) }, water: { onWater(card.id) })
+            }
+        }
+    }
+}
