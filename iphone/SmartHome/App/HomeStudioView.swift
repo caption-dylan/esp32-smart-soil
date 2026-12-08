@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import SmartHomeCore
 
 enum StudioSection: String, CaseIterable, Identifiable {
@@ -21,6 +22,7 @@ struct HomeStudioRoot: View {
     @State private var section: StudioSection = .home
     @State private var selectedID: String?
     @State private var phonePath: [String] = []
+    @State private var devicePath: [String] = []
     @State private var showingAdd = false
     @State private var pendingWater: String?
     @State private var showingCreateHome = false
@@ -49,7 +51,7 @@ struct HomeStudioRoot: View {
                 await model.load()
             }
         }
-        .onChange(of: model.selectedHomeID) { _, _ in selectedID = nil; phonePath = [] }
+        .onChange(of: model.selectedHomeID) { _, _ in selectedID = nil; phonePath = []; devicePath = [] }
         .sheet(isPresented: $showingAdd) {
             NavigationStack {
                 ContentUnavailableView("添加设备", systemImage: "plus.circle",
@@ -90,7 +92,7 @@ struct HomeStudioRoot: View {
             }
             .tabItem { Label(StudioSection.home.title, systemImage: StudioSection.home.symbol) }
             .tag(StudioSection.home)
-            NavigationStack {
+            NavigationStack(path: $devicePath) {
                 overview(grouped: false)
                     .navigationDestination(for: String.self) { id in previewDetail(id) }
             }
@@ -144,7 +146,8 @@ struct HomeStudioRoot: View {
         HomeOverview(model: model, palette: palette, grouped: grouped, selectedID: regular ? selectedID : nil,
                      onOpen: { id in
                          if regular { selectedID = id }
-                         else { phonePath.append(id) }
+                         else if grouped { phonePath.append(id) }
+                         else { devicePath.append(id) }
                      }, onWater: { id in
                          if model.card(id)?.canStop == true { Task { await model.water(deviceID: id, enabled: false) } }
                          else { pendingWater = id }
