@@ -164,28 +164,26 @@ static int valid_command_id(const char *id)
     for(size_t i=0;i<n;i++){char c=id[i];if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'))return 0;}
     return 1;
 }
-static void flush_outbound(void)
-{
-    if(!cloud_connection_live||cloud_tx_pending||outbound_count==0)return;
-    uint8_t index=outbound_head;
-    if(espconn_secure_send(&cloud_connection,(uint8_t *)outbound_queue[index],outbound_lengths[index])==ESPCONN_OK)cloud_tx_pending=1;
-    else cloud_fail();
-}
 static int send_frame(uint8_t opcode,const char *payload,size_t length)
 {
-    if(!cloud_connection_live||length>CLOUD_JSON_CAPACITY||outbound_count>=3U)return 0;
+    if(!cloud_connection_live||cloud_tx_pending||length>CLOUD_JSON_CAPACITY)return 0;
     uint8_t mask[4];if(os_get_random(mask,sizeof(mask))!=0)return 0;
     size_t header=length<126U?2U:4U;size_t total=header+4U+length;
-    if(total>=CLOUD_TX_CAPACITY)return 0;
-    uint8_t index=(uint8_t)((outbound_head+outbound_count)%3U);
-    char *frame=outbound_queue[index];
-    frame[0]=(char)(0x80U|(opcode&0x0FU));
-    if(length<126U)frame[1]=(char)(0x80U|(uint8_t)length);
-    else{frame[1]=(char)0xFE;frame[2]=(char)((length>>8)&0xFFU);frame[3]=(char)(length&0xFFU);}
-    memcpy(frame+header,mask,4);
-    for(size_t i=0;i<length;i++)frame[header+4U+i]=payload[i]^(char)mask[i&3U];
-    outbound_lengths[index]=(uint16_t)total;outbound_count++;
-    flush_outbound();return 1;
+    if(total>=sizeof(cloud_tx))return 0;
+    cloud_tx[0]=(char)(0x80U|(opcode&0x0FU));
+    if(length<126U)cloud_tx[1]=(char)(0x80U|(uint8_t)length);
+    else{cloud_tx[1]=(char)0xFE;cloud_tx[2]=(char)((length>>8)&0xFFU);cloud_tx[3]=(char)(length&0xFFU);}
+    memcpy(cloud_tx+header,mask,4);
+    for(size_t i=0;i<length;i++)cloud_tx[header+4U+i]=payload[i]^(char)mask[i&3U];
+    if(espconn_secure_send(&cloud_connection,(uint8_t *)cloud_tx,(uint16)total)!=ESPCONN_OK)return 0;
+    cloud_tx_pending=1;return 1;
+}
+static int queue_frame(uint8_t opcode,const char *payload,size_t length)
+{
+    if(!outbound_queue||length>CLOUD_JSON_CAPACITY)return 0;
+    cloud_outbound_t item;memset(&item,0,sizeof(item));item.opcode=opcode;item.length=(uint16_t)length;
+    if(length)memcpy(item.payload,payload,length);
+    return xQueueSend(outbound_queue,&item,0)==pdTRUE;
 }
 static int send_message(const char *type,const char *payload)
 {
@@ -194,7 +192,7 @@ static int send_message(const char *type,const char *payload)
     crypto_hex_encode(random,sizeof(random),id);
     int n=snprintf(json,sizeof(json),"{\"type\":\"%s\",\"messageId\":\"%s\",\"deviceId\":\"%s\",\"payload\":%s}",type,id,storage_settings()->device_id,payload?payload:"{}");
     if(n<=0||(size_t)n>=sizeof(json))return 0;
-    return send_frame(0x1,json,(size_t)n);
+    return queue_frame(0x1,json,(size_t)n);
 }
 static void send_ack(const char *id,const char *status,const char *error)
 {
