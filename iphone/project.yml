@@ -11,7 +11,8 @@ targets:
     type: application
     platform: iOS
     sources:
-      - SmartHome/App
+      - path: SmartHome/App
+        excludes: [Info.plist]
     dependencies:
       - package: SmartHomeCore
     settings:
@@ -19,13 +20,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.captiondylan.smartsoil
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: Smart Home
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Discover and control your smart home devices on your local network.
-        INFOPLIST_KEY_NSCameraUsageDescription: Scan the pairing code on your smart home device.
-        INFOPLIST_KEY_NSBonjourServices: _smarthome._tcp
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: SmartHome/App/Info.plist
         CODE_SIGN_STYLE: Automatic
 schemes:
   SmartHome:
