@@ -40,7 +40,7 @@ int irrigation_start(void);
 void irrigation_update_sensor(uint16_t raw,int valid);
 irrigation_result_t irrigation_set_pump(int enabled,uint16_t duration_seconds,const char *command_id);
 irrigation_result_t irrigation_set_auto(int enabled);
-irrigation_result_t irrigation_set_config(uint16_t threshold_raw,uint16_t hysteresis_raw,uint16_t max_runtime_seconds,uint16_t cooldown_seconds,uint16_t report_interval_seconds);
+irrigation_result_t irrigation_set_config(uint16_t dry_raw,uint16_t wet_raw,uint16_t threshold_raw,uint16_t hysteresis_raw,uint16_t max_runtime_seconds,uint16_t cooldown_seconds,uint16_t report_interval_seconds);
 irrigation_state_t irrigation_get_state(void);
 int irrigation_pop_command_result(irrigation_command_result_t *result);
 uint8_t irrigation_moisture_percent(uint16_t raw);
