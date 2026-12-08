@@ -13,6 +13,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
+#include "freertos/queue.h"
 #include "lwip/ip_addr.h"
 #include <stdio.h>
 #include <string.h>
@@ -85,7 +86,7 @@ static void cloud_connect_cb(void *arg);
 static void cloud_reconnect_cb(void *arg,sint8 error);
 static void cloud_disconnect_cb(void *arg);
 static void cloud_receive_cb(void *arg,char *data,unsigned short length);
-static void cloud_sent_cb(void *arg){(void)arg;cloud_tx_pending=0;tx_completed=1;}
+static void cloud_sent_cb(void *arg){(void)arg;cloud_tx_pending=0;}
 static void cloud_connect_cb(void *arg)
 {
     (void)arg;cloud_connection_live=1;cloud_tx_pending=0;cloud_rx_length=0;cloud_rx[0]='\0';
@@ -96,7 +97,7 @@ static void cloud_fail(void)
 {
     cloud_connected=0;cloud_phase=CLOUD_FAILED;
     if(cloud_connection_live)cloud_disconnect_pending=1;
-    cloud_tx_pending=0;tx_completed=0;if(outbound_queue)xQueueReset(outbound_queue);if(inbound_queue)xQueueReset(inbound_queue);
+    cloud_tx_pending=0;if(outbound_queue)xQueueReset(outbound_queue);if(inbound_queue)xQueueReset(inbound_queue);
     retry_at=xTaskGetTickCount()+pdMS_TO_TICKS(retry_delay_ms);
     if(retry_delay_ms<60000U){retry_delay_ms*=2U;if(retry_delay_ms>60000U)retry_delay_ms=60000U;}
 }
@@ -150,7 +151,7 @@ int cloud_init(void)
 {
     app_settings_t *cfg=storage_settings();
     cloud_phase=CLOUD_IDLE;cloud_connected=0;cloud_paused=0;cloud_start_requested=cfg->cloud_enabled?1U:0U;
-    retry_delay_ms=5000U;retry_at=0;cloud_tx_pending=0;tx_completed=0;
+    retry_delay_ms=5000U;retry_at=0;cloud_tx_pending=0;
     outbound_queue=xQueueCreate(4,sizeof(cloud_outbound_t));inbound_queue=xQueueCreate(2,sizeof(cloud_inbound_t));
     if(!outbound_queue||!inbound_queue)return 0;
     uint8_t random[16];if(os_get_random(random,sizeof(random))==0)crypto_hex_encode(random,sizeof(random),boot_id);
@@ -185,10 +186,9 @@ void cloud_task(void *arg)
         if(cloud_stop_requested||cloud_disconnect_pending){
             cloud_stop_requested=0;cloud_disconnect_pending=0;
             if(cloud_connection_live)(void)espconn_secure_disconnect(&cloud_connection);
-            cloud_connection_live=0;cloud_connected=0;cloud_phase=cloud_paused?CLOUD_IDLE:CLOUD_FAILED;cloud_tx_pending=0;tx_completed=0;
+            cloud_connection_live=0;cloud_connected=0;cloud_phase=cloud_paused?CLOUD_IDLE:CLOUD_FAILED;cloud_tx_pending=0;
             if(outbound_queue)xQueueReset(outbound_queue);if(inbound_queue)xQueueReset(inbound_queue);
         }
-        if(tx_completed)tx_completed=0;
         if(cloud_phase==CLOUD_WEBSOCKET){
             cloud_inbound_t incoming;
             if(inbound_queue&&xQueueReceive(inbound_queue,&incoming,0)==pdTRUE)process_ws_message(incoming.payload,incoming.length);
