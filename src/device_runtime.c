@@ -188,10 +188,10 @@ void device_runtime_stop(void) { lock(); stop_locked(); unlock(); }
 
 static bool find_locked(const char *id, device_result_t *out)
 {
-    for (unsigned i=0; i<DEVICE_RECENT; i++) {
+    for (unsigned i=0; i<DEVICE_RECENT; i++)
         if (recent[i].id[0] && strcmp(recent[i].id,id)==0) { *out=recent[i].result; return true; }
+    for (unsigned i=0; i<DEVICE_RECENT; i++)
         if (record.starts[i][0] && strcmp(record.starts[i],id)==0) { *out=DEVICE_CONFLICT; return true; }
-    }
     return false;
 }
 static void remember(const char *id, device_result_t result)
