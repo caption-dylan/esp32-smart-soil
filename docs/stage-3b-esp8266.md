@@ -154,7 +154,7 @@ Do not use this flash map on a different flash size/layout without reviewing it.
 - The sensor must report valid data within 1.5 seconds; stale/error data forces the pump OFF.
 - Manual pump runs require a duration and are limited to 1–30 seconds (default 10).
 - Pump cooldown is 30–3600 seconds (default 60).
-- Automatic mode defaults OFF and requires valid sensor data, calibration and non-zero hysteresis.
+- Automatic mode defaults OFF and requires valid sensor data, calibration and non-zero hysteresis. This stage preserves the existing firmware's raw threshold direction: it requests the pump when `raw <= thresholdRaw` and releases when `raw >= thresholdRaw + hysteresisRaw`. With the current dry-high / wet-low calibration this means a higher moisture percentage triggers the request. Confirm that this is the intended pump behavior before ever enabling the output; do not assume it is the usual dry-soil watering direction.
 - The controller is the only code path that changes pump output. Sensor sampling and network callbacks never drive the GPIO directly.
 - Command IDs and last command result are persisted before execution. A duplicate command is not executed again. A command interrupted by reboot is reported as failed.
 - Cloud commands are checked against server time learned from the HTTPS/WSS response and heartbeat acknowledgements. If the clock is not synchronized or the command is expired, the device rejects it.
