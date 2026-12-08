@@ -8,7 +8,6 @@
 #include "jsmn.h"
 #include "esp_common.h"
 #include "espconn.h"
-#include "user_interface.h"
 #include "osapi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
