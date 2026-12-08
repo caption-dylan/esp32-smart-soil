@@ -235,8 +235,9 @@ static void send_hello(void)
 static int send_config_report(void)
 {
     irrigation_state_t st=irrigation_get_state();
-    float span=(float)(SOIL_DRY_RAW-SOIL_WET_RAW);
-    float threshold=((float)SOIL_DRY_RAW-(float)st.threshold_raw)*100.0f/span;
+    float span=(float)(storage_settings()->dry_raw-storage_settings()->wet_raw);
+    if(span<20.0f)return 0;
+    float threshold=((float)storage_settings()->dry_raw-(float)st.threshold_raw)*100.0f/span;
     float hysteresis=(float)st.hysteresis_raw*100.0f/span;
     if(threshold<0)threshold=0;if(threshold>95)threshold=95;
     if(hysteresis<0)hysteresis=0;if(hysteresis>100)hysteresis=100;
@@ -244,7 +245,7 @@ static int send_config_report(void)
     snprintf(payload,sizeof(payload),
         "{\"deviceId\":\"%s\",\"autoMode\":%s,\"moistureThreshold\":%.1f,\"moistureHysteresis\":%.1f,\"maxPumpDurationSeconds\":%u,\"pumpCooldownSeconds\":%u,\"reportIntervalSeconds\":%u,\"dryRaw\":%u,\"wetRaw\":%u,\"version\":%u}",
         storage_settings()->device_id,st.auto_mode?"true":"false",threshold,hysteresis,st.max_runtime_seconds,st.cooldown_seconds,
-        storage_settings()->report_interval_seconds,SOIL_DRY_RAW,SOIL_WET_RAW,storage_settings()->config_version);
+        storage_settings()->report_interval_seconds,storage_settings()->dry_raw,storage_settings()->wet_raw,storage_settings()->config_version);
     return send_message("CONFIG_REPORT",payload);
 }
 static int send_heartbeat(void){return send_message("HEARTBEAT","{}");}
@@ -421,7 +422,7 @@ static void process_command(const char *json,const json_token_t *tokens,int coun
         if(threshold_raw<0||threshold_raw>1023||hysteresis_raw<0||threshold_raw+hysteresis_raw>1023){
             persist_command_status(command_id,"FAILED","CONFIG_RANGE");send_ack(command_id,"FAILED","CONFIG_RANGE");return;
         }
-        irrigation_result_t result=irrigation_set_config((uint16_t)threshold_raw,(uint16_t)hysteresis_raw,(uint16_t)max_runtime,(uint16_t)cooldown,(uint16_t)report);
+        irrigation_result_t result=irrigation_set_config((uint16_t)dry,(uint16_t)wet,(uint16_t)threshold_raw,(uint16_t)hysteresis_raw,(uint16_t)max_runtime,(uint16_t)cooldown,(uint16_t)report);
         if(result!=IRRIGATION_OK){persist_command_status(command_id,"FAILED","CONFIG_STORAGE_ERROR");send_ack(command_id,"FAILED","CONFIG_STORAGE_ERROR");return;}
         if(irrigation_set_auto(auto_mode)!=IRRIGATION_OK&&auto_mode){
             persist_command_status(command_id,"FAILED","PUMP_DISABLED_OR_SENSOR_INVALID");send_ack(command_id,"FAILED","PUMP_DISABLED_OR_SENSOR_INVALID");return;
