@@ -431,7 +431,7 @@ static void process_command(const char *json,const json_token_t *tokens,int coun
             persist_command_status(command_id,"FAILED","INVALID_CONFIG");send_ack(command_id,"FAILED","INVALID_CONFIG");return;
         }
         if(expected!=(int)cfg->config_version||version!=expected+1||dry<=wet||dry>1023||wet<0||
-           threshold<0||threshold>95||hysteresis<0||threshold+hysteresis>100||
+           threshold<0||threshold>95||hysteresis<0||hysteresis>threshold||
            max_runtime<1||max_runtime>30||cooldown<30||cooldown>3600||report<2||report>300||
            (auto_mode&&hysteresis<=0)){
             persist_command_status(command_id,"FAILED","CONFIG_VERSION_OR_SAFETY");send_ack(command_id,"FAILED","CONFIG_VERSION_OR_SAFETY");return;
@@ -439,7 +439,7 @@ static void process_command(const char *json,const json_token_t *tokens,int coun
         int span=dry-wet;
         int threshold_raw=dry-(int)((threshold*(float)span/100.0f)+0.5f);
         int hysteresis_raw=(int)((hysteresis*(float)span/100.0f)+0.5f);
-        if(threshold_raw<0||threshold_raw>1023||hysteresis_raw<0||threshold_raw+hysteresis_raw>1023){
+        if(threshold_raw<0||threshold_raw>1023||hysteresis_raw<0||threshold_raw+hysteresis_raw>dry){
             persist_command_status(command_id,"FAILED","CONFIG_RANGE");send_ack(command_id,"FAILED","CONFIG_RANGE");return;
         }
         if(auto_mode&&(!PUMP_ENABLED||!irrigation_get_state().sensor_valid)){
