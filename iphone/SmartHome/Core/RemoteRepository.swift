@@ -12,7 +12,8 @@ public actor RemoteRepository: HomeRepository, ProvisioningRepository {
         do { return try await client.request("GET", "/api/v1" + path, query: query, token: token) }
         catch SmartHomeError.rejected(let status, _) where status == 401 {
             await auth.invalidateAccess(token)
-            return try await client.request("GET", "/api/v1" + path, query: query, token: auth.token())
+            let refreshed = try await auth.token()
+            return try await client.request("GET", "/api/v1" + path, query: query, token: refreshed)
         }
     }
     private func write<T: Decodable>(_ method: String, _ path: String, body: [String: JSONValue]? = nil) async throws -> T {
@@ -92,9 +93,11 @@ public actor RemoteRepository: HomeRepository, ProvisioningRepository {
         AsyncThrowingStream(bufferingPolicy: .bufferingNewest(64)) { continuation in
             let task = Task {
                 do {
-                    let socket = try client.webSocket(token: await auth.token())
+                    let token = try await auth.token()
+                    let socket = try client.webSocket(token: token)
                     socket.resume()
                     defer { socket.cancel(with: .goingAway, reason: nil) }
+                    try await withTaskCancellationHandler {
                     while !Task.isCancelled {
                         let message = try await socket.receive()
                         let data: Data
@@ -106,6 +109,7 @@ public actor RemoteRepository: HomeRepository, ProvisioningRepository {
                         let event = try Wire.decoder().decode(DeviceEvent.self, from: data)
                         if case .dropped = continuation.yield(event) { throw SmartHomeError.unavailable }
                     }
+                    } onCancel: { socket.cancel(with: .goingAway, reason: nil) }
                     continuation.finish()
                 } catch { continuation.finish(throwing: error) }
             }
