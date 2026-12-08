@@ -1,6 +1,6 @@
 # Smart Home Go Server — Stage 3
 
-Single-user installation identity, device provisioning, REST, SQLite, and authenticated WebSocket. The ESP8266 firmware and SwiftUI project are intentionally unchanged. This is a review implementation, not a production security certification.
+Single-user installation identity, device provisioning, REST, SQLite, and authenticated WebSocket. The ESP8266 implementation is in [docs/stage-3b-esp8266.md](../docs/stage-3b-esp8266.md); the SwiftUI client is not implemented in this stage. This is a review implementation, not a production security certification.
 
 ## Run locally
 
