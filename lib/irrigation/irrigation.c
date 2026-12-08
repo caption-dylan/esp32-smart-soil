@@ -171,7 +171,7 @@ irrigation_result_t irrigation_set_auto(int enabled)
 irrigation_result_t irrigation_set_config(uint16_t dry,uint16_t wet,uint16_t threshold,uint16_t hysteresis,uint16_t max_runtime,uint16_t cooldown,uint16_t report_interval)
 {
     if(dry>SOIL_ADC_MAX||wet>SOIL_ADC_MAX||dry<=wet||dry-wet<20U||threshold>SOIL_ADC_MAX||hysteresis>SOIL_ADC_MAX||max_runtime<1||max_runtime>30||cooldown<30||cooldown>3600||report_interval<2||report_interval>300)return IRRIGATION_CONFIG_INVALID;
-    if((uint32_t)threshold+hysteresis>SOIL_ADC_MAX)return IRRIGATION_CONFIG_INVALID;
+    if(threshold<wet||threshold>dry||(uint32_t)threshold+hysteresis>dry)return IRRIGATION_CONFIG_INVALID;
     xSemaphoreTake(lock_handle,portMAX_DELAY);
     state.threshold_raw=threshold;state.hysteresis_raw=hysteresis;state.max_runtime_seconds=max_runtime;state.cooldown_seconds=cooldown;
     app_settings_t *cfg=storage_settings();cfg->dry_raw=dry;cfg->wet_raw=wet;cfg->threshold_raw=threshold;cfg->hysteresis_raw=hysteresis;cfg->max_pump_runtime_seconds=max_runtime;cfg->pump_cooldown_seconds=cooldown;cfg->report_interval_seconds=report_interval;
