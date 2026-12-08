@@ -52,6 +52,9 @@ static char challenge_id[33];
 static char challenge_value[33];
 static char challenge_client[LOCAL_CLIENT_CAPACITY];
 static TickType_t challenge_expires;
+static TickType_t pair_lock_until;
+static TickType_t pair_next_challenge;
+static uint8_t pair_fail_count;
 static char boot_nonce[33];
 static uint32_t last_request_counter;
 static void http_disconnect_cb(void *arg);
@@ -156,6 +159,9 @@ static int local_pair_challenge(const char *body,http_client_t *client,const uin
     if(!wifi_manager_is_ap_client(remote_ip)){send_json(client,403,"PAIRING_AP_ONLY","Pairing is only allowed through the device SoftAP","null");return 1;}
     app_settings_t *cfg=storage_settings();
     if(cfg->paired||!cfg->pairing_code[0]){send_json(client,409,"ALREADY_PAIRED","Device already has an owner","null");return 1;}
+    if((int32_t)(xTaskGetTickCount()-pair_lock_until)<0){send_json(client,429,"PAIRING_LOCKED","Too many incorrect pairing attempts","null");return 1;}
+    if((int32_t)(xTaskGetTickCount()-pair_next_challenge)<0){send_json(client,429,"PAIRING_RATE_LIMITED","Wait before requesting another challenge","null");return 1;}
+    pair_next_challenge=xTaskGetTickCount()+pdMS_TO_TICKS(1000U);
     json_token_t tokens[32];int count=json_parse(body,tokens,32);char client_id[LOCAL_CLIENT_CAPACITY];
     if(count<1||!get_string(body,tokens,count,0,"clientId",client_id,sizeof(client_id),1)||!client_id[0]){send_json(client,400,"INVALID_ARGUMENT","clientId required","null");return 1;}
     uint8_t random[16];if(os_get_random(random,sizeof(random))!=0){send_json(client,503,"RANDOM_UNAVAILABLE","Secure random source unavailable","null");return 1;}
@@ -173,6 +179,7 @@ static int local_pair_verify(const char *body,http_client_t *client,const uint8_
     if(!wifi_manager_is_ap_client(remote_ip)){send_json(client,403,"PAIRING_AP_ONLY","Pairing is only allowed through the device SoftAP","null");return 1;}
     app_settings_t *cfg=storage_settings();
     if(cfg->paired||!cfg->pairing_code[0]){send_json(client,409,"ALREADY_PAIRED","Device already has an owner","null");return 1;}
+    if((int32_t)(xTaskGetTickCount()-pair_lock_until)<0){send_json(client,429,"PAIRING_LOCKED","Too many incorrect pairing attempts","null");return 1;}
     if(!challenge_id[0]||(int32_t)(xTaskGetTickCount()-challenge_expires)>=0){send_json(client,410,"CHALLENGE_EXPIRED","Request a new pairing challenge","null");return 1;}
     json_token_t tokens[32];int count=json_parse(body,tokens,32);char client_id[LOCAL_CLIENT_CAPACITY],proof[65];
     if(count<1||!get_string(body,tokens,count,0,"clientId",client_id,sizeof(client_id),1)||!get_string(body,tokens,count,0,"proof",proof,sizeof(proof),1)||
@@ -181,9 +188,13 @@ static int local_pair_verify(const char *body,http_client_t *client,const uint8_
     uint8_t expected[32],provided[32];
     if(n<=0||(size_t)n>=sizeof(signed_text)||!crypto_hex_decode(proof,provided,sizeof(provided))){send_json(client,400,"INVALID_ARGUMENT","Invalid pairing proof","null");return 1;}
     hmac_sha256((const uint8_t *)cfg->pairing_code,strlen(cfg->pairing_code),(const uint8_t *)signed_text,(size_t)n,expected);
-    if(!crypto_equal(expected,provided,sizeof(expected))){send_json(client,403,"PAIRING_PROOF_INVALID","Pairing code is incorrect","null");return 1;}
+    if(!crypto_equal(expected,provided,sizeof(expected))){
+        pair_fail_count++;
+        if(pair_fail_count>=5U){pair_fail_count=0;pair_lock_until=xTaskGetTickCount()+pdMS_TO_TICKS(300000U);challenge_id[0]=challenge_value[0]=challenge_client[0]='\\0';}
+        send_json(client,403,"PAIRING_PROOF_INVALID","Pairing code is incorrect","null");return 1;
+    }
     if(os_get_random(cfg->local_token,sizeof(cfg->local_token))!=0){send_json(client,503,"RANDOM_UNAVAILABLE","Secure random source unavailable","null");return 1;}
-    cfg->paired=1;strncpy(cfg->owner_client_id,client_id,sizeof(cfg->owner_client_id)-1);
+    cfg->paired=1;pair_fail_count=0;strncpy(cfg->owner_client_id,client_id,sizeof(cfg->owner_client_id)-1);
     memset(cfg->pairing_code,0,sizeof(cfg->pairing_code));
     if(!storage_save()){cfg->paired=0;memset(cfg->local_token,0,sizeof(cfg->local_token));send_json(client,500,"STORAGE_ERROR","Could not persist device owner","null");return 1;}
     challenge_id[0]=challenge_value[0]=challenge_client[0]='\0';memset(nonce_cache,0,sizeof(nonce_cache));nonce_cache_next=0;
