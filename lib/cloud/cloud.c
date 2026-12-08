@@ -441,6 +441,10 @@ static void process_command(const char *json,const json_token_t *tokens,int coun
         if(threshold_raw<0||threshold_raw>1023||hysteresis_raw<0||threshold_raw+hysteresis_raw>1023){
             persist_command_status(command_id,"FAILED","CONFIG_RANGE");send_ack(command_id,"FAILED","CONFIG_RANGE");return;
         }
+        if(auto_mode&&(!PUMP_ENABLED||!irrigation_get_state().sensor_valid)){
+            persist_command_status(command_id,"FAILED",!PUMP_ENABLED?"PUMP_DISABLED":"SENSOR_UNAVAILABLE");
+            send_ack(command_id,"FAILED",!PUMP_ENABLED?"PUMP_DISABLED":"SENSOR_UNAVAILABLE");return;
+        }
         irrigation_result_t result=irrigation_set_config((uint16_t)dry,(uint16_t)wet,(uint16_t)threshold_raw,(uint16_t)hysteresis_raw,(uint16_t)max_runtime,(uint16_t)cooldown,(uint16_t)report);
         if(result!=IRRIGATION_OK){persist_command_status(command_id,"FAILED","CONFIG_STORAGE_ERROR");send_ack(command_id,"FAILED","CONFIG_STORAGE_ERROR");return;}
         if(irrigation_set_auto(auto_mode)!=IRRIGATION_OK&&auto_mode){
