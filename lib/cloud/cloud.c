@@ -12,6 +12,7 @@
 #include "osapi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include "lwip/ip_addr.h"
 #include <stdio.h>
 #include <string.h>
@@ -29,7 +30,7 @@
 #define CLOUD_RX_CAPACITY 4096U
 #define CLOUD_TX_CAPACITY 1400U
 #define CLOUD_JSON_CAPACITY 1100U
-#define CLOUD_MAX_FRAME 2048U
+#define CLOUD_MAX_FRAME 1024U
 #define CLOUD_HEARTBEAT_SECONDS 15U
 
 typedef enum {
@@ -55,9 +56,15 @@ static volatile uint8_t cloud_paused;
 static char cloud_rx[CLOUD_RX_CAPACITY];
 static size_t cloud_rx_length;
 static char cloud_tx[CLOUD_TX_CAPACITY];
-static char outbound_queue[3][CLOUD_TX_CAPACITY];
-static uint16_t outbound_lengths[3];
-static uint8_t outbound_head,outbound_count;
+typedef struct { uint16_t length; uint8_t opcode; char payload[CLOUD_JSON_CAPACITY]; } cloud_outbound_t;
+typedef struct { uint16_t length; char payload[CLOUD_MAX_FRAME+1U]; } cloud_inbound_t;
+static QueueHandle_t outbound_queue;
+static QueueHandle_t inbound_queue;
+static uint8_t tx_completed;
+static uint8_t pending_pong;
+static uint16_t pending_pong_length;
+static char pong_payload[128];
+static char frame_buffer[CLOUD_MAX_FRAME+1U];
 static char websocket_key[32];
 static char websocket_accept[40];
 static uint32_t retry_delay_ms=5000U;
@@ -78,6 +85,7 @@ static void cloud_reconnect_cb(void *arg,sint8 error);
 static void cloud_disconnect_cb(void *arg);
 static void cloud_receive_cb(void *arg,char *data,unsigned short length);
 static void cloud_sent_cb(void *arg);
+static void cloud_fail(void);
 
 static int copy_json_string(const char *json,const json_token_t *tokens,int count,int object,const char *key,char *out,size_t capacity)
 {
