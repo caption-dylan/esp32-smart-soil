@@ -1,7 +1,6 @@
 #include "storage.h"
 #include "config.h"
 #include "esp_common.h"
-#include "user_interface.h"
 #include "osapi.h"
 #include <string.h>
 #include <stdio.h>
