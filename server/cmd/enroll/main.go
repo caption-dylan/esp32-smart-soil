@@ -26,7 +26,7 @@ func main(){
 	id:=flag.String("id","","Hardware ID reported by GET /local/v1/info")
 	out:=flag.String("out","enrollment.json","Server enrollment file")
 	device:=flag.String("device","device-private.json","Private provisioning material")
-	header:=flag.String("header","../include/device_secrets.h","Ignored firmware header output")
+	header:=flag.String("header","../include/device_secrets.h","Generated private ESP8266 firmware secret header")
 	flag.Parse()
 	if *id==""||len(*id)>128||strings.Trim(*id,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")!=""{log.Fatal("invalid hardware ID")}
 	var secret,ownership [32]byte
