@@ -25,7 +25,7 @@
 #ifndef __USER_INTERFACE_H__
 #define __USER_INTERFACE_H__
 
-#include "os_type.h"
+#include "esp_common.h"
 #ifdef LWIP_OPEN_SRC
 #include "lwip/ip_addr.h"
 #else
