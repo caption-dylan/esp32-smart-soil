@@ -28,10 +28,12 @@ static void soil_task(void *arg)
     bool pressed = false, armed = false;
     for (;;) {
         uint32_t now = device_now_ms();
+        if (armed) device_runtime_stop();
         device_runtime_tick();
         if ((uint32_t)(now - last_sample) >= SOIL_INTERVAL_MS) {
             last_sample = now;
             device_runtime_sample();
+            if (armed) device_runtime_stop();
             soil_control_t s;
             device_runtime_snapshot(&s);
             printf("soil_raw=%u, moisture=%u%%, request=%s, pump=%s, healthy=%s\r\n",
