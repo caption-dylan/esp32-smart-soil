@@ -135,22 +135,23 @@ static int verify_local(http_client_t *client,const char *method,const char *uri
 {
     app_settings_t *settings=storage_settings();
     if(!settings->paired||!settings->owner_client_id[0])return 0;
-    char client_id[LOCAL_CLIENT_CAPACITY],nonce[33],signature[65];
+    char client_id[LOCAL_CLIENT_CAPACITY],boot[33],counter_text[16],signature[65];
     if(!header_value(headers,"X-Local-Client",client_id,sizeof(client_id))||
-       !header_value(headers,"X-Local-Nonce",nonce,sizeof(nonce))||
+       !header_value(headers,"X-Local-Boot",boot,sizeof(boot))||
+       !header_value(headers,"X-Local-Counter",counter_text,sizeof(counter_text))||
        !header_value(headers,"X-Local-Signature",signature,sizeof(signature)))return 0;
-    if(strcmp(client_id,settings->owner_client_id)!=0||strlen(nonce)!=32||strlen(signature)!=64)return 0;
-    uint8_t nonce_bytes[16],supplied[32],expected[32],body_hash[32];
-    if(!crypto_hex_decode(nonce,nonce_bytes,sizeof(nonce_bytes))||!crypto_hex_decode(signature,supplied,sizeof(supplied)))return 0;
-    for(unsigned i=0;i<NONCE_CACHE_SIZE;i++)if(nonce_cache[i][0]&&strcmp(nonce_cache[i],nonce)==0)return 0;
+    if(strcmp(client_id,settings->owner_client_id)!=0||strcmp(boot,boot_nonce)!=0||strlen(signature)!=64)return 0;
+    char *tail=NULL;unsigned long counter=strtoul(counter_text,&tail,10);
+    if(!tail||*tail||counter==0||counter>0xFFFFFFFFUL||counter<=last_request_counter)return 0;
+    uint8_t supplied[32],expected[32],body_hash[32];
+    if(!crypto_hex_decode(signature,supplied,sizeof(supplied)))return 0;
     sha256_context_t hash;sha256_init(&hash);sha256_update(&hash,(const uint8_t *)body,body_length);sha256_final(&hash,body_hash);
     char body_hash_hex[65];crypto_hex_encode(body_hash,sizeof(body_hash),body_hash_hex);
-    char signed_text[1500];int n=snprintf(signed_text,sizeof(signed_text),"%s\n%s\n%s\n%s\n%s",method,uri,client_id,nonce,body_hash_hex);
+    char signed_text[1500];int n=snprintf(signed_text,sizeof(signed_text),"%s\n%s\n%s\n%s\n%lu\n%s",method,uri,client_id,boot_nonce,counter,body_hash_hex);
     if(n<=0||(size_t)n>=sizeof(signed_text))return 0;
     hmac_sha256(settings->local_token,sizeof(settings->local_token),(const uint8_t *)signed_text,(size_t)n,expected);
     if(!crypto_equal(supplied,expected,sizeof(expected)))return 0;
-    strncpy(nonce_cache[nonce_cache_next],nonce,sizeof(nonce_cache[0])-1);
-    nonce_cache[nonce_cache_next][32]='\0';nonce_cache_next=(uint8_t)((nonce_cache_next+1U)%NONCE_CACHE_SIZE);
+    last_request_counter=(uint32_t)counter;
     (void)client;
     return 1;
 }
@@ -211,8 +212,8 @@ static void handle_request(http_client_t *client,const char *method,const char *
     if(strcmp(method,"GET")==0&&strcmp(path,"/local/v1/info")==0){
         app_settings_t *cfg=storage_settings();wifi_manager_state_t wifi=wifi_manager_get_state();irrigation_state_t st=irrigation_get_state();
         char ssid[80],ip[16];json_escape(wifi.ap_ssid,ssid,sizeof(ssid));strncpy(ip,wifi.station_ip,sizeof(ip)-1);ip[sizeof(ip)-1]='\0';
-        char data[420];snprintf(data,sizeof(data),"{\"deviceId\":\"%s\",\"hardwareId\":\"%s\",\"firmwareVersion\":\"%s\",\"paired\":%s,\"apSsid\":\"%s\",\"apIp\":\"%s\",\"stationIp\":\"%s\",\"wifiConnected\":%s,\"pumpEnabled\":%s}",
-            cfg->device_id,cfg->device_id,SMART_SOIL_FIRMWARE_VERSION,cfg->paired?"true":"false",ssid,"192.168.4.1",ip,wifi.connected?"true":"false",st.pump_enabled?"true":"false");
+        char data[480];snprintf(data,sizeof(data),"{\"deviceId\":\"%s\",\"hardwareId\":\"%s\",\"firmwareVersion\":\"%s\",\"paired\":%s,\"apSsid\":\"%s\",\"apIp\":\"%s\",\"stationIp\":\"%s\",\"wifiConnected\":%s,\"pumpEnabled\":%s,\"bootNonce\":\"%s\"}",
+            cfg->device_id,cfg->device_id,SMART_SOIL_FIRMWARE_VERSION,cfg->paired?"true":"false",ssid,"192.168.4.1",ip,wifi.connected?"true":"false",st.pump_enabled?"true":"false",boot_nonce);
         send_json(client,200,"OK","",data);return;
     }
     if(strcmp(method,"POST")==0&&strcmp(path,"/local/v1/pair/challenge")==0){local_pair_challenge(body,client,remote_ip);return;}
