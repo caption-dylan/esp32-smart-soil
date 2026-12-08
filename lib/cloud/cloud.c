@@ -625,13 +625,35 @@ void cloud_task(void *arg)
             cloud_stop_requested=0;cloud_disconnect_pending=0;
             if(cloud_connection_live)(void)espconn_secure_disconnect(&cloud_connection);
             cloud_connection_live=0;cloud_connected=0;cloud_phase=cloud_paused?CLOUD_IDLE:CLOUD_FAILED;cloud_tx_pending=0;
-            if(outbound_queue)xQueueReset(outbound_queue);if(inbound_queue)xQueueReset(inbound_queue);
+            tls_ready_pending=0;registration_response_pending=0;initial_reports_pending=0;
+            if(outbound_queue)xQueueReset(outbound_queue);
+            if(inbound_queue)xQueueReset(inbound_queue);
+        }
+        if(tls_ready_pending&&cloud_connection_live&&cloud_phase==CLOUD_TLS){
+            tls_ready_pending=0;
+            if(cfg->device_token[0])begin_websocket_handshake();
+            else send_registration();
+        }
+        if(registration_response_pending&&cloud_phase==CLOUD_HTTP_REGISTER){
+            registration_response_pending=0;
+            handle_registration_response(registration_body,registration_body_length);
+            registration_body_length=0;
         }
         if(cloud_phase==CLOUD_WEBSOCKET){
             cloud_inbound_t incoming;
-            if(inbound_queue&&xQueueReceive(inbound_queue,&incoming,0)==pdTRUE)process_ws_message(incoming.payload,incoming.length);
-            if(pending_pong&&queue_frame(0xAU,pong_payload,pending_pong_length))pending_pong=0;
-            if(!cloud_paused&&cfg->cloud_enabled&&wifi_manager_get_state().connected){
+            if(inbound_queue&&xQueueReceive(inbound_queue,&incoming,0)==pdTRUE)
+                process_ws_message(incoming.payload,incoming.length);
+            if(pending_pong&&queue_frame(0xAU,pong_payload,pending_pong_length))
+                pending_pong=0;
+            if(initial_reports_pending){
+                if(initial_reports_pending==1){
+                    send_hello();initial_reports_pending=2;last_state_us=system_get_time();
+                }else if(initial_reports_pending==2){
+                    (void)send_config_report();initial_reports_pending=3;
+                }else{
+                    (void)send_heartbeat();initial_reports_pending=0;last_heartbeat_us=system_get_time();
+                }
+            }else if(!cloud_paused&&cfg->cloud_enabled&&wifi_manager_get_state().connected){
                 uint32_t now_us=system_get_time();
                 if(last_heartbeat_us==0||(uint32_t)(now_us-last_heartbeat_us)>=CLOUD_HEARTBEAT_SECONDS*1000000U){
                     if(send_heartbeat())last_heartbeat_us=now_us;
