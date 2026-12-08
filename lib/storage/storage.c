@@ -7,7 +7,7 @@
 #include <stdio.h>
 
 #define STORAGE_MAGIC 0x534F494CU
-#define STORAGE_VERSION 2U
+#define STORAGE_VERSION 3U
 #define STORAGE_START_SECTOR 0x3F4U
 
 static app_settings_t settings;
@@ -50,6 +50,8 @@ static void defaults(void)
     settings.report_interval_seconds=5U;
     settings.cloud_port=443U;
     settings.config_version=1U;
+    settings.dry_raw=SOIL_DRY_RAW;
+    settings.wet_raw=SOIL_WET_RAW;
     settings.auto_mode=AUTO_MODE_DEFAULT;
     os_sprintf(settings.device_id,"soil-%08X",(unsigned)system_get_chip_id());
     os_sprintf(settings.ap_ssid,"SmartSoil-%06X",(unsigned)(system_get_chip_id()&0xFFFFFFU));
