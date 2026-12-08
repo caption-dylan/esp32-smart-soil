@@ -50,10 +50,14 @@ static volatile uint8_t cloud_connection_live;
 static volatile uint8_t cloud_tx_pending;
 static volatile uint8_t cloud_start_requested;
 static volatile uint8_t cloud_stop_requested;
+static volatile uint8_t cloud_disconnect_pending;
 static volatile uint8_t cloud_paused;
 static char cloud_rx[CLOUD_RX_CAPACITY];
 static size_t cloud_rx_length;
 static char cloud_tx[CLOUD_TX_CAPACITY];
+static char outbound_queue[3][CLOUD_TX_CAPACITY];
+static uint16_t outbound_lengths[3];
+static uint8_t outbound_head,outbound_count;
 static char websocket_key[32];
 static char websocket_accept[40];
 static uint32_t retry_delay_ms=5000U;
@@ -122,7 +126,8 @@ static int64_t days_from_civil(int year,unsigned month,unsigned day)
     year-=month<=2;
     int era=(year>=0?year:year-399)/400;
     unsigned yoe=(unsigned)(year-era*400);
-    unsigned doy=(153U*(month+(month>2?(unsigned)-3:9U))+2U)/5U+day-1U;
+    int adjusted_month=(int)month+(month>2?-3:9);
+    unsigned doy=(unsigned)((153*adjusted_month+2)/5)+(day-1U);
     unsigned doe=yoe*365U+yoe/4U-yoe/100U+doy;
     return (int64_t)era*146097+(int64_t)doe-719468;
 }
@@ -151,20 +156,28 @@ static int valid_command_id(const char *id)
     for(size_t i=0;i<n;i++){char c=id[i];if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'))return 0;}
     return 1;
 }
+static void flush_outbound(void)
+{
+    if(!cloud_connection_live||cloud_tx_pending||outbound_count==0)return;
+    uint8_t index=outbound_head;
+    if(espconn_secure_send(&cloud_connection,(uint8_t *)outbound_queue[index],outbound_lengths[index])==ESPCONN_OK)cloud_tx_pending=1;
+    else cloud_fail();
+}
 static int send_frame(uint8_t opcode,const char *payload,size_t length)
 {
-    if(!cloud_connection_live||cloud_tx_pending||length>CLOUD_JSON_CAPACITY)return 0;
+    if(!cloud_connection_live||length>CLOUD_JSON_CAPACITY||outbound_count>=3U)return 0;
     uint8_t mask[4];if(os_get_random(mask,sizeof(mask))!=0)return 0;
     size_t header=length<126U?2U:4U;size_t total=header+4U+length;
-    if(total>=sizeof(cloud_tx))return 0;
-    cloud_tx[0]=(char)(0x80U|(opcode&0x0FU));
-    if(length<126U)cloud_tx[1]=(char)(0x80U|(uint8_t)length);
-    else{cloud_tx[1]=(char)0xFE;cloud_tx[2]=(char)((length>>8)&0xFFU);cloud_tx[3]=(char)(length&0xFFU);}
-    memcpy(cloud_tx+header,mask,4);
-    for(size_t i=0;i<length;i++)cloud_tx[header+4U+i]=payload[i]^(char)mask[i&3U];
-    sint8 result=espconn_secure_send(&cloud_connection,(uint8_t *)cloud_tx,(uint16)total);
-    if(result!=ESPCONN_OK)return 0;
-    cloud_tx_pending=1;return 1;
+    if(total>=CLOUD_TX_CAPACITY)return 0;
+    uint8_t index=(uint8_t)((outbound_head+outbound_count)%3U);
+    char *frame=outbound_queue[index];
+    frame[0]=(char)(0x80U|(opcode&0x0FU));
+    if(length<126U)frame[1]=(char)(0x80U|(uint8_t)length);
+    else{frame[1]=(char)0xFE;frame[2]=(char)((length>>8)&0xFFU);frame[3]=(char)(length&0xFFU);}
+    memcpy(frame+header,mask,4);
+    for(size_t i=0;i<length;i++)frame[header+4U+i]=payload[i]^(char)mask[i&3U];
+    outbound_lengths[index]=(uint16_t)total;outbound_count++;
+    flush_outbound();return 1;
 }
 static int send_message(const char *type,const char *payload)
 {
@@ -181,11 +194,11 @@ static void send_ack(const char *id,const char *status,const char *error)
     else snprintf(payload,sizeof(payload),"{\"commandId\":\"%s\",\"status\":\"%s\"}",id,status);
     (void)send_message("COMMAND_ACK",payload);
 }
-static void send_result(const char *id,const char *status,const char *error)
+static int send_result(const char *id,const char *status,const char *error)
 {
     char payload[180];if(error)snprintf(payload,sizeof(payload),"{\"commandId\":\"%s\",\"status\":\"%s\",\"errorCode\":\"%s\"}",id,status,error);
     else snprintf(payload,sizeof(payload),"{\"commandId\":\"%s\",\"status\":\"%s\"}",id,status);
-    (void)send_message("COMMAND_RESULT",payload);
+    return send_message("COMMAND_RESULT",payload);
 }
 static void persist_command_status(const char *id,const char *status,const char *error)
 {
@@ -196,7 +209,7 @@ static void persist_command_status(const char *id,const char *status,const char 
     else cfg->last_command_error[0]='\0';
     (void)storage_save();
 }
-static void report_state(const char *message_type)
+static int report_state(const char *message_type)
 {
     irrigation_state_t st=irrigation_get_state();wifi_manager_state_t wifi=wifi_manager_get_state();
     state_sequence++;
@@ -206,13 +219,14 @@ static void report_state(const char *message_type)
         SMART_SOIL_FIRMWARE_VERSION,storage_settings()->device_id,boot_id,(unsigned long)state_sequence,storage_settings()->config_version,
         wifi.rssi,(unsigned long)st.uptime_seconds,st.raw,st.moisture_percent,st.sensor_valid?"true":"false",
         st.pump_running?"true":"false",st.pump_requested?"true":"false",st.pump_enabled?"true":"false",st.auto_mode?"true":"false");
-    if(n>0&&(size_t)n<sizeof(payload))(void)send_message(message_type,payload);
+    if(n>0&&(size_t)n<sizeof(payload))return send_message(message_type,payload);
+    return 0;
 }
 static void send_hello(void)
 {
-    report_state("HELLO");
+    (void)report_state("HELLO");
 }
-static void send_config_report(void)
+static int send_config_report(void)
 {
     irrigation_state_t st=irrigation_get_state();
     float span=(float)(SOIL_DRY_RAW-SOIL_WET_RAW);
@@ -225,10 +239,10 @@ static void send_config_report(void)
         "{\"deviceId\":\"%s\",\"autoMode\":%s,\"moistureThreshold\":%.1f,\"moistureHysteresis\":%.1f,\"maxPumpDurationSeconds\":%u,\"pumpCooldownSeconds\":%u,\"reportIntervalSeconds\":%u,\"dryRaw\":%u,\"wetRaw\":%u,\"version\":%u}",
         storage_settings()->device_id,st.auto_mode?"true":"false",threshold,hysteresis,st.max_runtime_seconds,st.cooldown_seconds,
         storage_settings()->report_interval_seconds,SOIL_DRY_RAW,SOIL_WET_RAW,storage_settings()->config_version);
-    (void)send_message("CONFIG_REPORT",payload);
+    return send_message("CONFIG_REPORT",payload);
 }
-static void send_heartbeat(void){(void)send_message("HEARTBEAT","{}");}
-static void send_state_report(void){report_state("STATE_REPORT");}
+static int send_heartbeat(void){return send_message("HEARTBEAT","{}");}
+static int send_state_report(void){return report_state("STATE_REPORT");}
 
 static int http_content_length(const char *headers,size_t *length)
 {
@@ -293,7 +307,7 @@ static void send_registration(void)
     char proof[65];crypto_hex_encode(mac,sizeof(mac),proof);
     char body[1000];
     int b=snprintf(body,sizeof(body),
-        "{\"hardwareId\":\"%s\",\"model\":\"NodeMCU V2 ESP8266\",\"type\":\"SMART_IRRIGATION\",\"firmwareVersion\":\"%s\",\"protocolVersion\":1,\"sessionId\":\"%s\",\"claimToken\":\"%s\",\"registrationProof\":\"%s\",\"capabilities\":[{\"key\":\"pump\",\"type\":\"Boolean\",\"readable\":true,\"writable\":true},{\"key\":\"soilMoisture\",\"type\":\"Percentage\",\"readable\":true,\"writable\":false,\"unit\":\"%\"},{\"key\":\"autoMode\",\"type\":\"Boolean\",\"readable\":true,\"writable\":true},{\"key\":\"moistureThreshold\",\"type\":\"Percentage\",\"readable\":true,\"writable\":true,\"unit\":\"%\"}]}",
+        "{\"hardwareId\":\"%s\",\"model\":\"NodeMCU V2 ESP8266\",\"type\":\"SMART_IRRIGATION\",\"firmwareVersion\":\"%s\",\"protocolVersion\":1,\"sessionId\":\"%s\",\"claimToken\":\"%s\",\"registrationProof\":\"%s\",\"capabilities\":[{\"key\":\"pump\",\"type\":\"Boolean\",\"readable\":true,\"writable\":true},{\"key\":\"soilMoisture\",\"type\":\"Percentage\",\"readable\":true,\"writable\":false,\"unit\":\"%%\"},{\"key\":\"autoMode\",\"type\":\"Boolean\",\"readable\":true,\"writable\":true},{\"key\":\"moistureThreshold\",\"type\":\"Percentage\",\"readable\":true,\"writable\":true,\"unit\":\"%\"}]}",
         cfg->device_id,SMART_SOIL_FIRMWARE_VERSION,cfg->session_id,cfg->claim_token,proof);
     if(b<=0||(size_t)b>=sizeof(body)){cloud_phase=CLOUD_FAILED;return;}
     char host_header[80];if(cfg->cloud_port==443)strncpy(host_header,cfg->cloud_host,sizeof(host_header)-1);else snprintf(host_header,sizeof(host_header),"%s:%u",cfg->cloud_host,cfg->cloud_port);
@@ -325,10 +339,18 @@ static void handle_registration_response(const char *body,size_t length)
 }
 static void handle_websocket_upgrade(const char *headers)
 {
-    char value[64];
+    char value[64],date[64];
     if(!http_header(headers,"Sec-WebSocket-Accept",value,sizeof(value))||strcmp(value,websocket_accept)!=0){cloud_phase=CLOUD_FAILED;return;}
+    if(http_header(headers,"Date",date,sizeof(date))){
+        static const char *months[]={"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
+        char weekday[4],month_name[4],zone[4];int day=0,year=0,hour=0,minute=0,second=0,month=0;
+        if(sscanf(date,"%3s, %d %3s %d %d:%d:%d %3s",weekday,&day,month_name,&year,&hour,&minute,&second,zone)==8){
+            for(int i=0;i<12;i++)if(strncmp(month_name,months[i],3)==0)month=i+1;
+            if(month)set_server_time(days_from_civil(year,(unsigned)month,(unsigned)day)*86400+(int64_t)hour*3600+minute*60+second);
+        }
+    }
     cloud_phase=CLOUD_WEBSOCKET;cloud_connected=1;retry_delay_ms=5000U;last_heartbeat_us=0;last_state_us=0;
-    send_hello();send_config_report();send_heartbeat();
+    send_hello();(void)send_config_report();(void)send_heartbeat();
     last_heartbeat_us=system_get_time();
 }
 static void process_command(const char *json,const json_token_t *tokens,int count,int payload)
@@ -463,7 +485,12 @@ static void cloud_receive_cb(void *arg,char *data,unsigned short length)
     }
     if(cloud_phase==CLOUD_WEBSOCKET)process_ws_frames();
 }
-static void cloud_sent_cb(void *arg){(void)arg;cloud_tx_pending=0;}
+static void cloud_sent_cb(void *arg)
+{
+    (void)arg;cloud_tx_pending=0;
+    if(outbound_count){outbound_head=(uint8_t)((outbound_head+1U)%3U);outbound_count--;}
+    flush_outbound();
+}
 static void cloud_connect_cb(void *arg)
 {
     (void)arg;cloud_connection_live=1;cloud_tx_pending=0;cloud_rx_length=0;cloud_rx[0]='\0';
@@ -472,7 +499,9 @@ static void cloud_connect_cb(void *arg)
 }
 static void cloud_fail(void)
 {
-    cloud_connected=0;cloud_phase=CLOUD_FAILED;cloud_connection_live=0;cloud_tx_pending=0;
+    cloud_connected=0;cloud_phase=CLOUD_FAILED;
+    if(cloud_connection_live)cloud_disconnect_pending=1;
+    cloud_tx_pending=0;outbound_head=0;outbound_count=0;
     retry_at=xTaskGetTickCount()+pdMS_TO_TICKS(retry_delay_ms);
     if(retry_delay_ms<60000U){retry_delay_ms*=2U;if(retry_delay_ms>60000U)retry_delay_ms=60000U;}
 }
@@ -482,7 +511,7 @@ static void cloud_reconnect_cb(void *arg,sint8 error)
 }
 static void cloud_disconnect_cb(void *arg)
 {
-    (void)arg;cloud_fail();
+    (void)arg;cloud_connection_live=0;cloud_disconnect_pending=0;cloud_fail();
 }
 static void cloud_dns_found(const char *name,ip_addr_t *address,void *arg)
 {
@@ -515,7 +544,7 @@ static void poll_command_result(void)
     if(!result_queued){
         if(irrigation_pop_command_result(&queued_result))result_queued=1;
     }
-    if(result_queued&&cloud_phase==CLOUD_WEBSOCKET&&!cloud_tx_pending){
+    if(result_queued&&cloud_phase==CLOUD_WEBSOCKET){
         const char *status=queued_result.success?"SUCCESS":"FAILED";
         const char *error=queued_result.error_code[0]?queued_result.error_code:NULL;
         persist_command_status(queued_result.command_id,status,error);
@@ -526,7 +555,7 @@ int cloud_init(void)
 {
     app_settings_t *cfg=storage_settings();
     cloud_phase=CLOUD_IDLE;cloud_connected=0;cloud_paused=0;cloud_start_requested=cfg->cloud_enabled?1U:0U;
-    retry_delay_ms=5000U;retry_at=0;
+    retry_delay_ms=5000U;retry_at=0;outbound_head=outbound_count=0;cloud_tx_pending=0;
     uint8_t random[16];if(os_get_random(random,sizeof(random))==0)crypto_hex_encode(random,sizeof(random),boot_id);
     else snprintf(boot_id,sizeof(boot_id),"boot-%08X",(unsigned)system_get_chip_id());
     return 1;
@@ -537,6 +566,7 @@ int cloud_start_provision(const char *server_url,const char *session_id,const ch
     if(!parse_server_url(server_url,host,sizeof(host),&port))return 0;
     if(cfg->device_token[0]){
         if(strcmp(cfg->cloud_host,host)!=0||cfg->cloud_port!=port)return 0;
+        if(cloud_connected){cloud_paused=0;return 1;}
         cloud_paused=0;cloud_start_requested=1;return 1;
     }
     if(!session_id||!claim_token||strlen(session_id)>=sizeof(cfg->session_id)||strlen(claim_token)>=sizeof(cfg->claim_token))return 0;
@@ -555,10 +585,10 @@ void cloud_task(void *arg)
     (void)arg;
     for(;;){
         app_settings_t *cfg=storage_settings();
-        if(cloud_stop_requested){
-            cloud_stop_requested=0;
+        if(cloud_stop_requested||cloud_disconnect_pending){
+            cloud_stop_requested=0;cloud_disconnect_pending=0;
             if(cloud_connection_live)(void)espconn_secure_disconnect(&cloud_connection);
-            cloud_connection_live=0;cloud_connected=0;cloud_phase=CLOUD_IDLE;cloud_tx_pending=0;
+            cloud_connection_live=0;cloud_connected=0;cloud_phase=cloud_paused?CLOUD_IDLE:CLOUD_FAILED;cloud_tx_pending=0;outbound_head=outbound_count=0;
         }
         if(!cloud_paused&&cfg->cloud_enabled&&wifi_manager_get_state().connected){
             if(cloud_start_requested||((cloud_phase==CLOUD_IDLE||cloud_phase==CLOUD_FAILED)&&
