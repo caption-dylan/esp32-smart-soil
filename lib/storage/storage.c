@@ -7,7 +7,7 @@
 #include <stdio.h>
 
 #define STORAGE_MAGIC 0x534F494CU
-#define STORAGE_VERSION 1U
+#define STORAGE_VERSION 2U
 #define STORAGE_START_SECTOR 0x3F4U
 
 static app_settings_t settings;
@@ -29,6 +29,8 @@ static int random_bytes(uint8_t *out,size_t length)
 static void generate_secrets(void)
 {
     uint8_t bytes[16];
+    memset(settings.ap_password,0,sizeof(settings.ap_password));
+    memset(settings.pairing_code,0,sizeof(settings.pairing_code));
     if(!random_bytes(bytes,sizeof(bytes)))return;
     for(unsigned i=0;i<12;i++)settings.ap_password[i]=ap_alphabet[bytes[i]% (sizeof(ap_alphabet)-1)];
     settings.ap_password[12]='\0';
@@ -47,6 +49,8 @@ static void defaults(void)
     settings.pump_cooldown_seconds=60U;
     settings.report_interval_seconds=5U;
     settings.cloud_port=443U;
+    settings.config_version=1U;
+    settings.auto_mode=AUTO_MODE_DEFAULT;
     os_sprintf(settings.device_id,"soil-%08X",(unsigned)system_get_chip_id());
     os_sprintf(settings.ap_ssid,"SmartSoil-%06X",(unsigned)(system_get_chip_id()&0xFFFFFFU));
     generate_secrets();
@@ -91,6 +95,10 @@ int storage_reset_network(void)
     memset(settings.claim_token,0,sizeof(settings.claim_token));
     memset(settings.device_token,0,sizeof(settings.device_token));
     settings.cloud_port=443U;
+    settings.config_version=1U;
+    memset(settings.last_command_id,0,sizeof(settings.last_command_id));
+    memset(settings.last_command_status,0,sizeof(settings.last_command_status));
+    memset(settings.last_command_error,0,sizeof(settings.last_command_error));
     generate_secrets();
     return settings.ap_password[0]&&settings.pairing_code[0]?storage_save():0;
 }
