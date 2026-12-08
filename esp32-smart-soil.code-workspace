@@ -1,0 +1,11 @@
+{
+	"folders": [
+		{
+			"name": "esp32-smart-soil",
+			"path": "."
+		}
+	],
+	"settings": {
+		"stm32cube-ide-clangd.path": "cube"
+	}
+}
