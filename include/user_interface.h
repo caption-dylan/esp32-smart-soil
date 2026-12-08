@@ -36,9 +36,7 @@
 #endif
 
 #include "queue.h"
-#include "user_config.h"
-#include "spi_flash.h"
-#include "gpio.h"
+typedef uint8 GPIO_INT_TYPE;
 
 #ifndef MAC2STR
 #define MAC2STR(a) (a)[0], (a)[1], (a)[2], (a)[3], (a)[4], (a)[5]
