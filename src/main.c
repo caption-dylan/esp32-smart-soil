@@ -1,6 +1,5 @@
 #include <stdio.h>
 #include "esp_common.h"
-#include "user_interface.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -116,7 +115,16 @@ static void app_start(void)
 /**
  * ESP8266 RTOS SDK 入口。
  */
+static void app_start_task(void *arg)
+{
+    (void)arg;
+    app_start();
+    vTaskDelete(NULL);
+}
+
 void user_init(void)
 {
-    app_start();
+    if(xTaskCreate(app_start_task,"app_start",3072,NULL,2,NULL)!=pdPASS){
+        printf("APP START TASK FAILED\\r\\n");
+    }
 }
