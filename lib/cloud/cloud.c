@@ -615,6 +615,9 @@ int cloud_start_provision(const char *server_url,const char *session_id,const ch
         if(cloud_connected){cloud_paused=0;return 1;}
         cloud_paused=0;cloud_start_requested=1;return 1;
     }
+    uint8_t device_secret[32];
+    if(strlen(SMART_SOIL_OWNERSHIP_PROOF)!=64U||
+       !crypto_hex_decode(SMART_SOIL_DEVICE_SECRET_HEX,device_secret,sizeof(device_secret)))return 0;
     if(!session_id||!claim_token||!valid_command_id(session_id)||!valid_command_id(claim_token)||
        strlen(session_id)>=sizeof(cfg->session_id)||strlen(claim_token)>=sizeof(cfg->claim_token))return 0;
     strncpy(cfg->cloud_host,host,sizeof(cfg->cloud_host)-1);cfg->cloud_port=port;
