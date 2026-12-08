@@ -503,8 +503,9 @@ static void cloud_receive_cb(void *arg,char *data,unsigned short length)
         if(parsed<0){cloud_phase=CLOUD_FAILED;return;}
         if(parsed==0)return;
         if(cloud_phase==CLOUD_HTTP_REGISTER){
-            if(status!=201){printf("Cloud registration HTTP %d\r\n",status);cloud_phase=CLOUD_FAILED;return;}
-            handle_registration_response(body,body_length);
+            if(status!=201||body_length>=sizeof(registration_body)){printf("Cloud registration HTTP %d\r\n",status);cloud_fail();return;}
+            memcpy(registration_body,body,body_length);registration_body[body_length]='\0';
+            registration_body_length=(uint16_t)body_length;registration_response_pending=1;
         }else{
             if(status!=101){printf("Cloud WebSocket upgrade HTTP %d\r\n",status);cloud_phase=CLOUD_FAILED;return;}
             char headers[1200];size_t header_len=total-body_length;if(header_len>=sizeof(headers)){cloud_phase=CLOUD_FAILED;return;}
