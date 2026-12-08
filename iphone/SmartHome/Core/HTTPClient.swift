@@ -28,8 +28,7 @@ final class HTTPSDelegate: NSObject, URLSessionTaskDelegate, URLSessionDelegate,
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               challenge.protectionSpace.host.caseInsensitiveCompare(host) == .orderedSame,
               let trust = challenge.protectionSpace.serverTrust,
-              let cert = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
-              let leaf = cert.first else {
+              let leaf = SecTrustGetCertificateAtIndex(trust, 0) else {
             completionHandler(.cancelAuthenticationChallenge, nil); return
         }
         let actual = SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
