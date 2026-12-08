@@ -7,6 +7,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define STORE_MAGIC 0x534f494cU
@@ -90,8 +91,9 @@ static bool persist(record_t *next)
 }
 bool device_runtime_init(void)
 {
+    if (!pump_init()) return false;
     mutex = xSemaphoreCreateMutex();
-    if (!mutex || !pump_init()) return false;
+    if (!mutex) return false;
     soil_control_init(&soil, device_now_ms());
     storage_ok = flash_map_ok();
     if (storage_ok && system_param_load(STORE_SECTOR, 0, &record, sizeof record)) {
