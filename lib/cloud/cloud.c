@@ -346,8 +346,8 @@ static void send_registration(void)
 }
 static void handle_registration_response(const char *body,size_t length)
 {
-    char json[CLOUD_RX_CAPACITY];if(length>=sizeof(json)){cloud_phase=CLOUD_FAILED;return;}
-    memcpy(json,body,length);json[length]='\0';json_token_t tokens[96];int count=json_parse(json,tokens,96);
+    char json[1200];if(length>=sizeof(json)){cloud_fail();return;}
+    memcpy(json,body,length);json[length]='\0';json_token_t tokens[64];int count=json_parse(json,tokens,64);
     if(count<1){cloud_phase=CLOUD_FAILED;return;}
     int data=json_object_get(json,tokens,count,0,"data");
     char device_id[DEVICE_ID_CAPACITY],device_token[CLOUD_TOKEN_CAPACITY],ws_url[160];
@@ -523,7 +523,12 @@ static void cloud_connect_cb(void *arg)
 }
 static void cloud_fail(void)
 {
-    cloud_connected=0;cloud_phase=CLOUD_FAILED;
+    cloud_connected=0;
+    if(cloud_phase==CLOUD_HTTP_REGISTER&&!storage_settings()->device_token[0]){
+        app_settings_t *cfg=storage_settings();cfg->cloud_enabled=0;cfg->session_id[0]='\0';cfg->claim_token[0]='\0';(void)storage_save();
+        cloud_start_requested=0;
+    }
+    cloud_phase=CLOUD_FAILED;initial_reports_pending=0;tls_ready_pending=0;registration_response_pending=0;
     if(cloud_connection_live)cloud_disconnect_pending=1;
     cloud_tx_pending=0;
     if(outbound_queue)xQueueReset(outbound_queue);
@@ -543,6 +548,7 @@ static void cloud_dns_found(const char *name,ip_addr_t *address,void *arg)
 {
     (void)name;(void)arg;
     if(!address){cloud_fail();return;}
+    if(cloud_paused||cloud_stop_requested){cloud_phase=CLOUD_IDLE;return;}
     memcpy(cloud_tcp.remote_ip,&address->addr,4);
     cloud_phase=CLOUD_TLS;
     if(espconn_secure_connect(&cloud_connection)!=ESPCONN_OK)cloud_fail();
