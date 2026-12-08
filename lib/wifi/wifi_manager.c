@@ -21,7 +21,8 @@ static void scan_done(void *arg,STATUS status)
 {
     scan_count=0;
     if(status==OK){
-        struct bss_info *item=(struct bss_info *)arg;
+        scaninfo *info=(scaninfo *)arg;
+        struct bss_info *item=(info&&info->pbss)?STAILQ_FIRST(info->pbss):NULL;
         while(item&&scan_count<WIFI_SCAN_LIMIT){
             wifi_scan_item_t *out=&scan_items[scan_count];
             memset(out,0,sizeof(*out));
