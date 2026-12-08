@@ -455,17 +455,21 @@ static void process_ws_frames(void)
         uint8_t first=(uint8_t)cloud_rx[0],second=(uint8_t)cloud_rx[1];
         uint8_t opcode=first&0x0FU;size_t length=second&0x7FU;size_t offset=2U;
         if(length==126U){if(cloud_rx_length<4U)return;length=((size_t)(uint8_t)cloud_rx[2]<<8)|(uint8_t)cloud_rx[3];offset=4U;}
-        else if(length==127U){cloud_phase=CLOUD_FAILED;return;}
+        else if(length==127U){cloud_fail();return;}
         uint8_t mask[4]={0};int masked=(second&0x80U)!=0;
         if(masked){if(cloud_rx_length<offset+4U)return;memcpy(mask,cloud_rx+offset,4);offset+=4U;}
-        if(length>CLOUD_MAX_FRAME){cloud_phase=CLOUD_FAILED;return;}
+        if(length>CLOUD_MAX_FRAME){cloud_fail();return;}
         if(cloud_rx_length<offset+length)return;
-        char frame[CLOUD_MAX_FRAME+1U];
-        for(size_t i=0;i<length;i++)frame[i]=cloud_rx[offset+i]^(masked?mask[i&3U]:0);
-        frame[length]='\0';
-        if(opcode==0x1U)process_ws_message(frame,length);
-        else if(opcode==0x8U){cloud_phase=CLOUD_FAILED;cloud_connected=0;return;}
-        else if(opcode==0x9U)(void)send_frame(0xAU,frame,length);
+        for(size_t i=0;i<length;i++)frame_buffer[i]=cloud_rx[offset+i]^(masked?mask[i&3U]:0);
+        frame_buffer[length]='\0';
+        if(opcode==0x1U){
+            cloud_inbound_t item;item.length=(uint16_t)length;memcpy(item.payload,frame_buffer,length+1U);
+            if(!inbound_queue||xQueueSend(inbound_queue,&item,0)!=pdTRUE){cloud_fail();return;}
+        }else if(opcode==0x8U){cloud_fail();return;}
+        else if(opcode==0x9U){
+            if(length>sizeof(pong_payload)){cloud_fail();return;}
+            memcpy(pong_payload,frame_buffer,length);pending_pong_length=(uint16_t)length;pending_pong=1;
+        }
         remove_rx_prefix(offset+length);
     }
 }
@@ -491,12 +495,7 @@ static void cloud_receive_cb(void *arg,char *data,unsigned short length)
     }
     if(cloud_phase==CLOUD_WEBSOCKET)process_ws_frames();
 }
-static void cloud_sent_cb(void *arg)
-{
-    (void)arg;cloud_tx_pending=0;
-    if(outbound_count){outbound_head=(uint8_t)((outbound_head+1U)%3U);outbound_count--;}
-    flush_outbound();
-}
+static void cloud_sent_cb(void *arg){(void)arg;cloud_tx_pending=0;}
 static void cloud_connect_cb(void *arg)
 {
     (void)arg;cloud_connection_live=1;cloud_tx_pending=0;cloud_rx_length=0;cloud_rx[0]='\0';
@@ -507,7 +506,9 @@ static void cloud_fail(void)
 {
     cloud_connected=0;cloud_phase=CLOUD_FAILED;
     if(cloud_connection_live)cloud_disconnect_pending=1;
-    cloud_tx_pending=0;outbound_head=0;outbound_count=0;
+    cloud_tx_pending=0;
+    if(outbound_queue)xQueueReset(outbound_queue);
+    if(inbound_queue)xQueueReset(inbound_queue);
     retry_at=xTaskGetTickCount()+pdMS_TO_TICKS(retry_delay_ms);
     if(retry_delay_ms<60000U){retry_delay_ms*=2U;if(retry_delay_ms>60000U)retry_delay_ms=60000U;}
 }
@@ -561,7 +562,10 @@ int cloud_init(void)
 {
     app_settings_t *cfg=storage_settings();
     cloud_phase=CLOUD_IDLE;cloud_connected=0;cloud_paused=0;cloud_start_requested=cfg->cloud_enabled?1U:0U;
-    retry_delay_ms=5000U;retry_at=0;outbound_head=outbound_count=0;cloud_tx_pending=0;
+    retry_delay_ms=5000U;retry_at=0;cloud_tx_pending=0;
+    outbound_queue=xQueueCreate(4,sizeof(cloud_outbound_t));
+    inbound_queue=xQueueCreate(2,sizeof(cloud_inbound_t));
+    if(!outbound_queue||!inbound_queue)return 0;
     uint8_t random[16];if(os_get_random(random,sizeof(random))==0)crypto_hex_encode(random,sizeof(random),boot_id);
     else snprintf(boot_id,sizeof(boot_id),"boot-%08X",(unsigned)system_get_chip_id());
     return 1;
@@ -594,14 +598,14 @@ void cloud_task(void *arg)
         if(cloud_stop_requested||cloud_disconnect_pending){
             cloud_stop_requested=0;cloud_disconnect_pending=0;
             if(cloud_connection_live)(void)espconn_secure_disconnect(&cloud_connection);
-            cloud_connection_live=0;cloud_connected=0;cloud_phase=cloud_paused?CLOUD_IDLE:CLOUD_FAILED;cloud_tx_pending=0;outbound_head=outbound_count=0;
+            cloud_connection_live=0;cloud_connected=0;cloud_phase=cloud_paused?CLOUD_IDLE:CLOUD_FAILED;cloud_tx_pending=0;
+            if(outbound_queue)xQueueReset(outbound_queue);if(inbound_queue)xQueueReset(inbound_queue);
         }
-        if(!cloud_paused&&cfg->cloud_enabled&&wifi_manager_get_state().connected){
-            if(cloud_start_requested||((cloud_phase==CLOUD_IDLE||cloud_phase==CLOUD_FAILED)&&
-               (int32_t)(xTaskGetTickCount()-retry_at)>=0)){
-                cloud_start_requested=0;start_cloud_connection();
-            }
-            if(cloud_phase==CLOUD_WEBSOCKET){
+        if(cloud_phase==CLOUD_WEBSOCKET){
+            cloud_inbound_t incoming;
+            if(inbound_queue&&xQueueReceive(inbound_queue,&incoming,0)==pdTRUE)process_ws_message(incoming.payload,incoming.length);
+            if(pending_pong&&queue_frame(0xAU,pong_payload,pending_pong_length))pending_pong=0;
+            if(!cloud_paused&&cfg->cloud_enabled&&wifi_manager_get_state().connected){
                 uint32_t now_us=system_get_time();
                 if(last_heartbeat_us==0||(uint32_t)(now_us-last_heartbeat_us)>=CLOUD_HEARTBEAT_SECONDS*1000000U){
                     if(send_heartbeat())last_heartbeat_us=now_us;
@@ -611,6 +615,18 @@ void cloud_task(void *arg)
                     if(send_state_report())last_state_us=now_us;
                 }
                 poll_command_result();
+            }
+            if(!cloud_tx_pending&&outbound_queue){
+                cloud_outbound_t outgoing;
+                if(xQueueReceive(outbound_queue,&outgoing,0)==pdTRUE){
+                    if(!send_frame(outgoing.opcode,outgoing.payload,outgoing.length))cloud_fail();
+                }
+            }
+        }
+        if(!cloud_paused&&cfg->cloud_enabled&&wifi_manager_get_state().connected){
+            if(cloud_start_requested||((cloud_phase==CLOUD_IDLE||cloud_phase==CLOUD_FAILED)&&
+               (int32_t)(xTaskGetTickCount()-retry_at)>=0)){
+                cloud_start_requested=0;start_cloud_connection();
             }
         }
         vTaskDelay(100U/portTICK_RATE_MS);
