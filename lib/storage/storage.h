@@ -28,6 +28,10 @@ typedef struct {
     uint16_t pump_cooldown_seconds;
     uint16_t report_interval_seconds;
     uint16_t cloud_port;
+    uint16_t config_version;
+    char last_command_id[65];
+    char last_command_status[16];
+    char last_command_error[32];
     char device_id[DEVICE_ID_CAPACITY];
     char ap_ssid[33];
     char ap_password[17];
