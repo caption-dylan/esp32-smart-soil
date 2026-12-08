@@ -75,6 +75,12 @@ int json_token_int(const char *text,const json_token_t *token,int *value)
     char buf[24];int n=token->end-token->start;if(n<=0||n>=(int)sizeof(buf))return 0;
     memcpy(buf,text+token->start,(size_t)n);buf[n]='\0';char *end=NULL;long v=strtol(buf,&end,10);if(!end||*end||v<-2147483647L||v>2147483647L)return 0;*value=(int)v;return 1;
 }
+int json_token_float(const char *text,const json_token_t *token,float *value)
+{
+    if(!token||token->type!=JSON_PRIMITIVE||!value)return 0;
+    char buf[32];int n=token->end-token->start;if(n<=0||n>=(int)sizeof(buf))return 0;
+    memcpy(buf,text+token->start,(size_t)n);buf[n]='\\0';char *end=NULL;float v=strtof(buf,&end);if(!end||*end||v!=v||v>100000.0f||v< -100000.0f)return 0;*value=v;return 1;
+}
 int json_token_bool(const char *text,const json_token_t *token,int *value)
 {
     if(!token||token->type!=JSON_PRIMITIVE||!value)return 0;
