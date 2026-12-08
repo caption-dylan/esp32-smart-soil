@@ -124,6 +124,7 @@ static void app_start_task(void *arg)
 
 void user_init(void)
 {
+    espconn_init();
     if(xTaskCreate(app_start_task,"app_start",3072,NULL,2,NULL)!=pdPASS){
         printf("APP START TASK FAILED\\r\\n");
     }
