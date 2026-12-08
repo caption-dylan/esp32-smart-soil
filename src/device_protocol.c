@@ -15,6 +15,19 @@ static uint32_t sequence, clock_tick;
 static uint64_t clock_epoch_ms;
 static bool clock_valid;
 
+cJSON *device_json_parse(const char *text)
+{
+    if(!text)return NULL;
+    unsigned depth=0;bool quoted=false,escape=false;
+    for(const unsigned char *p=(const unsigned char*)text;*p;p++){
+        if(quoted){if(escape)escape=false;else if(*p=='\\')escape=true;else if(*p=='"')quoted=false;continue;}
+        if(*p=='"')quoted=true;
+        else if(*p=='{'||*p=='['){if(++depth>16)return NULL;}
+        else if(*p=='}'||*p==']'){if(!depth)return NULL;depth--;}
+    }
+    if(depth||quoted||escape)return NULL;
+    return cJSON_ParseWithOpts(text,NULL,1);
+}
 static cJSON *item(cJSON *o,const char *k){return o&&(o->type&255)==cJSON_Object?cJSON_GetObjectItem(o,k):NULL;}
 const char *device_json_string(cJSON *o,const char *k)
 {
@@ -242,7 +255,7 @@ static bool result_message(device_tls_t *t,const char *type,const char *device,c
 bool device_cloud_message(device_tls_t *t,const char *id,char *json,bool *reboot)
 {
     *reboot=false;
-    cJSON *o=cJSON_ParseWithOpts(json,NULL,1);if(!o)return false;
+    cJSON *o=device_json_parse(json);if(!o)return false;
     const char *type=device_json_string(o,"type"),*target=device_json_string(o,"deviceId");
     cJSON *p=item(o,"payload");bool ok=true;
     if(!type||!target||strcmp(target,id)){ok=false;goto done;}
