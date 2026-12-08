@@ -92,7 +92,7 @@ static bool register_cloud(const device_binding_t *b)
     device_tls_close(tls);free(tls);memset(json,0,strlen(json));free(json);
     bool ok=false;
     if(received&&status==201){
-        cJSON *o=cJSON_ParseWithOpts(reply,NULL,1);
+        cJSON *o=device_json_parse(reply);
         cJSON *data=o?cJSON_GetObjectItem(o,"data"):NULL;
         const char *id=device_json_string(data,"deviceId"),*token=device_json_string(data,"deviceToken");
         if(id&&token&&device_runtime_register(id,token)){ok=true;registration_error=NULL;}
@@ -195,6 +195,7 @@ static void network_task(void *arg)
             if(serve_local(&reconfigure)&&reconfigure){
                 if(device_runtime_binding(b)){
                     registration_error=NULL;configure_station(b);last_register=device_now_ms()-5000U;
+                    delay_ms(100);continue;
                 }
             }
         }
@@ -219,6 +220,7 @@ static void network_task(void *arg)
 bool device_network_start(void)
 {
     if(!provision_ready()){wifi_station_disconnect();wifi_set_opmode_current(NULL_MODE);return false;}
-    return xTaskCreate(network_task,"soil_net",2048,NULL,1,NULL)==pdPASS;
+    if(xTaskCreate(network_task,"soil_net",2048,NULL,1,NULL)==pdPASS)return true;
+    wifi_set_opmode_current(NULL_MODE);return false;
 }
 #endif
