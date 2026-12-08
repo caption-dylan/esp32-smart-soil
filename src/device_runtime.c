@@ -1,0 +1,256 @@
+#include "device_runtime.h"
+#include "config.h"
+#include "adc.h"
+#include "pump.h"
+#include "esp_common.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include <stddef.h>
+#include <string.h>
+
+#define STORE_MAGIC 0x534f494cU
+#define STORE_FORMAT 1U
+/* 4 MB NodeMCU, non-OTA SDK image below 1 MB. Reserve 0x3F0000–0x3F2FFF.
+ * Never use a filesystem/OTA image overlapping these three sectors. */
+#define STORE_SECTOR 0x3f0U
+
+typedef struct {
+    uint32_t magic, format;
+    device_binding_t binding;
+    soil_config_t config;
+    uint32_t next_start;
+    char starts[DEVICE_RECENT][DEVICE_ID_CAP];
+    uint32_t crc;
+} record_t;
+typedef char record_size_check[(sizeof(record_t) % 4 == 0 && sizeof(record_t) < 4096) ? 1 : -1];
+
+typedef struct { char id[DEVICE_ID_CAP]; device_result_t result; } recent_t;
+static record_t record;
+static soil_control_t soil;
+static recent_t recent[DEVICE_RECENT];
+static unsigned recent_next;
+static xSemaphoreHandle mutex;
+static bool storage_ok;
+
+uint32_t device_now_ms(void) { return (uint32_t)xTaskGetTickCount() * portTICK_RATE_MS; }
+
+static uint32_t crc32(const void *data, size_t n)
+{
+    const unsigned char *p = data;
+    uint32_t crc = ~0U;
+    while (n--) {
+        crc ^= *p++;
+        for (unsigned i = 0; i < 8; i++) crc = (crc >> 1) ^ (0xedb88320U & (0U - (crc & 1U)));
+    }
+    return ~crc;
+}
+static bool flash_map_ok(void)
+{
+    flash_size_map m = system_get_flash_size_map();
+    return m == FLASH_SIZE_32M_MAP_512_512 || m == FLASH_SIZE_32M_MAP_1024_1024;
+}
+static bool text_ok(const char *s, size_t n) { return memchr(s, 0, n) != NULL; }
+static bool id_ok(const char *s)
+{
+    if (!s || !*s || strlen(s) >= DEVICE_ID_CAP) return false;
+    for (; *s; s++) if (!((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') ||
+        (*s >= '0' && *s <= '9') || *s == '-' || *s == '_')) return false;
+    return true;
+}
+static bool binding_ok(const device_binding_t *b)
+{
+    return text_ok(b->ssid, sizeof b->ssid) && text_ok(b->password, sizeof b->password) &&
+        text_ok(b->session_id, sizeof b->session_id) && text_ok(b->claim_token, sizeof b->claim_token) &&
+        text_ok(b->device_id, sizeof b->device_id) && text_ok(b->device_token, sizeof b->device_token) &&
+        text_ok(b->local_token, sizeof b->local_token);
+}
+static void lock(void) { xSemaphoreTake(mutex, portMAX_DELAY); }
+static void unlock(void) { xSemaphoreGive(mutex); }
+static void apply_output(void)
+{
+    pump_set_running(soil.running);
+    if (soil.running && !pump_is_running()) soil_control_stop(&soil, device_now_ms());
+}
+static void stop_locked(void)
+{
+    soil_control_stop(&soil, device_now_ms());
+    soil.stopped_ms = device_now_ms();
+    apply_output();
+}
+static bool persist(record_t *next)
+{
+    if (!flash_map_ok()) return false;
+    next->magic = STORE_MAGIC;
+    next->format = STORE_FORMAT;
+    next->crc = crc32(next, offsetof(record_t, crc));
+    if (!system_param_save_with_protect(STORE_SECTOR, next, sizeof(*next))) return false;
+    record = *next;
+    return true;
+}
+bool device_runtime_init(void)
+{
+    mutex = xSemaphoreCreateMutex();
+    if (!mutex || !pump_init()) return false;
+    soil_control_init(&soil, device_now_ms());
+    storage_ok = flash_map_ok();
+    if (storage_ok && system_param_load(STORE_SECTOR, 0, &record, sizeof record)) {
+        if (record.magic == STORE_MAGIC) {
+            storage_ok = record.format == STORE_FORMAT &&
+                record.crc == crc32(&record, offsetof(record_t, crc)) &&
+                binding_ok(&record.binding) && soil_config_valid(&record.config);
+            for (unsigned i=0; i<DEVICE_RECENT; i++)
+                storage_ok = storage_ok && text_ok(record.starts[i], sizeof record.starts[i]);
+            if (storage_ok && record.binding.device_id[0] && !record.binding.revoked)
+                soil.config = record.config;
+        } else if (record.magic != 0xffffffffU && record.magic != 0) storage_ok = false;
+    }
+    if (record.magic != STORE_MAGIC || !storage_ok) {
+        memset(&record, 0, sizeof record);
+        record.config = soil.config;
+    }
+    if (record.binding.revoked) soil.config.auto_mode = false;
+    apply_output();
+    return true;
+}
+void device_runtime_sample(void)
+{
+    uint16_t raw = 0;
+    bool healthy = soil_adc_read(&raw);
+    lock();
+    soil_control_sample(&soil, healthy, raw, device_now_ms());
+    apply_output();
+    unlock();
+}
+void device_runtime_tick(void)
+{
+    lock(); soil_control_tick(&soil, device_now_ms()); apply_output(); unlock();
+}
+void device_runtime_snapshot(soil_control_t *out) { lock(); *out = soil; unlock(); }
+bool device_runtime_binding(device_binding_t *out)
+{
+    lock(); *out = record.binding; bool ok = storage_ok; unlock(); return ok;
+}
+bool device_runtime_provision(const device_binding_t *next)
+{
+    if (!binding_ok(next) || !next->ssid[0] || !id_ok(next->session_id) ||
+        strlen(next->claim_token) < 32 || strlen(next->local_token) < 32 ||
+        next->device_id[0] || next->device_token[0] || next->revoked) return false;
+    lock();
+    bool ok = false;
+    if (storage_ok && !record.binding.device_id[0] && !record.binding.revoked) {
+        stop_locked();
+        record_t *n = malloc(sizeof *n);
+        if (n) { *n = record; n->binding = *next; ok = persist(n); memset(n,0,sizeof *n); free(n); }
+    }
+    unlock(); return ok;
+}
+bool device_runtime_register(const char *id, const char *token)
+{
+    if (!id_ok(id) || !token || strlen(token) < 32 || strlen(token) >= DEVICE_TOKEN_CAP) return false;
+    lock(); bool ok = false;
+    if (storage_ok && record.binding.session_id[0] && !record.binding.device_id[0]) {
+        stop_locked();
+        record_t *n = malloc(sizeof *n);
+        if (n) {
+            *n = record;
+            strcpy(n->binding.device_id, id); strcpy(n->binding.device_token, token);
+            memset(n->binding.session_id, 0, sizeof n->binding.session_id);
+            memset(n->binding.claim_token, 0, sizeof n->binding.claim_token);
+            ok = persist(n); memset(n,0,sizeof *n); free(n);
+        }
+    }
+    unlock(); return ok;
+}
+static bool clear_binding(bool revoke, bool only_pending)
+{
+    lock(); bool ok = false;
+    if (!only_pending || !record.binding.device_id[0]) {
+        stop_locked();
+        soil_control_init(&soil, device_now_ms());
+        memset(recent,0,sizeof recent); recent_next=0;
+        record_t *n = calloc(1,sizeof *n);
+        if (n) {
+            n->config = soil.config; n->binding.revoked = revoke;
+            ok = persist(n); memset(n,0,sizeof *n); free(n);
+        }
+        if (ok) storage_ok = true;
+        else { storage_ok = false; memset(&record.binding,0,sizeof record.binding); record.binding.revoked=true; }
+    }
+    unlock(); return ok;
+}
+bool device_runtime_cancel(void) { return clear_binding(false, true); }
+void device_runtime_revoke(void) { (void)clear_binding(true, false); }
+bool device_runtime_reset(void) { return clear_binding(false, false); }
+void device_runtime_stop(void) { lock(); stop_locked(); unlock(); }
+
+static bool find_locked(const char *id, device_result_t *out)
+{
+    for (unsigned i=0; i<DEVICE_RECENT; i++) {
+        if (recent[i].id[0] && strcmp(recent[i].id,id)==0) { *out=recent[i].result; return true; }
+        if (record.starts[i][0] && strcmp(record.starts[i],id)==0) { *out=DEVICE_CONFLICT; return true; }
+    }
+    return false;
+}
+static void remember(const char *id, device_result_t result)
+{
+    recent_t *r=&recent[recent_next++ % DEVICE_RECENT];
+    strcpy(r->id,id); r->result=result;
+}
+bool device_runtime_command_status(const char *id, device_result_t *out)
+{
+    if (!id_ok(id)) return false;
+    lock(); bool found=find_locked(id,out); unlock(); return found;
+}
+device_result_t device_runtime_pump(const char *id, bool enabled, uint32_t seconds)
+{
+    if (!id_ok(id)) return DEVICE_INVALID;
+    lock(); device_result_t result;
+    if (find_locked(id,&result)) { unlock(); return result; }
+    if (!storage_ok || record.binding.revoked || !record.binding.device_id[0]) result=DEVICE_STORAGE;
+    else if (!enabled) {
+        soil_control_manual(&soil,false,0,device_now_ms()); apply_output(); result=DEVICE_OK;
+    } else {
+        soil_control_t candidate = soil;
+        if (!soil_control_manual(&candidate,true,seconds,device_now_ms())) result=DEVICE_SAFETY;
+        else {
+            /* Persist start identity before activating output, including across reboot. */
+            record_t *n = malloc(sizeof *n);
+            if (!n) result=DEVICE_STORAGE;
+            else {
+                *n=record; strcpy(n->starts[n->next_start++ % DEVICE_RECENT],id);
+                if (!persist(n)) result=DEVICE_STORAGE;
+                else {
+                    soil=candidate; soil.started_ms=device_now_ms(); apply_output();
+                    result=pump_is_running()?DEVICE_OK:DEVICE_SAFETY;
+                }
+                memset(n,0,sizeof *n); free(n);
+            }
+        }
+    }
+    remember(id,result); unlock(); return result;
+}
+device_result_t device_runtime_config(const char *id,const soil_config_t *cfg)
+{
+    if (!id_ok(id) || !soil_config_valid(cfg)) return DEVICE_INVALID;
+    lock(); device_result_t result;
+    if (find_locked(id,&result)) { unlock(); return result; }
+    if (!storage_ok || record.binding.revoked || !record.binding.device_id[0]) result=DEVICE_STORAGE;
+    else if (cfg->version <= soil.config.version) result=DEVICE_CONFLICT;
+    else {
+        stop_locked();
+        soil_control_t candidate=soil;
+        if (!soil_control_configure(&candidate,cfg,device_now_ms())) result=DEVICE_INVALID;
+        else {
+            record_t *n=malloc(sizeof *n);
+            if (!n) result=DEVICE_STORAGE;
+            else {
+                *n=record; n->config=*cfg;
+                if (!persist(n)) result=DEVICE_STORAGE;
+                else {soil=candidate; result=DEVICE_OK;}
+                memset(n,0,sizeof *n); free(n);
+            }
+        }
+    }
+    remember(id,result); unlock(); return result;
+}
