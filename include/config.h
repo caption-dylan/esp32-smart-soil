@@ -18,6 +18,7 @@
 #define AUTO_MODE_DEFAULT       0U
 #define PUMP_MAX_RUNTIME_SECONDS 10U
 #define PUMP_COOLDOWN_SECONDS   60U
+#define SMART_SOIL_FIRMWARE_VERSION "0.3.0"
 
 /* 水泵控制引脚 */
 #define PUMP_IA_PIN             5U
