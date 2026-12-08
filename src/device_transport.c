@@ -9,6 +9,9 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Legacy Espressif libmbedtls references this from ssl_tls.o. Match its\n * documented TLS maximum; reducing this requires rebuilding/verifying the SDK. */
+unsigned int max_content_len = 16384U;
+
 bool device_random(unsigned char *buf, size_t n) { return os_get_random(buf,n)==0; }
 static int rng(void *ctx, unsigned char *buf, size_t n) { (void)ctx; return device_random(buf,n)?0:-1; }
 
