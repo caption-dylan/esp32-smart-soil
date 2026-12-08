@@ -16,6 +16,7 @@
 #include "lwip/ip_addr.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
 
 #ifndef SMART_SOIL_DEVICE_SECRET_HEX
@@ -95,7 +96,7 @@ static void cloud_fail(void)
 {
     cloud_connected=0;cloud_phase=CLOUD_FAILED;
     if(cloud_connection_live)cloud_disconnect_pending=1;
-    cloud_tx_pending=0;outbound_head=0;outbound_count=0;
+    cloud_tx_pending=0;tx_completed=0;if(outbound_queue)xQueueReset(outbound_queue);if(inbound_queue)xQueueReset(inbound_queue);
     retry_at=xTaskGetTickCount()+pdMS_TO_TICKS(retry_delay_ms);
     if(retry_delay_ms<60000U){retry_delay_ms*=2U;if(retry_delay_ms>60000U)retry_delay_ms=60000U;}
 }
@@ -149,7 +150,9 @@ int cloud_init(void)
 {
     app_settings_t *cfg=storage_settings();
     cloud_phase=CLOUD_IDLE;cloud_connected=0;cloud_paused=0;cloud_start_requested=cfg->cloud_enabled?1U:0U;
-    retry_delay_ms=5000U;retry_at=0;outbound_head=outbound_count=0;cloud_tx_pending=0;
+    retry_delay_ms=5000U;retry_at=0;cloud_tx_pending=0;tx_completed=0;
+    outbound_queue=xQueueCreate(4,sizeof(cloud_outbound_t));inbound_queue=xQueueCreate(2,sizeof(cloud_inbound_t));
+    if(!outbound_queue||!inbound_queue)return 0;
     uint8_t random[16];if(os_get_random(random,sizeof(random))==0)crypto_hex_encode(random,sizeof(random),boot_id);
     else snprintf(boot_id,sizeof(boot_id),"boot-%08X",(unsigned)system_get_chip_id());
     return 1;
@@ -182,7 +185,20 @@ void cloud_task(void *arg)
         if(cloud_stop_requested||cloud_disconnect_pending){
             cloud_stop_requested=0;cloud_disconnect_pending=0;
             if(cloud_connection_live)(void)espconn_secure_disconnect(&cloud_connection);
-            cloud_connection_live=0;cloud_connected=0;cloud_phase=cloud_paused?CLOUD_IDLE:CLOUD_FAILED;cloud_tx_pending=0;outbound_head=outbound_count=0;
+            cloud_connection_live=0;cloud_connected=0;cloud_phase=cloud_paused?CLOUD_IDLE:CLOUD_FAILED;cloud_tx_pending=0;tx_completed=0;
+            if(outbound_queue)xQueueReset(outbound_queue);if(inbound_queue)xQueueReset(inbound_queue);
+        }
+        if(tx_completed)tx_completed=0;
+        if(cloud_phase==CLOUD_WEBSOCKET){
+            cloud_inbound_t incoming;
+            if(inbound_queue&&xQueueReceive(inbound_queue,&incoming,0)==pdTRUE)process_ws_message(incoming.payload,incoming.length);
+            if(pending_pong&&queue_frame(0xAU,pong_payload,pending_pong_length))pending_pong=0;
+            if(!cloud_tx_pending&&outbound_queue){
+                cloud_outbound_t outgoing;
+                if(xQueueReceive(outbound_queue,&outgoing,0)==pdTRUE){
+                    if(!send_frame(outgoing.opcode,outgoing.payload,outgoing.length))cloud_fail();
+                }
+            }
         }
         if(!cloud_paused&&cfg->cloud_enabled&&wifi_manager_get_state().connected){
             if(cloud_start_requested||((cloud_phase==CLOUD_IDLE||cloud_phase==CLOUD_FAILED)&&
