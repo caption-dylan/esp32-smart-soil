@@ -198,7 +198,7 @@ static int local_pair_verify(const char *body,http_client_t *client,const uint8_
     cfg->paired=1;pair_fail_count=0;strncpy(cfg->owner_client_id,client_id,sizeof(cfg->owner_client_id)-1);
     memset(cfg->pairing_code,0,sizeof(cfg->pairing_code));
     if(!storage_save()){cfg->paired=0;memset(cfg->local_token,0,sizeof(cfg->local_token));send_json(client,500,"STORAGE_ERROR","Could not persist device owner","null");return 1;}
-    challenge_id[0]=challenge_value[0]=challenge_client[0]='\0';memset(nonce_cache,0,sizeof(nonce_cache));nonce_cache_next=0;
+    challenge_id[0]=challenge_value[0]=challenge_client[0]='\0';last_request_counter=0;
     char token[65],data[100];crypto_hex_encode(cfg->local_token,32,token);snprintf(data,sizeof(data),"{\"localToken\":\"%s\",\"algorithm\":\"HMAC-SHA256\"}",token);
     send_json(client,201,"OK","",data);return 1;
 }
