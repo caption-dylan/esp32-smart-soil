@@ -384,16 +384,16 @@ static void process_command(const char *json,const json_token_t *tokens,int coun
     char command_id[65],action[32];int params=json_object_get(json,tokens,count,payload,"params");
     if(!copy_json_string(json,tokens,count,payload,"id",command_id,sizeof(command_id))||
        !copy_json_string(json,tokens,count,payload,"action",action,sizeof(action))||!valid_command_id(command_id))return;
-    char expiry_text[40];int64_t expiry=-1;
-    if(copy_json_string(json,tokens,count,payload,"expiresAt",expiry_text,sizeof(expiry_text)))expiry=parse_iso_epoch(expiry_text);
-    int64_t server_now=cloud_now_epoch();
-    if(server_now<0||expiry<0||server_now>=expiry){persist_command_status(command_id,"FAILED","COMMAND_EXPIRED");send_ack(command_id,"FAILED",server_now<0?"CLOCK_UNSYNCED":"COMMAND_EXPIRED");return;}
     app_settings_t *cfg=storage_settings();
     if(strcmp(cfg->last_command_id,command_id)==0){
         if(strcmp(cfg->last_command_status,"EXECUTING")==0)send_ack(command_id,"EXECUTING",NULL);
         else send_result(command_id,cfg->last_command_status[0]?cfg->last_command_status:"FAILED",cfg->last_command_error[0]?cfg->last_command_error:NULL);
         return;
     }
+    char expiry_text[40];int64_t expiry=-1;
+    if(copy_json_string(json,tokens,count,payload,"expiresAt",expiry_text,sizeof(expiry_text)))expiry=parse_iso_epoch(expiry_text);
+    int64_t server_now=cloud_now_epoch();
+    if(server_now<0||expiry<0||server_now>=expiry){persist_command_status(command_id,"FAILED","COMMAND_EXPIRED");send_ack(command_id,"FAILED",server_now<0?"CLOCK_UNSYNCED":"COMMAND_EXPIRED");return;}
     persist_command_status(command_id,"EXECUTING",NULL);
     if(strcmp(action,"SET_PUMP")==0){
         int enabled=0,duration=0;
