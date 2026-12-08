@@ -218,7 +218,7 @@ public struct DeviceReading: Sendable, Equatable {
     public let state: DeviceState
     public let route: DeviceRoute
     public let observedAt: Date
-    public var isLive: Bool { route != .cached && state.online && Date().timeIntervalSince(observedAt) < 45 }
+    public var isLive: Bool { route != .cached && state.online && (0..<45).contains(Date().timeIntervalSince(observedAt)) }
 }
 public struct CommandReceipt: Sendable, Equatable {
     public let id: String
