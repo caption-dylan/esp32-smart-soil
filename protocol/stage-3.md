@@ -28,7 +28,7 @@ POST /auth/revoke: refreshToken -> revoked.
 
 ## Device provisioning
 
-POST /provisioning/sessions: homeId, nullable roomId, hardwareId, ownershipProof -> sessionId, claimToken, expiresAt. Requires pre-enrolled hardwareId, Ed25519 publicKey and SHA-256 ownership proof hash. The ownership proof should contain at least 128 bits of entropy.
+POST /provisioning/sessions: homeId, nullable roomId, hardwareId, ownershipProof -> sessionId, claimToken, expiresAt. Requires pre-enrolled hardwareId, a per-device 32-byte HMAC secret and SHA-256 ownership proof hash. The ownership proof should contain at least 128 bits of entropy.
 
 GET /provisioning/sessions/{id} -> ProvisioningSession (never returns claim token/hash).
 POST /provisioning/sessions/{id}/retry -> new claimToken and expiresAt before device registration.
