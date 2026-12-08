@@ -1,7 +1,7 @@
 name: iOS foundation
 on:
   push:
-    branches: [main, 'feat/stage-4a-ios-foundation']
+    branches: [main, 'feat/stage-4a-ios-foundation', 'feat/stage-4b-home-studio']
     paths: ['iphone/**', '.github/workflows/ios-foundation.yml']
   pull_request:
     paths: ['iphone/**', '.github/workflows/ios-foundation.yml']
