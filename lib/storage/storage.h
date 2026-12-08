@@ -29,6 +29,8 @@ typedef struct {
     uint16_t report_interval_seconds;
     uint16_t cloud_port;
     uint16_t config_version;
+    uint16_t dry_raw;
+    uint16_t wet_raw;
     char last_command_id[65];
     char last_command_status[16];
     char last_command_error[32];
