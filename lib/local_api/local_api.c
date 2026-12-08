@@ -47,8 +47,10 @@ static char challenge_id[33];
 static char challenge_value[33];
 static char challenge_client[LOCAL_CLIENT_CAPACITY];
 static TickType_t challenge_expires;
-static char nonce_cache[NONCE_CACHE_SIZE][33];
-static uint8_t nonce_cache_next;
+static char boot_nonce[33];
+static uint32_t last_request_counter;
+static void http_disconnect_cb(void *arg);
+static void http_sent_cb(void *arg);
 
 static const char *status_text(int status)
 {
@@ -221,7 +223,7 @@ static void handle_request(http_client_t *client,const char *method,const char *
     }
     if(strcmp(method,"POST")==0&&strcmp(path,"/local/v1/wifi/configure")==0){
         if(!wifi_manager_is_ap_client(remote_ip)){send_json(client,403,"WIFI_CREDENTIALS_AP_ONLY","Wi-Fi credentials may only be sent over the protected device SoftAP","null");return;}
-        char ssid[33],password[65];if(!get_string(body,tokens,count,root,"ssid",ssid,sizeof(ssid),1)||get_string(body,tokens,count,root,"password",password,sizeof(password),0)==0){send_json(client,400,"INVALID_ARGUMENT","SSID or password is invalid","null");return;}
+        char ssid[33],password[65];password[0]='\\0';if(!get_string(body,tokens,count,root,"ssid",ssid,sizeof(ssid),1)||get_string(body,tokens,count,root,"password",password,sizeof(password),0)==0){send_json(client,400,"INVALID_ARGUMENT","SSID or password is invalid","null");return;}
         if(!wifi_manager_set_credentials(ssid,password)){send_json(client,422,"WIFI_CONFIG_INVALID","SSID or password is invalid","null");return;}
         send_json(client,202,"OK","", "{\"status\":\"CONNECTING\"}");return;
     }
@@ -247,7 +249,7 @@ static void handle_request(http_client_t *client,const char *method,const char *
         send_json(client,200,"OK","", "{\"saved\":true}");return;
     }
     if(strcmp(method,"POST")==0&&strcmp(path,"/local/v1/commands")==0){
-        char action[32],command_id[65];int enabled=0,duration=0;
+        char action[32],command_id[65]={0};int enabled=0,duration=0;
         if(!get_string(body,tokens,count,root,"action",action,sizeof(action),1)){send_json(client,400,"INVALID_ARGUMENT","Action required","null");return;}
         get_string(body,tokens,count,root,"commandId",command_id,sizeof(command_id),0);
         int params=json_object_get(body,tokens,count,root,"params");
@@ -328,5 +330,8 @@ int local_api_start(void)
     http_listener_tcp.local_port=80;
     if(espconn_tcp_set_max_con(4)!=ESPCONN_OK)return 0;
     if(espconn_regist_connectcb(&http_listener,http_connect_cb)!=ESPCONN_OK)return 0;
+    if(os_get_random((uint8_t *)boot_nonce,16)!=0)return 0;
+    crypto_hex_encode((const uint8_t *)boot_nonce,16,boot_nonce);
+    last_request_counter=0;
     return espconn_accept(&http_listener)==ESPCONN_OK;
 }
