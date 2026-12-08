@@ -35,16 +35,18 @@ POST /provisioning/sessions/{id}/retry -> new claimToken and expiresAt before de
 DELETE /provisioning/sessions/{id} -> cancelled, revokes pending registered device if any.
 POST /provisioning/sessions/{id}/complete: deviceId -> device, bindingStatus; requires an authenticated online device.
 
-POST /devices/register: hardwareId, model, firmwareVersion, protocolVersion=1, type, capabilities, registrationProof, devicePublicKey, sessionId, claimToken -> deviceId, deviceToken, heartbeatInterval, wsUrl.
+POST /devices/register: hardwareId, model, firmwareVersion, protocolVersion=1, type, capabilities, registrationProof, sessionId, claimToken -> deviceId, deviceToken, heartbeatInterval, wsUrl.
 
-The device signs the four UTF-8 lines:
+The legacy ESP8266 RTOS SDK firmware uses a per-device 32-byte HMAC-SHA256 secret rather than the phone's Ed25519 key. The secret is provisioned out-of-band by the enrollment tool and compiled into that physical device's private firmware header. The server stores the same secret in its private enrollment file. The device signs the four UTF-8 lines:
 
     smart-home/device/v1
     HARDWARE_ID
     SESSION_ID
     CLAIM_TOKEN
 
-DevicePublicKey must match pre-enrollment. Both signatures and keys use unpadded base64url. The claim token is consumed transactionally and expires in five minutes. Device token is shown only on registration. Store it securely. Wi-Fi credentials must never be sent to this API.
+The registrationProof is lowercase hexadecimal HMAC-SHA256. The ownershipProof returned by the device's authenticated local identity endpoint is a separate high-entropy 32-byte value; the server stores only SHA-256(UTF-8 ownershipProof). The claim token is consumed transactionally and expires in five minutes. Device token is shown only on registration. Store it securely. Wi-Fi credentials must never be sent to this API.
+
+The ESP8266 firmware uses TLS/WSS and a dedicated CA certificate flashed to its reserved CA sector. The legacy espconn TLS API does not provide dependable hostname verification; use a dedicated private CA that signs only the Smart Home service certificate. The phone installation identity remains Ed25519.
 
 ## Device management and commands
 
