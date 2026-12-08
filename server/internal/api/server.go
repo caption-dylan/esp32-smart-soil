@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -95,15 +96,19 @@ func(s *Server)limit(r *http.Request){
 func(s *Server)route(pattern string,auth bool,fn endpoint){
 	s.mux.HandleFunc(pattern,func(w http.ResponseWriter,r *http.Request){
 		defer recoverHTTP(w)
-		r.Body=http.MaxBytesReader(w,r.Body,65536)
-		s.mu.Lock();defer s.mu.Unlock()
-		s.limit(r)
-		tx,e:=s.store.DB.BeginTx(r.Context(),nil);check(e);defer tx.Rollback()
-		req:=&request{r:r,q:tx}
-		if auth{req.owner=s.authenticate(tx,bearer(r))}
-		res:=fn(req)
-		check(tx.Commit())
-		for _,f:=range req.after{f()}
+		body,e:=io.ReadAll(http.MaxBytesReader(w,r.Body,65536));if e!=nil{invalid("Request body exceeds limit or cannot be read")}
+		r.Body=io.NopCloser(bytes.NewReader(body))
+		res:=func()result{
+			s.mu.Lock();defer s.mu.Unlock()
+			s.limit(r)
+			tx,e:=s.store.DB.BeginTx(r.Context(),nil);check(e);defer tx.Rollback()
+			req:=&request{r:r,q:tx}
+			if auth{req.owner=s.authenticate(tx,bearer(r))}
+			res:=fn(req)
+			check(tx.Commit())
+			for _,f:=range req.after{f()}
+			return res
+		}()
 		respond(w,res.Status,"OK","",res.Data)
 	})
 }
