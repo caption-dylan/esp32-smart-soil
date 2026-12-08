@@ -100,7 +100,7 @@ bool device_http_body(device_tls_t *t,const device_http_header_t *h,char *body,s
             if(++chunks>64||!line(t,b,sizeof b))return false;
             char *end=NULL;unsigned long n=strtoul(b,&end,16);
             if(end==b||(*end&&*end!=';')||n>=cap-total)return false;
-            if(!n){for(unsigned j=0;j<16;j++){if(!line(t,b,sizeof b))return false;if(!b[0]){body[total]=0;return true;}}return false;}
+            if(!n){for(unsigned j=0;j<16;j++){if(!line(t,b,sizeof b))return false;if(!b[0]){body[total]=0;return memchr(body,0,total)==NULL;}}return false;}
             if(exact(t,body+total,(size_t)n,false)!=1)return false;total+=(size_t)n;
             if(!line(t,b,sizeof b)||b[0])return false;
         }
