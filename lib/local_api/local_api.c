@@ -31,7 +31,6 @@
 #define HTTP_RESPONSE_CAPACITY 1400
 #define HTTP_BODY_LIMIT 1024
 #define PAIR_WINDOW_MS 60000U
-#define NONCE_CACHE_SIZE 16
 
 typedef struct {
     struct espconn *connection;
@@ -238,13 +237,15 @@ static void handle_request(http_client_t *client,const char *method,const char *
         send_json(client,200,"OK","",data);return;
     }
     if(strcmp(method,"PATCH")==0&&strcmp(path,"/local/v1/config")==0){
-        irrigation_state_t st=irrigation_get_state();int threshold=st.threshold_raw,hysteresis=st.hysteresis_raw,max_runtime=st.max_runtime_seconds,cooldown=st.cooldown_seconds,report=storage_settings()->report_interval_seconds;
-        int v=get_integer(body,tokens,count,root,"thresholdRaw",&threshold,0);if(v==0){send_json(client,400,"INVALID_ARGUMENT","Invalid thresholdRaw","null");return;}
+        irrigation_state_t st=irrigation_get_state();int dry=storage_settings()->dry_raw,wet=storage_settings()->wet_raw,threshold=st.threshold_raw,hysteresis=st.hysteresis_raw,max_runtime=st.max_runtime_seconds,cooldown=st.cooldown_seconds,report=storage_settings()->report_interval_seconds;
+        int v=get_integer(body,tokens,count,root,"dryRaw",&dry,0);if(v==0){send_json(client,400,"INVALID_ARGUMENT","Invalid dryRaw","null");return;}
+        v=get_integer(body,tokens,count,root,"wetRaw",&wet,0);if(v==0){send_json(client,400,"INVALID_ARGUMENT","Invalid wetRaw","null");return;}
+        v=get_integer(body,tokens,count,root,"thresholdRaw",&threshold,0);if(v==0){send_json(client,400,"INVALID_ARGUMENT","Invalid thresholdRaw","null");return;}
         v=get_integer(body,tokens,count,root,"hysteresisRaw",&hysteresis,0);if(v==0){send_json(client,400,"INVALID_ARGUMENT","Invalid hysteresisRaw","null");return;}
         v=get_integer(body,tokens,count,root,"maxPumpDurationSeconds",&max_runtime,0);if(v==0){send_json(client,400,"INVALID_ARGUMENT","Invalid maxPumpDurationSeconds","null");return;}
         v=get_integer(body,tokens,count,root,"pumpCooldownSeconds",&cooldown,0);if(v==0){send_json(client,400,"INVALID_ARGUMENT","Invalid pumpCooldownSeconds","null");return;}
         v=get_integer(body,tokens,count,root,"reportIntervalSeconds",&report,0);if(v==0){send_json(client,400,"INVALID_ARGUMENT","Invalid reportIntervalSeconds","null");return;}
-        irrigation_result_t result=irrigation_set_config((uint16_t)threshold,(uint16_t)hysteresis,(uint16_t)max_runtime,(uint16_t)cooldown,(uint16_t)report);
+        irrigation_result_t result=irrigation_set_config((uint16_t)dry,(uint16_t)wet,(uint16_t)threshold,(uint16_t)hysteresis,(uint16_t)max_runtime,(uint16_t)cooldown,(uint16_t)report);
         if(result!=IRRIGATION_OK){send_json(client,422,"CONFIG_INVALID","Configuration outside safety bounds","null");return;}
         send_json(client,200,"OK","", "{\"saved\":true}");return;
     }
@@ -330,8 +331,8 @@ int local_api_start(void)
     http_listener_tcp.local_port=80;
     if(espconn_tcp_set_max_con(4)!=ESPCONN_OK)return 0;
     if(espconn_regist_connectcb(&http_listener,http_connect_cb)!=ESPCONN_OK)return 0;
-    if(os_get_random((uint8_t *)boot_nonce,16)!=0)return 0;
-    crypto_hex_encode((const uint8_t *)boot_nonce,16,boot_nonce);
+    uint8_t random_boot[16];if(os_get_random(random_boot,sizeof(random_boot))!=0)return 0;
+    crypto_hex_encode(random_boot,sizeof(random_boot),boot_nonce);
     last_request_counter=0;
     return espconn_accept(&http_listener)==ESPCONN_OK;
 }
