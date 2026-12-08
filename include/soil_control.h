@@ -6,7 +6,8 @@
 typedef struct {
     uint32_t version;
     uint16_t dry_raw, wet_raw;
-    uint8_t threshold, hysteresis, max_seconds;
+    double threshold, hysteresis;
+    uint8_t max_seconds;
     uint32_t cooldown_seconds, report_seconds;
     bool auto_mode, calibrated;
 } soil_config_t;
@@ -15,7 +16,7 @@ typedef struct {
     soil_config_t config;
     uint32_t started_ms, stopped_ms, duration_ms;
     uint16_t raw;
-    uint8_t moisture;
+    double moisture;
     bool healthy, requested, running, manual;
 } soil_control_t;
 
