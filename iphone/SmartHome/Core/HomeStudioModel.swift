@@ -138,8 +138,10 @@ public final class HomeStudioModel {
     }
     public func water(deviceID: String, enabled: Bool, duration: Int = 5) async {
         guard !refreshing, let card = card(deviceID),
-              enabled ? startAllowed(deviceID) : (card.canStop && !isBusy(deviceID)),
-              !enabled || (1...min(30, card.appliedConfig?.maxPumpDurationSeconds ?? 0)).contains(duration) else { return }
+              (enabled ? startAllowed(deviceID) : (card.canStop && !isBusy(deviceID))) else { return }
+        if enabled {
+            guard let config = card.appliedConfig, duration >= 1, duration <= min(30, config.maxPumpDurationSeconds) else { return }
+        }
         actionIDs.insert(deviceID); feedback[deviceID] = .sending
         defer { actionIDs.remove(deviceID) }
         let id = UUID().uuidString
