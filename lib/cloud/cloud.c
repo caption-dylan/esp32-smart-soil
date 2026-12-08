@@ -75,8 +75,8 @@ typedef struct { uint16_t length; char payload[CLOUD_MAX_FRAME+1U]; } cloud_inbo
 static QueueHandle_t outbound_queue;
 static QueueHandle_t inbound_queue;
 static uint8_t tx_completed;
-static uint8_t pending_pong;
-static uint16_t pending_pong_length;
+static volatile uint8_t pending_pong;
+static volatile uint16_t pending_pong_length;
 static char pong_payload[128];
 static char frame_buffer[CLOUD_MAX_FRAME+1U];
 static char websocket_key[32];
@@ -89,12 +89,12 @@ static uint32_t state_sequence;
 static char boot_id[33];
 static int64_t server_epoch_base;
 static uint32_t server_uptime_base;
-static uint8_t server_time_synced;
-static uint8_t tls_ready_pending;
-static uint8_t registration_response_pending;
-static uint8_t initial_reports_pending;
+static volatile uint8_t server_time_synced;
+static volatile uint8_t tls_ready_pending;
+static volatile uint8_t registration_response_pending;
+static volatile uint8_t initial_reports_pending;
 static char registration_body[1200];
-static uint16_t registration_body_length;
+static volatile uint16_t registration_body_length;
 static irrigation_command_result_t queued_result;
 static uint8_t result_queued;
 
@@ -649,6 +649,7 @@ void cloud_task(void *arg)
             handle_registration_response(registration_body,registration_body_length);
             registration_body_length=0;
         }
+        if(cloud_connection_live&&!wifi_manager_get_state().connected)cloud_fail();
         if(cloud_phase==CLOUD_WEBSOCKET){
             cloud_inbound_t incoming;
             if(inbound_queue&&xQueueReceive(inbound_queue,&incoming,0)==pdTRUE)
