@@ -1,0 +1,12 @@
+#ifndef DEVICE_SECRETS_H
+#define DEVICE_SECRETS_H
+/* Copy using scripts/create-device-header.py. Never commit generated secrets. */
+#define DEVICE_HARDWARE_ID ""
+#define DEVICE_PUBLIC_KEY ""
+#define DEVICE_PRIVATE_SEED ""
+#define DEVICE_OWNERSHIP_PROOF ""
+#define DEVICE_AP_PASSWORD ""
+#define DEVICE_CLOUD_HOST ""
+#define DEVICE_CLOUD_PORT "443"
+#define DEVICE_CLOUD_CERT_SHA256 ""
+#endif
