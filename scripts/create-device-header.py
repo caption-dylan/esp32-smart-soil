@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Prepare device-specific firmware and QR payload without printing secrets."""
+import argparse
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import tempfile
+
+def run(*args):
+    return subprocess.check_output(args, stderr=subprocess.DEVNULL)
+
+def write_new(path, content):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(content)
+
+def decode(value, size):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        raise ValueError("Invalid base64url")
+    result = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    if len(result) != size:
+        raise ValueError("Invalid key length")
+    return result
+
+p = argparse.ArgumentParser()
+p.add_argument("--device", required=True, help="Private JSON from server/cmd/enroll")
+p.add_argument("--host", required=True, help="Cloud DNS hostname")
+p.add_argument("--port", type=int, default=443)
+p.add_argument("--cloud-cert", required=True, help="Trusted cloud leaf certificate PEM (obtain out of band)")
+p.add_argument("--out", default="include/device_secrets.h")
+p.add_argument("--qr", default="device-qr.json")
+args = p.parse_args()
+d = json.loads(Path(args.device).read_text())
+if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", d["hardwareId"]):
+    p.error("hardwareId must be 1–40 ASCII ID characters")
+if not re.fullmatch(r"[A-Za-z0-9.-]{1,128}", args.host) or not 1 <= args.port <= 65535:
+    p.error("Invalid cloud host or port")
+decode(d["publicKey"], 32)
+decode(d["privateSeed"], 32)
+decode(d["ownershipProof"], 32)
+if Path(args.out).exists() or Path(args.qr).exists():
+    p.error("Refusing to overwrite existing device credentials")
+cloud = run("openssl", "x509", "-in", args.cloud_cert, "-outform", "DER")
+with tempfile.TemporaryDirectory() as tmp:
+    key, cert = str(Path(tmp) / "key.pem"), str(Path(tmp) / "cert.pem")
+    subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key], check=True)
+    subprocess.run(["openssl", "req", "-new", "-x509", "-key", key, "-out", cert,
+                    "-days", "3650", "-subj", "/CN=SmartSoil"], check=True)
+    local_pem, local_key = Path(cert).read_text(), Path(key).read_text()
+    local_der = run("openssl", "x509", "-in", cert, "-outform", "DER")
+ap_password = secrets.token_urlsafe(18)
+ap_ssid = "SmartSoil-" + hashlib.sha256(d["hardwareId"].encode()).hexdigest()[:8]
+values = {
+    "DEVICE_HARDWARE_ID": d["hardwareId"],
+    "DEVICE_PUBLIC_KEY": d["publicKey"],
+    "DEVICE_PRIVATE_SEED": d["privateSeed"],
+    "DEVICE_OWNERSHIP_PROOF": d["ownershipProof"],
+    "DEVICE_AP_PASSWORD": ap_password,
+    "DEVICE_AP_SSID": ap_ssid,
+    "DEVICE_CLOUD_HOST": args.host,
+    "DEVICE_CLOUD_PORT": str(args.port),
+    "DEVICE_CLOUD_CERT_SHA256": hashlib.sha256(cloud).hexdigest(),
+    "DEVICE_LOCAL_CERT": local_pem,
+    "DEVICE_LOCAL_KEY": local_key,
+}
+header = "#ifndef DEVICE_SECRETS_H\n#define DEVICE_SECRETS_H\n" + "".join(
+    "#define " + key + " " + json.dumps(value) + "\n" for key, value in values.items()
+) + "#endif\n"
+write_new(args.out, header)
+write_new(args.qr, json.dumps({
+    "hardwareId": d["hardwareId"], "devicePublicKey": d["publicKey"],
+    "ownershipProof": d["ownershipProof"], "ssid": ap_ssid,
+    "apPassword": ap_password,
+    "localCertificateSHA256": hashlib.sha256(local_der).hexdigest(),
+    "localPort": 8443
+}, indent=2) + "\n")
+print("Created private firmware header and pairing payload. Keep both outside version control.")
