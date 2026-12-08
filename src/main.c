@@ -68,7 +68,6 @@ static void app_start(void)
         return;
     }
 
-    espconn_init();
 
     if(!wifi_manager_init()){
         printf("WIFI INIT FAILED\r\n");
