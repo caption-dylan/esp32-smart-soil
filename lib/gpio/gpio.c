@@ -65,3 +65,24 @@ void gpio_write(uint8_t pin, bool high)
         GPIO_REG_WRITE(GPIO_OUT_W1TC_ADDRESS, mask);
     }
 }
+/**
+ * 初始化 GPIO0 输入，NodeMCU V2 FLASH 按键按下时接地
+ */
+bool gpio_input_init(uint8_t pin)
+{
+    if (pin != 0U) return false;
+    uint32_t mask = 1U << pin;
+    GPIO_REG_WRITE(GPIO_ENABLE_W1TC_ADDRESS, mask);
+    PIN_FUNC_SELECT(PERIPHS_IO_MUX_GPIO0_U, FUNC_GPIO0);
+    PIN_PULLUP_EN(PERIPHS_IO_MUX_GPIO0_U);
+    return true;
+}
+
+/**
+ * 读取 GPIO0 电平
+ */
+bool gpio_read(uint8_t pin)
+{
+    if (pin != 0U) return false;
+    return (GPIO_REG_READ(GPIO_IN_ADDRESS) & (1U << pin)) != 0U;
+}
