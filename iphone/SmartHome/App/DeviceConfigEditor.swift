@@ -42,8 +42,10 @@ struct DeviceConfigEditor: View {
             Form {
                 if calibration {
                     Section {
+                        Text("干燥 ADC（0–1023）").font(.subheadline)
                         TextField("干燥值 (0–1023)", text: $dryText).keyboardType(.numberPad).frame(minHeight: 44)
                             .accessibilityLabel("干燥 ADC")
+                        Text("湿润 ADC（0–1023）").font(.subheadline)
                         TextField("湿润值 (0–1023)", text: $wetText).keyboardType(.numberPad).frame(minHeight: 44)
                             .accessibilityLabel("湿润 ADC")
                     } header: { Text("实测 ADC") } footer: {
