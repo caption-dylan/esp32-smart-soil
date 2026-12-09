@@ -1,15 +1,11 @@
-# Replace PUBLIC_IPV4 with the server's actual globally routable IPv4.
-# Requires Caddy 2.11+ and reachable TCP 80/443.
-{
-    default_sni PUBLIC_IPV4
-}
-
-https://PUBLIC_IPV4 {
+# Add only this site to an existing Caddyfile; preserve global options.
+# Replace PUBLIC_IPV4 with the public IPv4. Open TCP 8443 as well as ACME challenge ports.
+https://PUBLIC_IPV4:8443 {
     tls {
         issuer acme {
             dir https://acme-v02.api.letsencrypt.org/directory
             profile shortlived
         }
     }
-    reverse_proxy 127.0.0.1:8766
+    reverse_proxy 127.0.0.1:8767
 }

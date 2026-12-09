@@ -5,8 +5,8 @@ fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 # Internal entry point: invoked on the Linux host after SCP and extraction.
 if [[ "${1:-}" == --remote-install ]]; then
-    [[ $# == 4 && "$(uname -s)" == Linux && "$(id -u)" == 0 ]] || fail 'Remote installation requires Linux and root.'
-    restart="$2"; health_url="$3"; caddy_ip="$4"
+    [[ $# == 5 && "$(uname -s)" == Linux && "$(id -u)" == 0 ]] || fail 'Remote installation requires Linux and root.'
+    restart="$2"; health_url="$3"; caddy_ip="$4"; caddy_port="$5"
     [[ "$restart" == 0 || "$restart" == 1 ]] || fail 'Invalid restart option.'
     command -v systemctl >/dev/null || fail 'systemd is required.'
     command -v flock >/dev/null || fail 'flock is required.'
@@ -20,12 +20,22 @@ if [[ "${1:-}" == --remote-install ]]; then
     if [[ -n "$caddy_ip" ]]; then
         command -v caddy >/dev/null || fail 'Install Caddy 2.11+ from https://caddyserver.com/docs/install first.'
         command -v curl >/dev/null || fail 'curl is required for HTTPS verification.'
+        command -v ss >/dev/null || fail 'Install iproute2 (ss) to check port conflicts.'
+        backend_port="${health_url##*:}"
+        backend_port="${backend_port%/healthz}"
+        [[ "$was_active" == 0 || "$restart" == 1 ]] || fail 'Caddy configuration of a running service requires restart; omit --no-restart.'
+        listeners="$(ss -H -ltnp "sport = :$backend_port")"
+        if [[ -n "$listeners" ]]; then
+            pid="$(systemctl show smart-home -p MainPID --value 2>/dev/null || true)"
+            if [[ ! "$pid" =~ ^[1-9][0-9]*$ ]] ||
+                printf '%s\n' "$listeners" | grep -vF "pid=$pid," >/dev/null; then
+                fail "Backend port $backend_port is occupied by another service; choose --backend-port."
+            fi
+        fi
     fi
     bash "$ROOT/scripts/install.sh"
     if [[ -n "$caddy_ip" ]]; then
-        backend_port="${health_url##*:}"
-        backend_port="${backend_port%/healthz}"
-        bash "$ROOT/scripts/configure-caddy.sh" "$caddy_ip" "$backend_port"
+        bash "$ROOT/scripts/configure-caddy.sh" "$caddy_ip" "$backend_port" "$caddy_port"
     fi
     if [[ "$was_active" == 1 && "$restart" == 1 ]]; then
         if ! systemctl restart smart-home; then
@@ -59,8 +69,10 @@ Usage: bash server/scripts/deploy.sh [options] user@host
   -p, --port PORT       SSH port (default: SSH configuration)
   -i, --identity FILE   SSH private key (default: SSH configuration/agent)
   --arch amd64|arm64    Target architecture (default: detect on server)
-  --health-url URL      Loopback health URL (default: http://127.0.0.1:8766/healthz)
+  --health-url URL      Loopback health URL (overrides default backend port)
   --caddy-ip IP         Configure Caddy with a public IPv4 HTTPS certificate
+  --caddy-port PORT     Public HTTPS port (default: 8443)
+  --backend-port PORT   Smart Home loopback port (default with Caddy: 8767)
   --no-restart          Install files without restarting a running service
   -h, --help            Show help
 A host alias from ~/.ssh/config is also accepted. First install does not start
@@ -68,7 +80,7 @@ an unconfigured service. SSH host key verification remains enabled.
 HELP
 }
 port=""; identity=""; arch=""; target=""; restart=1; caddy_ip=""
-health_url="http://127.0.0.1:8766/healthz"
+caddy_port=""; backend_port=""; health_url=""
 need_value() { [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || fail "Missing value for $1"; }
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -77,6 +89,8 @@ while [[ $# -gt 0 ]]; do
         --arch) need_value "$@"; arch="$2"; shift 2 ;;
         --health-url) need_value "$@"; health_url="$2"; shift 2 ;;
         --caddy-ip) need_value "$@"; caddy_ip="$2"; shift 2 ;;
+        --caddy-port) need_value "$@"; caddy_port="$2"; shift 2 ;;
+        --backend-port) need_value "$@"; backend_port="$2"; shift 2 ;;
         --no-restart) restart=0; shift ;;
         -h|--help) usage; exit 0 ;;
         -*) fail "Unknown option: $1" ;;
@@ -88,11 +102,31 @@ if [[ -n "$port" ]]; then
     [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || fail 'Invalid SSH port.'
 fi
 [[ -z "$arch" || "$arch" == amd64 || "$arch" == arm64 ]] || fail 'Unsupported architecture.'
-[[ "$health_url" =~ ^http://(127\.0\.0\.1|localhost):[0-9]{1,5}/healthz$ ]] || fail 'Health URL must be a loopback HTTP /healthz URL.'
+valid_port() { [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 )); }
+if [[ -n "$health_url" ]]; then
+    [[ "$health_url" =~ ^http://(127\.0\.0\.1|localhost):([1-9][0-9]{0,4})/healthz$ ]] || fail 'Health URL must be a loopback HTTP /healthz URL.'
+    health_port="${BASH_REMATCH[2]}"
+    [[ -z "$backend_port" || "$backend_port" == "$health_port" ]] || fail '--backend-port and --health-url disagree.'
+    if [[ -n "$caddy_ip" ]]; then backend_port="$health_port"; fi
+    valid_port "$health_port" || fail 'Invalid health URL port.'
+fi
 if [[ -n "$caddy_ip" ]]; then
+    caddy_port="${caddy_port:-8443}"
+    backend_port="${backend_port:-8767}"
+    valid_port "$caddy_port" && valid_port "$backend_port" || fail 'Invalid HTTPS/backend port.'
+    [[ "$caddy_port" != "$backend_port" && "$caddy_port" != 80 ]] || fail 'HTTPS port must differ from backend port and port 80.'
+    health_url="http://127.0.0.1:$backend_port/healthz"
     source "$ROOT/scripts/configure-caddy.sh"
     valid_ipv4 "$caddy_ip" || fail 'Use a public IPv4 address for --caddy-ip.'
     command -v curl >/dev/null || fail 'curl is required for external HTTPS verification.'
+else
+    [[ -z "$caddy_port" && -z "$backend_port" ]] || fail '--caddy-port and --backend-port require --caddy-ip; use --health-url for manual deployments.'
+    health_url="${health_url:-http://127.0.0.1:8766/healthz}"
+fi
+public_origin=""
+if [[ -n "$caddy_ip" ]]; then
+    public_origin="https://$caddy_ip"
+    if [[ "$caddy_port" != 443 ]]; then public_origin="$public_origin:$caddy_port"; fi
 fi
 for cmd in go ssh scp tar mktemp; do command -v "$cmd" >/dev/null || fail "Missing $cmd"; done
 ssh_opts=(); scp_opts=()
@@ -140,17 +174,17 @@ tty_opts=(); sudo_cmd='sudo -n'
 if [[ -t 0 && -t 1 ]]; then tty_opts=(-t); sudo_cmd=sudo; fi
 printf 'Installing on %s...\n' "$target"
 ssh ${ssh_opts[@]+"${ssh_opts[@]}"} ${tty_opts[@]+"${tty_opts[@]}"} "$target" \
-    "cd '$remote_dir' && tar -xzf smart-home.tar.gz && if [ \"\$(id -u)\" = 0 ]; then bash scripts/deploy.sh --remote-install '$restart' '$health_url' '$caddy_ip'; else $sudo_cmd bash scripts/deploy.sh --remote-install '$restart' '$health_url' '$caddy_ip'; fi" | tee "$work/install.log"
+    "cd '$remote_dir' && tar -xzf smart-home.tar.gz && if [ \"\$(id -u)\" = 0 ]; then bash scripts/deploy.sh --remote-install '$restart' '$health_url' '$caddy_ip' '$caddy_port'; else $sudo_cmd bash scripts/deploy.sh --remote-install '$restart' '$health_url' '$caddy_ip' '$caddy_port'; fi" | tee "$work/install.log"
 if [[ -n "$caddy_ip" ]] && grep -q '^SMART_HOME_CHECK_PUBLIC_HTTPS' "$work/install.log"; then
     printf 'Verifying public HTTPS from this machine...\n'
     for ((tls_attempt=1; tls_attempt<=15; tls_attempt++)); do
-        if curl --noproxy '*' -fsS --max-time 4 "https://$caddy_ip/healthz" >/dev/null 2>&1; then
-            printf 'Verified HTTPS: https://%s/healthz\n' "$caddy_ip"
+        if curl --noproxy '*' -fsS --max-time 4 "$public_origin/healthz" >/dev/null 2>&1; then
+            printf 'Verified HTTPS: %s/healthz\n' "$public_origin"
             printf 'Deployment completed.\n'
             exit 0
         fi
         sleep 2
     done
-    fail 'Backend installed and healthy, but public HTTPS is not verified. Check Caddy ACME logs (journalctl -u caddy), TCP 80/443 and IP routing.'
+    fail 'Backend installed and healthy, but public HTTPS is not verified. Check Caddy ACME logs (journalctl -u caddy), TCP 80/443, the configured public HTTPS port and IP routing.'
 fi
 printf 'Deployment completed.\n'

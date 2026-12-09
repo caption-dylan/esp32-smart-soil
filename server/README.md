@@ -57,39 +57,37 @@ From the repository root (requires local Go, SSH, SCP and tar; target Linux with
 
 The script detects Linux amd64/arm64 on the target over SSH, cross-compiles using build.sh, packages only the binary and installation files, uploads the archive using SCP, then runs install.sh remotely. Existing server.env, enrollment.json and SQLite data are not copied or overwritten. First installation (or an inactive service) is left stopped for configuration. A running service is restarted and checked at http://127.0.0.1:8766/healthz; failure returns a nonzero exit and prints recent service logs. Use --health-url for a different loopback port and --no-restart to install without restarting. Without --caddy-ip, existing Caddy configuration is not modified. Temporary archives are cleaned up. SSH host verification is not bypassed. Interactive sudo is supported; noninteractive deployment requires root or configured passwordless sudo. IPv4, DNS names and SSH aliases are accepted (use an SSH alias for IPv6). No automatic rollback is performed; back up the database before upgrades.
 
-### Caddy: HTTPS directly on a public IPv4 address
+### Caddy: shared server with public IPv4 HTTPS
 
-Install a current Caddy 2.11+ release on Linux using the official instructions
-(https://caddyserver.com/docs/install). Open inbound TCP 80 and 443 in the
-firewall/security group and make sure Nginx or another process does not
-occupy those ports. No domain name is required.
+Use the existing Caddy instance (2.11+). No second Caddy instance or domain
+is required. Smart Home defaults to separate public HTTPS port 8443 and
+loopback backend port 8767, leaving an existing 443 -> 8766 service alone.
 
     bash server/scripts/deploy.sh --caddy-ip YOUR_PUBLIC_IPV4 root@YOUR_PUBLIC_IPV4
+    bash server/scripts/deploy.sh --caddy-ip YOUR_PUBLIC_IPV4 --caddy-port 9443 --backend-port 8768 my-ssh-alias
 
-The flag also works when the SSH target is an alias or a private address.
-The deployment adds or replaces only the marked SMART-HOME MANAGED IP site
-in /etc/caddy/Caddyfile, validates the full config before replacing it,
-keeps a backup under /var/backups/smart-home-caddy, and reloads/starts Caddy. Conflicting sites or invalid
-configurations are not overwritten. Existing Caddy certificate storage
-and unrelated sites are preserved. The service environment's
-SMART_HOME_PUBLIC_URL is set to https://YOUR_PUBLIC_IPV4; other settings
-and database files are preserved. The reverse proxy uses the backend
-port from --health-url (default 8766), which must match SMART_HOME_ADDR.
+The deployment only replaces its own marked site in /etc/caddy/Caddyfile,
+preserves global settings and other sites, validates the entire candidate,
+backs up the old file under /var/backups/smart-home-caddy and reloads Caddy.
+An occupied backend port belonging to another process is rejected before
+installation. A conflicting Caddy site or listener must be resolved manually;
+no existing service is stopped. The script synchronizes SMART_HOME_ADDR
+and SMART_HOME_PUBLIC_URL in the Smart Home environment file. The database,
+enrollment and unrelated settings are retained. Existing installations that
+change origin may need to reconnect/re-enroll: iPhone identities are scoped
+to the origin. Keep TCP 80/443 available for ACME and open the chosen public
+HTTPS port in the firewall/security group. Caddy's Let's Encrypt shortlived
+public IP certificate is renewed automatically. TLS verification stays enabled.
 
-Caddy explicitly uses the Let's Encrypt production ACME shortlived
-profile for a publicly trusted IP certificate (about six days, renewed
-automatically). Do not use tls internal or curl -k for public devices.
-First install still leaves the backend stopped until enrollment is
-configured; after starting it, check from an external machine:
+    curl -fsS https://YOUR_PUBLIC_IPV4:8443/healthz
 
-    curl -fsS https://YOUR_PUBLIC_IPV4/healthz
-
-On running-service updates the deploy script checks the backend and
-trusted HTTPS from the deploying machine, without bypassing certificate validation. It does not claim HTTPS
-success if issuance or validation fails. Check journalctl -u caddy
-if certificate provisioning is pending. For clients without SNI (including NAT deployments), the script inserts a managed global default_sni if absent; a different existing administrator-defined default is not overwritten, and deployment stops with a conflict. This setting affects connections without SNI.
-iPhone uses system certificate validation; firmware TLS trust and
-IP SAN support must also be verified on the actual board.
+First install remains stopped until enrollment is configured; start the
+service manually before checking HTTPS. Running-service updates restart
+the service and check the backend and external HTTPS. Global default_sni
+is deliberately never modified; if it names a different IP, clients
+without SNI may fail certificate selection. Review it manually with the
+administrator and verify both existing and new sites. Actual firmware TLS
+trust and IP SAN support must be tested on the board.
 
 ### Manual installation
 
