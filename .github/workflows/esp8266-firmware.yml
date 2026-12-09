@@ -2,7 +2,7 @@ name: ESP8266 firmware
 
 on:
   push:
-    branches: [main, 'feat/stage-3-go-server', 'feat/stage-3b-esp8266']
+    branches: [main, 'feat/stage-3-go-server', 'feat/stage-3b-esp8266', 'feat/stage-5-hig-audit']
     paths:
       - 'src/**'
       - 'include/**'
