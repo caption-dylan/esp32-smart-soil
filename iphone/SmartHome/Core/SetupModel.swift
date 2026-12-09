@@ -22,6 +22,10 @@ public protocol SetupService: Sendable {
     func finish(name: String, roomID: String?) async throws -> Device
     func renew() async throws
     func cancel() async throws
+    func attachLAN(host: String) async throws
+}
+public extension SetupService {
+    func attachLAN(host: String) async throws { throw SetupIssue.pending }
 }
 public protocol SetupHotspot: Sendable {
     func join(ssid: String, password: String) async throws
@@ -63,6 +67,23 @@ public enum SetupInput {
         let n = password.utf8.count
         return (8...63).contains(n) || (n == 64 && password.utf8.allSatisfy { (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) })
     }
+    public static func lanOrigin(_ value: String) -> URL? {
+        let host = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        let octets = parts.compactMap { Int($0) }
+        let privateIPv4 = parts.count == 4 && octets.count == 4 &&
+            octets.allSatisfy { (0...255).contains($0) } &&
+            parts.allSatisfy { !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } && ($0.count == 1 || $0.first != "0") } &&
+            (octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1])) ||
+             (octets[0] == 192 && octets[1] == 168) || (octets[0] == 169 && octets[1] == 254))
+        let localName = host.hasSuffix(".local") && host.utf8.count <= 253 &&
+            parts.allSatisfy { !$0.isEmpty && $0.utf8.count <= 63 && $0.first != "-" && $0.last != "-" &&
+                $0.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 } }
+        guard (privateIPv4 || localName), host != "192.168.4.1" else { return nil }
+        var url = URLComponents()
+        url.scheme = "https"; url.host = host; url.port = 8443
+        return url.url
+    }
     public static func validName(_ name: String) -> Bool {
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return !value.isEmpty && value.utf8.count <= 80 && !value.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
@@ -84,6 +105,7 @@ public final class SetupModel {
     public private(set) var submitted = false
     public private(set) var prepared = false
     public private(set) var leftHotspot = false
+    public private(set) var lanAttached = false
     public var ssid = ""
     public var secured = true
     public var name = ""
@@ -249,6 +271,13 @@ public final class SetupModel {
             guard step == .finish, SetupInput.validName(name) else { throw SetupIssue.invalidCode }
             device = try await service.finish(name: name.trimmingCharacters(in: .whitespacesAndNewlines), roomID: roomID)
             hotspotPassword = ""; step = .complete
+        }
+    }
+    public func attachLAN(host: String) async {
+        await run {
+            guard step == .complete, !isDemo, SetupInput.lanOrigin(host) != nil else { throw SetupIssue.invalidCode }
+            try await service.attachLAN(host: host)
+            lanAttached = true
         }
     }
     public func suspend() async {
