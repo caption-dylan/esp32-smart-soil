@@ -31,12 +31,12 @@ else
 fi
 xcrun simctl ui "$udid" appearance
 xcrun simctl ui "$udid" content_size
-result="acceptance-results/${family}-${appearance}.xcresult"
+result="acceptance-results/${family}-${appearance}-$(date +%s).xcresult"
 # Dark/max-text exercises actual OS appearance and Dynamic Type, not a mock view.
-tests=()
+tests=(-project SmartHome.xcodeproj -scheme SmartHome -configuration Debug)
 if [[ "$appearance" == dark ]]; then
-    tests=(-only-testing:SmartHomeUITests/StudioAcceptanceTests/testHomeAndDevice)
+    tests+=(-only-testing:SmartHomeUITests/StudioAcceptanceTests/testHomeAndDevice)
 fi
-xcodebuild -project SmartHome.xcodeproj -scheme SmartHome -configuration Debug \
+xcodebuild "${tests[@]}" \
   -destination "platform=iOS Simulator,id=$udid" -parallel-testing-enabled NO \
-  -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO "${tests[@]}" test
+  -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO test
