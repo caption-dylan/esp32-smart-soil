@@ -18,7 +18,7 @@ Usage: bash iphone/install.sh [options]
   -P, --personal       Personal Team mode (default; no hotspot entitlement)
   --hotspot            Enable Hotspot Configuration (supported team/profile only)
   -t, --team ID        Xcode signing team ID (or SMART_HOME_DEVELOPMENT_TEAM)
-                       Reuses last successfully signed team if not specified
+                       Defaults to the existing Xcode selection, then the last signed team
   -d, --device ID      Exact device name or hardware UDID (or SMART_HOME_DEVICE_ID)
   -b, --bundle-id ID   Override app bundle ID (or SMART_HOME_BUNDLE_ID)
   -r, --release        Release configuration (default Debug)
@@ -56,10 +56,72 @@ xcrun --find devicectl >/dev/null || fail 'Xcode 15 or newer with devicectl is r
 [[ -z "$team" || "$team" =~ ^[A-Z0-9]{10}$ ]] || fail 'Team ID must contain 10 uppercase letters/digits.'
 [[ "$bundle_id" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || fail 'Invalid bundle identifier.'
 
-printf 'Generating SmartHome.xcodeproj...\n'
-xcodegen generate --spec project.yml
 work="$(mktemp -d "${TMPDIR:-/tmp}/smart-home-install.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
+team_file="$ROOT/.build/device/team-id"
+
+# Read the existing app target BEFORE XcodeGen overwrites project.pbxproj.
+# Never guess from Keychain certificates or another target's signing identity.
+read_project_team() {
+    [[ -f SmartHome.xcodeproj/project.pbxproj ]] || return 0
+    if ! xcodebuild -project SmartHome.xcodeproj -target SmartHome \
+        -configuration "$configuration" -sdk iphoneos -showBuildSettings -json \
+        > "$work/build-settings.json" 2>"$work/build-settings.log"; then
+        cat "$work/build-settings.log" >&2
+        return 1
+    fi
+    python3 - "$work/build-settings.json" <<'PY'
+import json, re, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+teams = {entry.get("buildSettings", {}).get("DEVELOPMENT_TEAM", "").strip()
+         for entry in data if entry.get("target") == "SmartHome"}
+teams = {team for team in teams if re.fullmatch(r"[A-Z0-9]{10}", team)}
+if len(teams) > 1:
+    sys.exit("Multiple signing teams found for SmartHome.")
+print(next(iter(teams), ""))
+PY
+}
+
+# --list is read-only for an existing project.
+if [[ "$list_only" == 1 ]]; then
+    if [[ ! -f SmartHome.xcodeproj/project.pbxproj ]]; then
+        xcodegen generate --spec project.yml
+    fi
+else
+    if [[ -z "$team" ]]; then
+        team="$(read_project_team)" || fail 'Cannot read the existing Xcode signing settings. Project preserved. Open Xcode or pass --team explicitly.'
+        if [[ -n "$team" ]]; then
+            printf 'Using Team selected in Xcode: %s\n' "$team"
+        fi
+    fi
+    if [[ -z "$team" && -f "$team_file" ]]; then
+        cached_team="$(cat "$team_file")"
+        if [[ "$cached_team" =~ ^[A-Z0-9]{10}$ ]]; then
+            team="$cached_team"
+            printf 'Using previously verified signing team: %s\n' "$team"
+        fi
+    fi
+    if [[ -z "$team" ]]; then
+        if [[ ! -f SmartHome.xcodeproj/project.pbxproj ]]; then
+            xcodegen generate --spec project.yml
+        fi
+        if [[ -t 0 ]]; then
+            printf '%s\n' 'Open iphone/SmartHome.xcodeproj in Xcode, sign in and select your Personal Team under Signing & Capabilities.' >&2
+            printf 'Press Enter to read the selected Team, or enter a 10-character Team ID: ' >&2
+            read -r team || fail 'No signing team entered.'
+            if [[ -z "$team" ]]; then
+                team="$(read_project_team)" || fail 'Cannot read the existing Xcode signing settings. Project preserved.'
+            fi
+        else
+            fail 'No signing team selected. Select a Team in Xcode, pass --team, or set SMART_HOME_DEVELOPMENT_TEAM.'
+        fi
+    fi
+    [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || fail 'No valid Team ID. Select your signed-in team in Xcode or pass --team.'
+    # Merge the local team into the generated app target so the Xcode UI also
+    # retains it, rather than merely passing a command-line build override.
+    printf 'Generating SmartHome.xcodeproj with signing team %s...\n' "$team"
+    SMART_HOME_GENERATED_TEAM="$team" xcodegen generate --spec project.signing.yml
+fi
 # Use Xcode's eligible destinations rather than CoreDevice UUIDs.
 xcodebuild -project SmartHome.xcodeproj -scheme SmartHome -showdestinations > "$work/destinations" || fail 'Cannot list destinations. Open Xcode and check Devices and Simulators.'
 python3 - "$work/destinations" "$device" "$list_only" > "$work/selection" <<'PY'
@@ -96,28 +158,6 @@ PY
 if [[ "$list_only" == 1 ]]; then cat "$work/selection"; exit 0; fi
 udid="$(sed -n '1p' "$work/selection")"
 name="$(sed -n '2p' "$work/selection")"
-
-# A valid Keychain certificate does not prove its account is signed into Xcode.
-# Use an explicit project-specific team, or one confirmed by a previous signed build.
-team_file="$ROOT/.build/device/team-id"
-if [[ -z "$team" && -f "$team_file" ]]; then
-    cached_team="$(cat "$team_file")"
-    if [[ "$cached_team" =~ ^[A-Z0-9]{10}$ ]]; then
-        team="$cached_team"
-        printf 'Using previously verified signing team: %s\n' "$team"
-    fi
-fi
-if [[ -z "$team" ]]; then
-    if [[ -t 0 ]]; then
-        printf '%s\n' 'In Xcode > Settings > Accounts, sign in to your Apple Account.' >&2
-        printf '%s\n' 'Select your Personal Team in SmartHome > Signing & Capabilities; use its DEVELOPMENT_TEAM value from Build Settings.' >&2
-        printf 'Apple Developer Team ID (10 characters): ' >&2
-        read -r team || fail 'No signing team entered.'
-    else
-        fail 'No verified signing team. Pass --team TEAMID or set SMART_HOME_DEVELOPMENT_TEAM.'
-    fi
-fi
-[[ "$team" =~ ^[A-Z0-9]{10}$ ]] || fail 'Invalid Team ID. Select your signed-in team in Xcode; use its 10-character Team ID.'
 
 entitlements=""
 if [[ "$hotspot" == 1 ]]; then entitlements=Hotspot.entitlements; fi

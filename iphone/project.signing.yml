@@ -1,0 +1,8 @@
+# Used only by the device installer. No developer ID is stored in Git.
+include:
+  - project.yml
+targets:
+  SmartHome:
+    settings:
+      base:
+        DEVELOPMENT_TEAM: "${SMART_HOME_GENERATED_TEAM}"
