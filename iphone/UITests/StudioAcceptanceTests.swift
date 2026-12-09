@@ -77,6 +77,20 @@ final class StudioAcceptanceTests: XCTestCase {
         XCTAssertFalse(app.buttons["检查局域网访问"].exists)
         tap(app.buttons["完成"].firstMatch, scroll: false)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "demoMode").firstMatch.waitForExistence(timeout: 10))
+        // Reopening the same help sheet must still have a complete payload.
+        tap(app.buttons["使用帮助"].firstMatch, scroll: false)
+        assertText("按需访问")
+        tap(app.buttons["完成"].firstMatch, scroll: false)
+    }
+    func testClosingUnchangedSetupKeepsExistingDeviceControls() throws {
+        let card = app.buttons["deviceCard.mock-soil"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        tap(app.buttons["添加设备"].firstMatch, scroll: false)
+        assertText("识别设备")
+        tap(app.buttons["关闭"].firstMatch, scroll: false)
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["正在刷新设备状态"].exists)
+        XCTAssertFalse(app.staticTexts["正在连接服务并加载家庭"].exists)
     }
     func testDemoSetupAndBinding() throws {
         tap(app.buttons["添加设备"].firstMatch, scroll: false)

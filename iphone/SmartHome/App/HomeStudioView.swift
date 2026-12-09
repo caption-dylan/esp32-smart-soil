@@ -21,8 +21,12 @@ struct HomeStudioRoot: View {
     let activeOrigin: String?
     @State private var settingsCategory: SettingsCategory = .homes
     @State private var settingsPath: [SettingsCategory] = []
+    private struct HelpPresentation: Identifiable {
+        let id = UUID()
+        let model: LANPermissionModel
+    }
     @State private var permissionModel: LANPermissionModel?
-    @State private var showingHelp = false
+    @State private var helpPresentation: HelpPresentation?
     @AppStorage("welcomeGuideDismissed.v1") private var welcomeDismissed = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.colorScheme) private var scheme
@@ -33,6 +37,7 @@ struct HomeStudioRoot: View {
     @State private var phonePath: [String] = []
     @State private var devicePath: [String] = []
     @State private var showingAdd = false
+    @State private var refreshAfterSetup = false
     @State private var pendingWater: WaterConfirmation?
     private struct WaterConfirmation {
         let id: String
@@ -58,7 +63,13 @@ struct HomeStudioRoot: View {
         .tint(palette.accent)
         .task(id: scenePhase) {
             guard scenePhase == .active, hasService else { return }
-            await model.load()
+            // Returning from Wi-Fi settings during a sheet must not reload the
+            // existing home list behind it. The setup completion owns its refresh.
+            if !showingAdd && helpPresentation == nil {
+                await model.load()
+            } else if model.phase == .ready {
+                await model.refreshReadings()
+            }
             // Read-only foreground polling keeps pump feedback current without
             // disabling controls through repeated full snapshot loads.
             while !Task.isCancelled {
@@ -67,12 +78,17 @@ struct HomeStudioRoot: View {
                 await model.refreshReadings()
             }
         }
-        .sheet(isPresented: $showingHelp) {
-            if let permissionModel {
-                WelcomePermissionView(model: permissionModel, isDemo: model.isDemo) {
-                    if hasService { Task { await model.load() } }
-                }.presentationDetents([.large])
-            }
+        .sheet(item: $helpPresentation) { presentation in
+            WelcomePermissionView(model: presentation.model, isDemo: model.isDemo) {
+                guard hasService else { return }
+                Task {
+                    if model.phase == .ready && !model.refreshFailed {
+                        await model.refreshReadings()
+                    } else {
+                        await model.load()
+                    }
+                }
+            }.presentationDetents([.large])
         }
         .onChange(of: regular) { _, wide in
             if wide {
@@ -86,10 +102,14 @@ struct HomeStudioRoot: View {
             }
         }
         .onChange(of: model.selectedHomeID) { _, _ in selectedID = nil; phonePath = []; devicePath = []; pendingWater = nil }
-        .sheet(isPresented: $showingAdd, onDismiss: { Task { await model.load() } }) {
+        .sheet(isPresented: $showingAdd, onDismiss: {
+            guard refreshAfterSetup else { return }
+            refreshAfterSetup = false
+            Task { await model.load() }
+        }) {
             if let home = model.selectedHome, let setupFactory {
                 SetupStudioView(service: setupFactory(), homeID: home.id, rooms: model.rooms, isDemo: model.isDemo) {
-                    Task { await model.load() }
+                    refreshAfterSetup = true
                 }
                 .presentationDetents([.large])
             } else {
@@ -240,8 +260,11 @@ struct HomeStudioRoot: View {
             }
     }
     private func showHelp() {
-        if permissionModel == nil { permissionModel = LANPermissionModel(probe: BonjourPermissionProbe(), gate: localAccess) }
-        showingHelp = true
+        // A sheet item carries its non-optional model when presented. A separate
+        // Boolean and optional payload can capture nil during first presentation.
+        let permission = permissionModel ?? LANPermissionModel(probe: BonjourPermissionProbe(), gate: localAccess)
+        permissionModel = permission
+        helpPresentation = HelpPresentation(model: permission)
     }
     private func previewDetail(_ id: String) -> some View {
         DeviceStudioView(model: model, deviceID: id, palette: palette).id(id)

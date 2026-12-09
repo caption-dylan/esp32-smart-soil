@@ -76,10 +76,22 @@ struct SetupStudioView: View {
             }
             .confirmationDialog("退出设备设置？", isPresented: $closing, titleVisibility: .visible) {
                 Button(model.isDemo ? "退出演示配网" : "保留进度并退出") {
-                    Task { if await model.suspend() { dismiss() } }
+                    Task {
+                        let inventoryMayHaveChanged = model.submitted || model.device != nil
+                        if await model.suspend() {
+                            if inventoryMayHaveChanged && !model.isDemo { onFinish() }
+                            dismiss()
+                        }
+                    }
                 }
                 Button("取消未完成绑定", role: .destructive) {
-                    Task { if await model.cancelSetup() { dismiss() } }
+                    Task {
+                        let inventoryMayHaveChanged = model.submitted || model.device != nil
+                        if await model.cancelSetup() {
+                            if inventoryMayHaveChanged && !model.isDemo { onFinish() }
+                            dismiss()
+                        }
+                    }
                 }
                 Button("继续设置", role: .cancel) {}
             } message: {
@@ -96,7 +108,12 @@ struct SetupStudioView: View {
                 }
             }
         }
-        .onChange(of: model.step) { _, _ in scanner = false; password = ""; revealHotspotPassword = false }
+        .onChange(of: model.step) { _, step in
+            scanner = false; password = ""; revealHotspotPassword = false
+            // Also cover a swipe dismissal from the completed screen.
+            // The parent coalesces completion notifications into one refresh on dismiss.
+            if step == .complete { onFinish() }
+        }
     }
     private var progress: some View {
         VStack(alignment: .leading, spacing: 8) {
