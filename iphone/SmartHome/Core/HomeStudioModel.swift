@@ -51,13 +51,35 @@ public struct HomeDeviceCard: Identifiable, Sendable {
         }
         return parts.joined(separator: "，")
     }
-    public var canWater: Bool {
-        guard device.supports("pump", writable: true), let reading, reading.isLive,
-              reading.state.errorCode == nil, reading.state.pumpEnabled == false,
-              reading.state.safetyLocked == false, reading.state.properties["sensorHealthy"]?.bool == true,
-              let config = appliedConfig, (1...30).contains(config.maxPumpDurationSeconds) else { return false }
-        return true
+    // Manual watering is independent of soil moisture and automatic-care thresholds.
+    // Keep all previous fail-closed conditions; expose the same condition as a UI reason.
+    public var wateringStartBlockedReason: String? {
+        guard device.supports("pump", writable: true) else { return "设备不支持手动浇水" }
+        guard let reading else { return "等待设备状态" }
+        guard reading.route != .cached else { return "设备状态未更新，请刷新" }
+        guard reading.state.online else { return "设备离线" }
+        guard reading.isLive else { return "设备状态未更新，请刷新" }
+        let state = reading.state
+        if state.properties["sensorHealthy"]?.bool == false || state.errorCode == "SENSOR_ERROR" { return "传感器异常" }
+        if state.errorCode != nil { return "设备异常，请检查设备" }
+        guard state.properties["sensorHealthy"]?.bool == true else { return "传感器状态未知" }
+        guard let running = state.pumpEnabled else { return "水泵状态未知" }
+        if running { return "正在浇水" }
+        guard let locked = state.safetyLocked else { return "安全状态未知，请刷新" }
+        if locked {
+            if state.properties["pumpSafetyReason"]?.string == "PUMP_DISABLED" { return "设备水泵已禁用" }
+            if let remaining = state.properties["cooldownRemainingSeconds"]?.double,
+               remaining.isFinite, remaining > 0, remaining <= 86400 {
+                return "安全冷却中（上次上报剩余 \(Int(remaining.rounded(.up))) 秒）"
+            }
+            if state.properties["pumpSafetyReason"]?.string == "COOLDOWN" { return "安全冷却中，等待设备确认" }
+            return "设备安全保护中"
+        }
+        guard let config = appliedConfig else { return "等待设备配置同步" }
+        guard (1...30).contains(config.maxPumpDurationSeconds) else { return "浇水时长配置无效" }
+        return nil
     }
+    public var canWater: Bool { wateringStartBlockedReason == nil }
     public var canStop: Bool {
         device.supports("pump", writable: true) && reading?.isLive == true && reading?.state.pumpEnabled == true
     }
@@ -126,15 +148,21 @@ public final class HomeStudioModel {
     }
     public func card(_ id: String) -> HomeDeviceCard? { cards.first { $0.id == id } }
     public func isBusy(_ id: String) -> Bool { managing || blockedDevices.contains(id) || actionIDs.contains(id) }
-    public func startAllowed(_ id: String) -> Bool {
-        guard !isBusy(id), let card = card(id), card.canWater, pendingConfigVersions[id] == nil else { return false }
-        if let until = configBlockedUntil[id], (card.reading?.observedAt ?? .distantPast) < until { return false }
-        if let until = uncertainUntil[id] {
-            // Require a fresh snapshot after the longest command/pump interval.
-            return (card.reading?.observedAt ?? .distantPast) >= until
+    public func wateringStartBlockedReason(_ id: String) -> String? {
+        if refreshing { return "正在刷新设备状态" }
+        if isBusy(id) { return "正在处理设备操作" }
+        guard let card = card(id) else { return "等待设备状态" }
+        if let reason = card.wateringStartBlockedReason { return reason }
+        if pendingConfigVersions[id] != nil { return "等待设备配置同步" }
+        if let until = configBlockedUntil[id], (card.reading?.observedAt ?? .distantPast) < until {
+            return "配置结果待确认，请等待最新状态"
         }
-        return true
+        if let until = uncertainUntil[id], (card.reading?.observedAt ?? .distantPast) < until {
+            return "上次指令结果待确认，请勿重复启动"
+        }
+        return nil
     }
+    public func startAllowed(_ id: String) -> Bool { wateringStartBlockedReason(id) == nil }
     public var hasActiveWatering: Bool {
         let now = Date()
         return visibleCards.contains {

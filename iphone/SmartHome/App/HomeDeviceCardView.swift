@@ -7,6 +7,7 @@ struct HomeDeviceCardView: View {
     let feedback: HomeActionFeedback?
     let busy: Bool
     let startAllowed: Bool
+    let wateringBlockedReason: String?
     let refreshing: Bool
     let selected: Bool
     let open: () -> Void
@@ -98,6 +99,11 @@ struct HomeDeviceCardView: View {
                 .disabled(busy || refreshing || !(stopping || startAllowed))
                 .accessibilityLabel(stopping ? "停止 \(card.device.name) 浇水" : "为 \(card.device.name) 浇水")
                 .accessibilityIdentifier("water." + card.id)
+                if !stopping, let reason = wateringBlockedReason {
+                    Label(reason, systemImage: "lock.shield")
+                        .font(.caption).foregroundStyle(palette.warning)
+                        .accessibilityIdentifier("wateringBlocked." + card.id)
+                }
                 if let feedbackText {
                     Text(feedbackText).font(.caption)
                         .foregroundStyle(feedback == .uncertain || feedback == .rejected ? palette.warning : palette.secondary)

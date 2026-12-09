@@ -50,10 +50,18 @@ bool soil_control_configure(soil_control_t *s, const soil_config_t *c, uint32_t 
     return true;
 }
 
+/* Remaining cooldown in whole seconds, rounded up. A running pump is not cooling down. */
+uint32_t soil_control_cooldown_remaining(const soil_control_t *s, uint32_t now)
+{
+    uint32_t limit = s->config.cooldown_seconds * 1000U;
+    uint32_t passed = elapsed(now, s->stopped_ms);
+    return s->running || passed >= limit ? 0U : (limit - passed + 999U) / 1000U;
+}
+
 static bool can_start(const soil_control_t *s, uint32_t now)
 {
     return PUMP_ENABLED && s->healthy && !s->running &&
-        elapsed(now, s->stopped_ms) >= s->config.cooldown_seconds * 1000U;
+        soil_control_cooldown_remaining(s, now) == 0;
 }
 
 static void start(soil_control_t *s, uint32_t seconds, bool manual, uint32_t now)

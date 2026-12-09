@@ -28,7 +28,7 @@ static device_tls_t *cloud;
 /* Cloud-only buffer: don't reserve 4 KiB throughout local AP provisioning. */
 static char *cloud_rx;
 static bool cloud_open,listener_open;
-static bool last_running,last_healthy;
+static bool last_running,last_healthy,last_cooling;
 static uint32_t last_config;
 
 static void delay_ms(unsigned ms){TickType_t t=pdMS_TO_TICKS(ms);vTaskDelay(t?t:1);}
@@ -119,6 +119,7 @@ static bool open_cloud(const device_binding_t *b)
     printf("Cloud WSS connected: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());
     heartbeat_at=report_at=device_now_ms();
     soil_control_t s;device_runtime_snapshot(&s);last_running=s.running;last_healthy=s.healthy;last_config=s.config.version;
+    last_cooling=soil_control_cooldown_remaining(&s,device_now_ms())>0;
     return true;
 }
 static bool cloud_step(const device_binding_t *b,char *rx)
@@ -132,8 +133,9 @@ static bool cloud_step(const device_binding_t *b,char *rx)
         heartbeat_at=device_now_ms();if(!device_send_message(cloud,"HEARTBEAT",b->device_id,cJSON_CreateObject()))return false;
     }
     soil_control_t s;device_runtime_snapshot(&s);
-    if(s.running!=last_running||s.healthy!=last_healthy||s.config.version!=last_config||elapsed(report_at,s.config.report_seconds*1000U)){
-        last_running=s.running;last_healthy=s.healthy;last_config=s.config.version;report_at=device_now_ms();
+    bool cooling=soil_control_cooldown_remaining(&s,device_now_ms())>0;
+    if(s.running!=last_running||s.healthy!=last_healthy||cooling!=last_cooling||s.config.version!=last_config||elapsed(report_at,s.config.report_seconds*1000U)){
+        last_running=s.running;last_healthy=s.healthy;last_cooling=cooling;last_config=s.config.version;report_at=device_now_ms();
         if(!device_send_state(cloud,b->device_id))return false;
     }
     return true;

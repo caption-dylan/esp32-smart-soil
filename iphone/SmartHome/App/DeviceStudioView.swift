@@ -125,7 +125,6 @@ struct DeviceStudioView: View {
                 Text(card.pumpStatusText)
             }
             .font(.headline).foregroundStyle(card.canStop ? palette.accent : palette.primary)
-            if card.reading?.isLive != true { Text("当前水泵状态无法确认，请刷新。").font(.caption).foregroundStyle(palette.warning) }
             if card.reading?.state.pumpEnabled != true {
                 Stepper("浇水时长：\(seconds) 秒", value: Binding(get: { seconds }, set: { waterSeconds = $0 }), in: 1...maximum)
                     .frame(minHeight: 44)
@@ -150,10 +149,11 @@ struct DeviceStudioView: View {
                 Label(actionText(feedback), systemImage: feedback == .confirmed ? "checkmark.circle" : "info.circle")
                     .font(.caption).foregroundStyle(palette.secondary)
             }
-            if card.reading?.state.safetyLocked == true {
-                Label("设备安全保护中", systemImage: "lock.shield").font(.caption).foregroundStyle(palette.warning)
+            if !stopping, let reason = model.wateringStartBlockedReason(deviceID) {
+                Label(reason, systemImage: "lock.shield").font(.caption).foregroundStyle(palette.warning)
+                    .accessibilityIdentifier("detailWateringBlocked." + deviceID)
             }
-            Text("限时运行由设备执行；App 不负责硬件安全停止。").font(.caption).foregroundStyle(palette.secondary)
+            Text("手动浇水不受湿度阈值限制；设备执行安全保护与限时停止。").font(.caption).foregroundStyle(palette.secondary)
         }
     }
     private func automation(_ card: HomeDeviceCard) -> some View {

@@ -161,7 +161,12 @@ cJSON *device_state_json(const char *id,bool online)
     cJSON_AddNumberToObject(p,"moistureThreshold",s.config.threshold);
     cJSON_AddNumberToObject(p,"pumpRunningSeconds",s.running?(uint32_t)(device_now_ms()-s.started_ms)/1000U:0);
     cJSON_AddBoolToObject(p,"sensorHealthy",s.healthy);
-    cJSON_AddBoolToObject(p,"safetyLocked",!PUMP_ENABLED||!s.healthy||(!s.running&&(uint32_t)(device_now_ms()-s.stopped_ms)<s.config.cooldown_seconds*1000U));
+    uint32_t cooldown=soil_control_cooldown_remaining(&s,device_now_ms());
+    cJSON_AddBoolToObject(p,"safetyLocked",!PUMP_ENABLED||!s.healthy||cooldown>0);
+    cJSON_AddNumberToObject(p,"cooldownRemainingSeconds",cooldown);
+    const char *reason=!PUMP_ENABLED?"PUMP_DISABLED":!s.healthy?"SENSOR_ERROR":cooldown?"COOLDOWN":NULL;
+    if(reason)cJSON_AddStringToObject(p,"pumpSafetyReason",reason);
+    else cJSON_AddNullToObject(p,"pumpSafetyReason");
     cJSON_AddItemToObject(o,"properties",p);
     return o;
 }

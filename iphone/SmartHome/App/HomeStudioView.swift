@@ -400,6 +400,7 @@ private struct HomeOverview: View {
             ForEach(cards) { card in
                 HomeDeviceCardView(card: card, palette: palette, feedback: model.feedback[card.id],
                                    busy: model.isBusy(card.id), startAllowed: model.startAllowed(card.id),
+                                   wateringBlockedReason: model.wateringStartBlockedReason(card.id),
                                    refreshing: model.refreshing, selected: selectedID == card.id,
                                    open: { onOpen(card.id) }, water: { onWater(card.id) })
             }

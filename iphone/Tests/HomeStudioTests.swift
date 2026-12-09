@@ -17,6 +17,10 @@ final class HomeStudioTests: XCTestCase {
         XCTAssertFalse(model.startAllowed("mock-offline"))
         XCTAssertFalse(model.startAllowed("mock-error"))
         XCTAssertTrue(model.startAllowed("mock-soil"))
+        XCTAssertTrue(model.startAllowed("mock-dry"))
+        XCTAssertNil(model.wateringStartBlockedReason("mock-dry"))
+        XCTAssertEqual(model.wateringStartBlockedReason("mock-offline"), "设备离线")
+        XCTAssertEqual(model.wateringStartBlockedReason("mock-error"), "传感器异常")
         XCTAssertEqual(model.card("mock-soil")?.appliedConfig?.stopThreshold, 40)
     }
     @MainActor
