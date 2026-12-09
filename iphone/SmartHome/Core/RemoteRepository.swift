@@ -63,6 +63,9 @@ public actor RemoteRepository: HomeRepository, ProvisioningRepository, Managemen
     public func renameDevice(deviceID: String, name: String, roomID: String?) async throws -> Device {
         try await write("PATCH", "/devices/" + Wire.id(deviceID), body: ["name": .string(name), "roomId": roomID.map(JSONValue.string) ?? .null])
     }
+    public func moveDevice(deviceID: String, name: String, homeID: String, roomID: String?) async throws -> Device {
+        try await write("PATCH", "/devices/" + Wire.id(deviceID), body: ["name": .string(name), "homeId": .string(homeID), "roomId": roomID.map(JSONValue.string) ?? .null])
+    }
     public func reading(deviceID: String) async throws -> DeviceReading {
         let state: DeviceState = try await get("/devices/" + Wire.id(deviceID) + "/state")
         guard state.deviceId == deviceID else { throw SmartHomeError.invalidResponse }

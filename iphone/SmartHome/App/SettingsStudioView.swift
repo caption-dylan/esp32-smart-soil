@@ -132,9 +132,7 @@ struct SettingsDetail: View {
                     await model.manage(value.map { .renameRoom($0.id, name) } ?? .createRoom(home, name))
                 }
             case .device(let value):
-                SettingsNameEditor(title: "编辑设备", name: value.name, rooms: model.rooms.filter { $0.homeId == value.homeId }, roomID: value.roomId, showsRoom: true) { name, room in
-                    await model.manage(.editDevice(value.id, name, room))
-                }
+                DeviceLocationEditor(model: model, device: value)
             }
         }
         .sheet(item: $pendingDelete) { target in
@@ -212,11 +210,16 @@ struct SettingsDetail: View {
             Section(home.name) {
                 ForEach(model.cards.filter { $0.device.homeId == home.id }) { card in
                     Button { editor = .device(card.device) } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(card.device.name)
-                            Text(model.rooms.first { $0.id == card.device.roomId }?.name ?? "未分配房间").font(.caption).foregroundStyle(.secondary)
-                        }.frame(minHeight: 44)
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(card.device.name)
+                                Text(model.rooms.first { $0.id == card.device.roomId }?.name ?? "未分配房间").font(.caption).foregroundStyle(.secondary)
+                            }.frame(minHeight: 44)
+                            Spacer()
+                            Image(systemName: "pencil").foregroundStyle(.secondary)
+                        }
                     }.disabled(!writable)
+                        .accessibilityIdentifier("settings.editDevice." + card.id)
                     Button("解除绑定", role: .destructive) { pendingDelete = DeleteTarget(id: card.id, name: card.device.name, kind: 2) }
                         .frame(minHeight: 44).disabled(!writable)
                         .accessibilityLabel("解除绑定 " + card.device.name)
@@ -337,6 +340,70 @@ struct SettingsDetail: View {
             do { try await work(); status = "验证成功"; if started { await model.load() } }
             catch { status = "未能确认验证结果。请检查网络、权限及设备身份后重试。" }
         }
+    }
+}
+
+// Shared by device management and the device detail page.
+struct DeviceLocationEditor: View {
+    let model: HomeStudioModel
+    let device: Device
+    @State private var name: String
+    @State private var homeID: String
+    @State private var roomID: String?
+    @State private var busy = false
+    @State private var result: SettingsResult?
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: HomeStudioModel, device: Device) {
+        self.model = model; self.device = device
+        _name = State(initialValue: device.name)
+        _homeID = State(initialValue: device.homeId)
+        _roomID = State(initialValue: device.roomId)
+    }
+
+    private var availableRooms: [Room] {
+        model.rooms.filter { $0.homeId == homeID }.sorted { ($0.sortOrder, $0.id) < ($1.sortOrder, $1.id) }
+    }
+    private var canSave: Bool {
+        !busy && result != .uncertain && model.canManageResources && SetupInput.validName(name) &&
+        model.homes.contains { $0.id == homeID } &&
+        (roomID == nil || availableRooms.contains { $0.id == roomID })
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("设备信息") {
+                    TextField("设备名称", text: $name).frame(minHeight: 44)
+                    Picker("所属家庭", selection: $homeID) {
+                        ForEach(model.homes) { Text($0.name).tag($0.id) }
+                    }.frame(minHeight: 44).accessibilityIdentifier("deviceLocation.home")
+                    .onChange(of: homeID) { _, _ in roomID = nil }
+                    Picker("所属房间", selection: $roomID) {
+                        Text("未分配房间").tag(String?.none)
+                        ForEach(availableRooms) { Text($0.name).tag(Optional($0.id)) }
+                    }.frame(minHeight: 44).accessibilityIdentifier("deviceLocation.room")
+                    if availableRooms.isEmpty { Text("该家庭暂无房间，可暂不分配。").font(.caption).foregroundStyle(.secondary) }
+                } footer: {
+                    Text("仅调整设备名称与所属位置，保留原绑定、历史数据和养护配置。")
+                }
+                if let result { Text(settingsResultText(result)).foregroundStyle(.secondary) }
+                if busy { ProgressView("正在保存") }
+            }.disabled(busy)
+                .navigationTitle("编辑设备").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") {
+                            busy = true
+                            Task {
+                                let value = await model.manage(.moveDevice(device.id, name, homeID, roomID))
+                                busy = false; result = value
+                                if value == .saved { dismiss() }
+                            }
+                        }.disabled(!canSave)
+                    }
+                }
+        }.interactiveDismissDisabled(busy)
     }
 }
 

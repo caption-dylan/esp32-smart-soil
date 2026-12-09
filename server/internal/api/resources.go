@@ -164,8 +164,26 @@ func(s *Server)deviceRoutes(){
 	})
 	s.route("GET "+prefix+"/devices/{id}",true,func(q *request)result{return ok(q.device(q.id()))})
 	s.route("PATCH "+prefix+"/devices/{id}",true,func(q *request)result{
-		d:=q.device(q.id());var in struct{Name *string;RoomID json.RawMessage;SortOrder *int64};decode(q.r,&in)
-		if in.Name!=nil{d.Name=name(*in.Name)};if in.RoomID!=nil{if e:=json.Unmarshal(in.RoomID,&d.RoomID);e!=nil{invalid("Invalid room ID")};q.validateRoom(d.HomeID,d.RoomID)};if in.SortOrder!=nil{d.SortOrder=*in.SortOrder}
+		d:=q.device(q.id());var in struct{Name *string;HomeID json.RawMessage;RoomID json.RawMessage;SortOrder *int64};decode(q.r,&in)
+		oldHome:=d.HomeID
+		if in.HomeID!=nil {
+			var target string
+			if e:=json.Unmarshal(in.HomeID,&target);e!=nil||!validID(target){invalid("Invalid home ID")}
+			q.home(target) // Both source and destination must belong to the authenticated installation.
+			if target!=oldHome{d.HomeID=target;d.RoomID=nil}
+		}
+		if in.Name!=nil{d.Name=name(*in.Name)}
+		if in.RoomID!=nil{if e:=json.Unmarshal(in.RoomID,&d.RoomID);e!=nil{invalid("Invalid room ID")}}
+		q.validateRoom(d.HomeID,d.RoomID)
+		if in.SortOrder!=nil{d.SortOrder=*in.SortOrder}
+		if d.HomeID!=oldHome {
+			// Preserve the completed binding record and its parent index. Never move an unfinished claim.
+			for _,p:=range list[storedProvision](q.q,"provisioning_sessions",&oldHome){
+				if p.DeviceID==nil||*p.DeviceID!=d.ID{continue}
+				if p.Status!="COMPLETED"{conflict("Complete device provisioning before moving it")}
+				p.HomeID=d.HomeID;p.RoomID=d.RoomID;save(q.q,"provisioning_sessions",p.ID,p.HomeID,p)
+			}
+		}
 		d.UpdatedAt=now();save(q.q,"devices",d.ID,d.HomeID,d);return ok(d)
 	})
 	s.route("DELETE "+prefix+"/devices/{id}",true,func(q *request)result{s.removeDevice(q,q.device(q.id()));return ok(map[string]bool{"unbound":true})})

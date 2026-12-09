@@ -80,3 +80,7 @@ Bounded queue overload disconnects the slow peer. Device must reconnect with ran
 400 INVALID_ARGUMENT; 401 UNAUTHORIZED; 403 FORBIDDEN / INVALID_DEVICE_PROOF; 404 NOT_FOUND; 409 RESOURCE_CONFLICT; 410 SESSION_EXPIRED; 422 UNSUPPORTED_COMMAND / SAFETY_LIMIT_REACHED / FIRMWARE_INCOMPATIBLE; 429 RATE_LIMITED; 503 DEVICE_OFFLINE; 500 STORAGE_ERROR. COMMAND_TIMEOUT and DEVICE_EXECUTION_FAILED are asynchronous command errors. Wi-Fi scan/auth/network errors belong to the later device-local provisioning protocol.
 
 Data structures: see server/internal/model/model.go. Typed device-specific properties are extensible JSON with validated soil moisture 0–100; no user-facing values should be inferred from the server's acceptance of a command.
+
+### Update device location
+
+`PATCH /api/v1/devices/{id}` accepts optional `homeId` in addition to `name`, `roomId` and `sortOrder`. Both homes must belong to the authenticated installation. When home changes, the old room is cleared unless a valid target room is explicitly provided. A null room means unassigned. Incomplete provisioning cannot move between homes. Device ID, credentials, config, state, commands and history remain unchanged; the completed binding session is reindexed with the device in the same transaction.

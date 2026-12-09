@@ -12,6 +12,7 @@ struct DeviceStudioView: View {
     @State private var confirmingWater = false
     @State private var confirmedSeconds = 5
     @State private var editor: EditKind?
+    @State private var showingLocationEditor = false
     @State private var historyHours = 24
     @State private var history: [HistoryPoint] = []
     @State private var historyPhase: HistoryPhase = .loading
@@ -65,6 +66,11 @@ struct DeviceStudioView: View {
         } message: {
             Text("仅发送一次限时指令，以设备上报的状态为准。")
         }
+        .sheet(isPresented: $showingLocationEditor) {
+            if let device = model.card(deviceID)?.device {
+                DeviceLocationEditor(model: model, device: device)
+            }
+        }
         .sheet(item: $editor) { kind in
             if let card = model.card(deviceID), let config = card.config {
                 DeviceConfigEditor(model: model, deviceID: deviceID, config: config, calibration: kind == .calibration,
@@ -90,6 +96,16 @@ struct DeviceStudioView: View {
             }
             Text(card.device.name).font(.largeTitle.bold()).foregroundStyle(palette.primary)
                 .accessibilityAddTraits(.isHeader)
+            HStack {
+                Label((model.homes.first { $0.id == card.device.homeId }?.name ?? "未知家庭") + " / " +
+                      (model.rooms.first { $0.id == card.device.roomId }?.name ?? "未分配房间"), systemImage: "house")
+                    .font(.subheadline).foregroundStyle(palette.secondary)
+                Spacer()
+                Button { showingLocationEditor = true } label: {
+                    Label("编辑设备", systemImage: "pencil").font(.subheadline)
+                }.disabled(!model.canManageResources)
+                    .accessibilityIdentifier("detail.editDevice." + deviceID)
+            }
             Label(statusText(card.status), systemImage: statusIcon(card.status))
                 .font(.subheadline.weight(.medium)).foregroundStyle(statusColor(card.status))
             if let reading = card.reading {

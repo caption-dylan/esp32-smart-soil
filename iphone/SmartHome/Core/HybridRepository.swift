@@ -31,6 +31,9 @@ public actor HybridRepository: HomeRepository, ManagementRepository {
     public func renameDevice(deviceID: String, name: String, roomID: String?) async throws -> Device {
         try await management().renameDevice(deviceID: deviceID, name: name, roomID: roomID)
     }
+    public func moveDevice(deviceID: String, name: String, homeID: String, roomID: String?) async throws -> Device {
+        try await management().moveDevice(deviceID: deviceID, name: name, homeID: homeID, roomID: roomID)
+    }
     public func deleteHome(id: String) async throws { try await management().deleteHome(id: id) }
     public func deleteRoom(id: String) async throws { try await management().deleteRoom(id: id) }
     public func unbindDevice(id: String) async throws {

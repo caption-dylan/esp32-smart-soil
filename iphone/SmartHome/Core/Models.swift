@@ -56,7 +56,7 @@ public struct Capability: Codable, Sendable, Equatable {
 public struct Device: Codable, Identifiable, Sendable, Equatable {
     public let id: String
     public let hardwareId: String
-    public let homeId: String
+    public var homeId: String
     public var roomId: String?
     public var name: String
     public let type: String

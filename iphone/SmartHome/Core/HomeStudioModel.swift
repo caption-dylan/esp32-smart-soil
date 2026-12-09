@@ -411,9 +411,12 @@ public final class HomeStudioModel {
         throw SmartHomeError.invalidResponse
     }
 
+    public var canManageResources: Bool {
+        phase == .ready && !refreshFailed && !refreshing && !managing && actionIDs.isEmpty
+    }
+
     public func manage(_ mutation: SettingsMutation) async -> SettingsResult {
-        guard phase == .ready, !refreshFailed, !refreshing, !managing, actionIDs.isEmpty,
-              let management = repository as? any ManagementRepository else { return .unavailable }
+        guard canManageResources, let management = repository as? any ManagementRepository else { return .unavailable }
         readEpoch &+= 1
         managing = true
         managementResult = nil
@@ -455,6 +458,17 @@ public final class HomeStudioModel {
                 }
                 let value = try await management.renameDevice(deviceID: id, name: validName(name), roomID: roomID)
                 guard value.id == id, value.homeId == device.homeId, value.roomId == roomID else { throw SmartHomeError.invalidResponse }
+            case .moveDevice(let id, let name, let homeID, let roomID):
+                guard let device = card(id)?.device, homes.contains(where: { $0.id == homeID }),
+                      roomID == nil || rooms.contains(where: { $0.id == roomID && $0.homeId == homeID }) else { throw SmartHomeError.invalidInput }
+                let name = try validName(name)
+                let value: Device
+                if device.homeId == homeID {
+                    value = try await management.renameDevice(deviceID: id, name: name, roomID: roomID)
+                } else {
+                    value = try await management.moveDevice(deviceID: id, name: name, homeID: homeID, roomID: roomID)
+                }
+                guard value.id == id, value.homeId == homeID, value.roomId == roomID, value.name == name else { throw SmartHomeError.invalidResponse }
             case .unbind(let id, let disconnected):
                 guard disconnected, card(id) != nil else { throw SmartHomeError.invalidInput }
                 unbinding = id

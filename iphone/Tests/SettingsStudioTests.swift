@@ -88,6 +88,30 @@ final class SettingsStudioTests: XCTestCase {
         XCTAssertEqual(confirmed, .saved)
         XCTAssertNil(model.card("mock-soil"))
     }
+    @MainActor
+    func testMoveDeviceBetweenHomesKeepsIdentityAndConfiguration() async throws {
+        let repo = MockRepository()
+        let model = HomeStudioModel(repository: repo, isDemo: true)
+        let home = try await repo.createHome(name: "Second home")
+        let room = try await repo.createRoom(homeID: home.id, name: "Garden")
+        await model.load()
+        let original = try XCTUnwrap(model.card("mock-soil"))
+        let invalid = await model.manage(.moveDevice("mock-soil", "Soil", home.id, "mock-balcony"))
+        XCTAssertEqual(invalid, .invalid)
+        let moved = await model.manage(.moveDevice("mock-soil", "Soil", home.id, room.id))
+        XCTAssertEqual(moved, .saved)
+        let updated = try XCTUnwrap(model.card("mock-soil"))
+        XCTAssertEqual(updated.device.homeId, home.id)
+        XCTAssertEqual(updated.device.roomId, room.id)
+        XCTAssertEqual(updated.device.hardwareId, original.device.hardwareId)
+        XCTAssertEqual(updated.config, original.config)
+        XCTAssertFalse(model.visibleCards.contains { $0.id == "mock-soil" })
+        model.selectHome(home.id)
+        XCTAssertTrue(model.visibleCards.contains { $0.id == "mock-soil" })
+        let unassigned = await model.manage(.moveDevice("mock-soil", "Soil", "mock-home", nil))
+        XCTAssertEqual(unassigned, .saved)
+        XCTAssertNil(model.card("mock-soil")?.device.roomId)
+    }
     func testPendingSetupRemovalClearsOnlyMatchingJournal() async throws {
         let store = TestSettingsStore()
         let old = SetupJournal(hardwareID: "soil-01", homeID: "home", pin: "old", localToken: "local",

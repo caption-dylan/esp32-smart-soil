@@ -5,6 +5,7 @@ public protocol ManagementRepository: Sendable {
     func renameHome(id: String, name: String) async throws -> Home
     func renameRoom(id: String, name: String) async throws -> Room
     func renameDevice(deviceID: String, name: String, roomID: String?) async throws -> Device
+    func moveDevice(deviceID: String, name: String, homeID: String, roomID: String?) async throws -> Device
     func deleteHome(id: String) async throws
     func deleteRoom(id: String) async throws
     func unbindDevice(id: String) async throws
@@ -12,7 +13,7 @@ public protocol ManagementRepository: Sendable {
 public enum SettingsMutation: Sendable {
     case createHome(String), renameHome(String, String), deleteHome(String)
     case createRoom(String, String), renameRoom(String, String), deleteRoom(String)
-    case editDevice(String, String, String?), unbind(String, disconnected: Bool)
+    case editDevice(String, String, String?), moveDevice(String, String, String, String?), unbind(String, disconnected: Bool)
 }
 public enum SettingsResult: Equatable, Sendable {
     case saved, invalid, conflict, unavailable, uncertain

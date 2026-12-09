@@ -84,6 +84,13 @@ public actor MockRepository: HomeRepository, ManagementRepository {
         guard roomID == nil || rooms.contains(where: { $0.id == roomID && $0.homeId == devices[i].homeId }) else { throw SmartHomeError.invalidInput }
         devices[i].name = name; devices[i].roomId = roomID; return devices[i]
     }
+    public func moveDevice(deviceID: String, name: String, homeID: String, roomID: String?) async throws -> Device {
+        guard SetupInput.validName(name), let i = devices.firstIndex(where: { $0.id == deviceID }),
+              homes.contains(where: { $0.id == homeID }),
+              roomID == nil || rooms.contains(where: { $0.id == roomID && $0.homeId == homeID }) else { throw SmartHomeError.invalidInput }
+        devices[i].name = name; devices[i].homeId = homeID; devices[i].roomId = roomID
+        return devices[i]
+    }
     public func deleteHome(id: String) async throws {
         guard !rooms.contains(where: { $0.homeId == id }), !devices.contains(where: { $0.homeId == id }) else { throw SmartHomeError.rejected(status: 409, code: "RESOURCE_CONFLICT") }
         homes.removeAll { $0.id == id }

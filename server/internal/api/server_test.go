@@ -132,6 +132,18 @@ func TestProvisionAndDeviceLifecycle(t *testing.T){
 	a.call("POST",prov+"/"+sid+"/complete",token,map[string]string{"deviceId":id},200)
 	if items:=a.call("GET",prov,token,nil,200)["items"].([]any);len(items)!=0{t.Fatal("completed session listed")}
 	a.call("DELETE",prov+"/"+sid,token,nil,409)
+	// Move a completed binding within the same installation without replacing its device ID or credentials.
+	target:=str(a.call("POST",prefix+"/homes",token,map[string]string{"name":"Second home"},201),"id")
+	targetRoom:=str(a.call("POST",prefix+"/homes/"+target+"/rooms",token,map[string]string{"name":"Garden"},201),"id")
+	foreign:=str(a.call("POST",prefix+"/homes",other,map[string]string{"name":"Other home"},201),"id")
+	a.call("PATCH",base,token,map[string]any{"homeId":foreign},403)
+	a.call("PATCH",base,token,map[string]any{"homeId":target,"roomId":rid},400)
+	moved:=a.call("PATCH",base,token,map[string]any{"homeId":target,"roomId":targetRoom},200)
+	if moved["id"]!=id||moved["homeId"]!=target||moved["roomId"]!=targetRoom{t.Fatal(moved)}
+	if items:=a.call("GET",prefix+"/devices?homeId="+h,token,nil,200)["items"].([]any);len(items)!=0{t.Fatal("device remains in source home")}
+	if items:=a.call("GET",prefix+"/devices?homeId="+target,token,nil,200)["items"].([]any);len(items)!=1{t.Fatal("device missing in target home")}
+	moved=a.call("PATCH",base,token,map[string]any{"homeId":h},200)
+	if moved["homeId"]!=h||moved["roomId"]!=nil{t.Fatal("old room not cleared",moved)}
 	a.call("GET",base+"/history",token,nil,200)
 	unsafe:=map[string]any{"commandId":"unsafe","action":"SET_PUMP","params":map[string]any{"enabled":true,"durationSeconds":99}}
 	a.call("POST",base+"/commands",token,unsafe,422)
