@@ -106,3 +106,9 @@ Outstanding:
 ## Next-chat copyable instruction
 
 Continue actual acceptance of esp32-smart-soil on feat/stage-5-hig-audit / PR #10. Read docs/DEV_HANDOFF.md, docs/ACTUAL_ACCEPTANCE.md, iphone/HIG_AUDIT.md and protocol/stage-3b.md. Baseline PR CI all passed. Check latest iOS simulator acceptance workflow and iOS foundation CI, inspect actual XCTest logs and xcresult screenshot artifacts, fix failures rather than treating queued tests as success. Run actual physical acceptance gates only with accessible hardware and test service, with pump disconnected at first. Keep implementation gaps separate; update evidence and handoff, no automatic merge.
+
+## Main integration (2026-12-09)
+
+User explicitly authorized merging all PRs to main. PRs #1, #3–#10 merged in dependency order using merge commits. Main before resolving PR #2: 302261334120eb879187b07a34099a8e5a6f253e; all stage-5 and acceptance sources are included. PR #2 was an earlier incompatible HMAC-based ESP8266 implementation with divergent Go enrollment, TLS and build configuration, superseded by the Ed25519 implementation in PR #3. Conflict-resolution merge commit 696f9ff541ebc07451c9534c50c71555c9a37bdf has both the original #2 head and main as parents and the exact main tree. Keep the old implementation in history only; do not restore its source files or protocol. The only subsequent change on that branch is this integration note. Re-targeted PR #2 to main for final merge.
+
+Future development starts from main after verifying the merged state. Latest simulator-acceptance jobs were not yet completed when integrating; this is not physical or release acceptance. Check main's current CI, the UI workflow and docs/ACTUAL_ACCEPTANCE.md. Keep pump disconnected for initial hardware tests. Remaining protocol/implementation gaps and physical checks are unchanged; no deployment or flashing was performed by the merge.
