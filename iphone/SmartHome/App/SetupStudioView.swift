@@ -167,6 +167,7 @@ struct SetupStudioView: View {
                     Button("打开 App 设置", action: openAppSettings).frame(minHeight: 44)
                 }
             }
+            Text("手动配对码").font(.subheadline).foregroundStyle(palette.primary)
             SecureField("完整配对 JSON", text: $qrText)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder).frame(minHeight: 44)
@@ -238,6 +239,7 @@ struct SetupStudioView: View {
             Button("重新扫描") { Task { await model.rescan() } }.frame(minHeight: 44)
             Button("手动输入隐藏网络") { hiddenNetwork.toggle() }.frame(minHeight: 44)
             if hiddenNetwork {
+                Text("Wi-Fi 名称").font(.subheadline).foregroundStyle(palette.primary)
                 TextField("Wi-Fi 名称", text: $manualSSID).textInputAutocapitalization(.never)
                     .autocorrectionDisabled().textFieldStyle(.roundedBorder).frame(minHeight: 44)
                 Toggle("网络需要密码", isOn: $manualSecured).frame(minHeight: 44)
@@ -251,6 +253,7 @@ struct SetupStudioView: View {
         panel {
             Label(model.ssid, systemImage: model.secured ? "lock" : "wifi").font(.headline)
             if model.secured {
+                Text("Wi-Fi 密码").font(.subheadline).foregroundStyle(palette.primary)
                 SecureField("Wi-Fi 密码", text: $password)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .textFieldStyle(.roundedBorder).frame(minHeight: 44)
@@ -307,6 +310,7 @@ struct SetupStudioView: View {
     private var finish: some View {
         panel {
             Label("设备已注册，确认绑定信息", systemImage: "checkmark.circle").foregroundStyle(palette.accent)
+            Text("设备名称").font(.subheadline).foregroundStyle(palette.primary)
             TextField("设备名称", text: $model.name).textFieldStyle(.roundedBorder).frame(minHeight: 44)
                 .accessibilityLabel("设备名称")
             Picker("所属房间", selection: $model.roomID) {
@@ -326,7 +330,7 @@ struct SetupStudioView: View {
                 DisclosureGroup("可选：验证局域网地址") {
                     Text("输入路由器分配的设备内网 IP 或 .local 主机名。验证证书和设备 ID 后才启用局域网控制。")
                         .font(.caption).foregroundStyle(palette.secondary)
-                    TextField("192.168.1.100", text: $lanHost).textInputAutocapitalization(.never)
+                    TextField("192.168.1.100", text: $lanHost).accessibilityLabel("局域网地址").textInputAutocapitalization(.never)
                         .autocorrectionDisabled().textFieldStyle(.roundedBorder).frame(minHeight: 44)
                     Button("验证局域网地址") { Task { await model.attachLAN(host: lanHost) } }
                         .buttonStyle(.bordered).frame(minHeight: 44)
