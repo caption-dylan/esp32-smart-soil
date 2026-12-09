@@ -9,6 +9,7 @@ struct SmartHomeApp: App {
     private let diagnostics: (any SettingsDiagnostics)?
     private let activeOrigin: String?
     private let invalidServer: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     init() {
         let defaults = UserDefaults.standard
@@ -44,7 +45,7 @@ struct SmartHomeApp: App {
                     if invalidServer {
                         Text("已保存的服务地址无效。当前仅演示，请在设置中修正。")
                             .font(.subheadline).padding(8).frame(maxWidth: .infinity)
-                            .background(.regularMaterial)
+                            .background { if reduceTransparency { Color(uiColor: .systemBackground) } else { Rectangle().fill(.regularMaterial) } }
                     }
                 }
         }
