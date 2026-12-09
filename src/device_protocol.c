@@ -3,6 +3,7 @@
 #include "device_secrets.h"
 #include "config.h"
 #include "device_wifi.h"
+#include "esp_system.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,8 +54,39 @@ static bool number(cJSON *o,const char *k,double *out)
 {
     cJSON *v=item(o,k);if(!v||(v->type&255)!=cJSON_Number||!isfinite(v->valuedouble))return false;*out=v->valuedouble;return true;
 }
+/* Test the actual SDK libc and cJSON paths before serving network requests.
+ * No device credentials or real request data are used. */
+static bool json_runtime_check(void)
+{
+    char number_text[32] = {0};
+    double parsed = 0;
+    int length = snprintf(number_text,sizeof number_text,"%1.15g",1.25);
+    bool format_ok = length==4 && !strcmp(number_text,"1.25");
+    bool scan_ok = format_ok && sscanf(number_text,"%lg",&parsed)==1 && parsed==1.25;
+    cJSON *o=cJSON_CreateObject();
+    if(o){
+        cJSON_AddNumberToObject(o,"protocolVersion",1);
+        cJSON_AddNumberToObject(o,"fraction",1.25);
+        cJSON_AddBoolToObject(o,"bound",false);
+        cJSON_AddStringToObject(o,"model","Smart Soil");
+    }
+    char *json=o?cJSON_PrintUnformatted(o):NULL;
+    cJSON_Delete(o);
+    cJSON *decoded=json?device_json_parse(json):NULL;
+    uint32_t version=0;double fraction=0;bool bound=true;
+    const char *model=device_json_string(decoded,"model");
+    bool json_ok=decoded&&device_json_uint(decoded,"protocolVersion",1,&version)&&version==1&&
+        number(decoded,"fraction",&fraction)&&fraction==1.25&&
+        device_json_bool(decoded,"bound",&bound)&&!bound&&model&&!strcmp(model,"Smart Soil");
+    cJSON_Delete(decoded);free(json);
+    printf("JSON runtime check: format=%s, scan=%s, roundtrip=%s, free_heap=%u\r\n",
+        format_ok?"OK":"FAILED",scan_ok?"OK":"FAILED",json_ok?"OK":"FAILED",
+        (unsigned)esp_get_free_heap_size());
+    return format_ok&&scan_ok&&json_ok;
+}
 bool device_protocol_init(void)
 {
+    if(!json_runtime_check())return false;
     unsigned char b[16];return device_random(b,sizeof b)&&device_encode64(b,sizeof b,boot_id,sizeof boot_id);
 }
 const char *device_boot_id(void){return boot_id;}

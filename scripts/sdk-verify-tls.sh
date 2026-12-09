@@ -8,6 +8,9 @@ done
 if grep -Fxq CONFIG_MBEDTLS_DYNAMIC_FREE_PEER_CERT=y "$build/sdkconfig"; then
     echo "Peer certificate must be retained for pin validation" >&2; exit 1
 fi
+if grep -Fxq CONFIG_NEWLIB_NANO_FORMAT=y "$build/sdkconfig"; then
+    echo "Full newlib required for cJSON numeric serialization" >&2; exit 1
+fi
 symbols="$(mktemp)"
 trap 'rm -f "$symbols"' EXIT
 xtensa-lx106-elf-nm --defined-only "$build/smart-soil.elf" > "$symbols"

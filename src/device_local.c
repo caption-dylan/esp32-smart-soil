@@ -35,11 +35,18 @@ static bool method(const device_http_header_t *h,const char *m,const char *p){re
 static bool reply(device_tls_t *tls,int status,const char *code,cJSON *data)
 {
     printf("Local HTTP reply: status=%d, code=%s, free_heap=%u\r\n",status,code,(unsigned)esp_get_free_heap_size());
-    cJSON *o=cJSON_CreateObject();if(!o){cJSON_Delete(data);printf("Local HTTP envelope allocation failed\r\n");return false;}
+    static const char fallback[]="{\"code\":\"STORAGE_ERROR\",\"message\":\"\",\"data\":null}";
+    cJSON *o=cJSON_CreateObject();if(!o){cJSON_Delete(data);printf("Local HTTP envelope allocation failed\r\n");return device_http_reply(tls,503,fallback);}
     cJSON_AddStringToObject(o,"code",code);cJSON_AddStringToObject(o,"message","");
     cJSON_AddItemToObject(o,"data",data?data:cJSON_CreateNull());
-    char *s=cJSON_PrintUnformatted(o);cJSON_Delete(o);if(!s){printf("Local HTTP JSON serialization failed\r\n");return false;}
-    bool ok=device_http_reply(tls,status,s);free(s);return ok;
+    char *s=cJSON_PrintUnformatted(o);cJSON_Delete(o);
+    if(!s){
+        printf("Local HTTP JSON serialization failed: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());
+        return device_http_reply(tls,503,fallback);
+    }
+    bool ok=device_http_reply(tls,status,s);free(s);
+    if(!ok)printf("Local HTTP TLS response write failed\r\n");
+    return ok;
 }
 static bool error(device_tls_t *tls,int status,const char *code){return reply(tls,status,code,NULL);}
 static cJSON *flag(const char *k,bool v){cJSON *o=cJSON_CreateObject();if(o)cJSON_AddBoolToObject(o,k,v);return o;}
