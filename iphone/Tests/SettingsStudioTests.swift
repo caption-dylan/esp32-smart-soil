@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 @testable import SmartHomeCore
 
 final class SettingsStudioTests: XCTestCase {
@@ -71,6 +72,15 @@ final class SettingsStudioTests: XCTestCase {
         XCTAssertNil(initialA)
         XCTAssertNil(initialB)
         XCTAssertEqual(store.count, 0)
+        let key = Curve25519.Signing.PrivateKey()
+        let scope = SHA256.hash(data: Data("https://one.example".utf8)).map { String(format: "%02x", $0) }.joined()
+        try store.write(Wire.encoder().encode(InstallationIdentity(id: "test-installation", seed: key.rawRepresentation)), account: "installation." + scope + ".key")
+        let summary = try await a.summary()
+        let other = try await b.summary()
+        XCTAssertEqual(summary?.fingerprint, SHA256.hash(data: key.publicKey.rawRepresentation).map { String(format: "%02x", $0) }.joined())
+        XCTAssertEqual(summary?.sessionStored, false)
+        XCTAssertNil(other)
+        XCTAssertEqual(store.count, 1)
     }
 }
 private actor TestHealthChecker: ServerHealthChecking {
