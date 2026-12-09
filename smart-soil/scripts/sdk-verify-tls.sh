@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 build="${1:?build directory required}"
+firmware_root="$(cd "$(dirname "$0")/.." && pwd)"
 [[ -f "$build/sdkconfig" && -f "$build/smart-soil.elf" ]]
 for option in CONFIG_MBEDTLS_GCM_C=y CONFIG_MBEDTLS_ECDH_C=y CONFIG_MBEDTLS_ECDSA_C=y CONFIG_MBEDTLS_KEY_EXCHANGE_ECDHE_RSA=y CONFIG_MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA=y CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=16384 CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=2048; do
     grep -Fxq "$option" "$build/sdkconfig" || { echo "Missing TLS setting: $option" >&2; exit 1; }
@@ -18,7 +19,7 @@ symbols="$(mktemp)"
 trap 'rm -f "$symbols"' EXIT
 xtensa-lx106-elf-nm --defined-only "$build/smart-soil.elf" > "$symbols"
 # Assert actual linked algorithms, not just header declarations.
-if [[ -f include/device_secrets.h ]]; then
+if [[ -f "$firmware_root/include/device_secrets.h" ]]; then
     # The public standalone ECDSA verify API may be garbage-collected.
     for symbol in mbedtls_ecdh_compute_shared mbedtls_gcm_crypt_and_tag mbedtls_ssl_conf_ciphersuites mbedtls_ssl_setup mbedtls_ssl_read mbedtls_ssl_write; do
         grep -Eq "[[:space:]]$symbol$" "$symbols" || { echo "Missing linked TLS function: $symbol" >&2; exit 1; }

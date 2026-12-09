@@ -4,29 +4,11 @@ on:
   push:
     branches: [main, 'feat/stage-3-go-server', 'feat/stage-3b-esp8266', 'feat/stage-5-hig-audit']
     paths:
-      - 'src/**'
-      - 'include/**'
-      - 'lib/**'
-      - 'ld/**'
-      - 'test/**'
-      - 'scripts/**'
-      - 'CMakeLists.txt'
-      - 'main/**'
-      - 'sdkconfig.defaults'
-      - 'platformio.ini'
+      - 'smart-soil/**'
       - '.github/workflows/esp8266-firmware.yml'
   pull_request:
     paths:
-      - 'src/**'
-      - 'include/**'
-      - 'lib/**'
-      - 'ld/**'
-      - 'test/**'
-      - 'scripts/**'
-      - 'CMakeLists.txt'
-      - 'main/**'
-      - 'sdkconfig.defaults'
-      - 'platformio.ini'
+      - 'smart-soil/**'
       - '.github/workflows/esp8266-firmware.yml'
   workflow_dispatch:
 
@@ -40,9 +22,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: SDK shell syntax checks
-        run: bash -n scripts/sdk-verify-tls.sh && bash -n scripts/sdk-build.sh && bash -n scripts/sdk-install.sh
+        run: bash -n smart-soil/scripts/sdk-verify-tls.sh && bash -n smart-soil/scripts/sdk-build.sh && bash -n smart-soil/scripts/sdk-install.sh
+      - name: Python script syntax checks
+        run: python3 -m compileall -q smart-soil/scripts
       - name: Safety and RFC 8032 tests
-        run: bash scripts/test-firmware-host.sh
+        run: bash smart-soil/scripts/test-firmware-host.sh
   firmware:
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -66,19 +50,19 @@ jobs:
       - name: SDK v3.4 host dependencies
         run: sudo apt-get update && sudo apt-get install -y flex bison gperf libncurses-dev
       - name: Install pinned ESP8266 SDK and GCC 8.4
-        run: bash scripts/sdk-install.sh
+        run: bash smart-soil/scripts/sdk-install.sh
       - name: Generate ephemeral CI enrollment and certificates
         run: |
           tmp="$(mktemp -d)"
           (cd server && go run ./cmd/enroll -id ci-soil -out "$tmp/enrollment.json" -device "$tmp/device.json")
           openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/cloud.key"
           openssl req -new -x509 -key "$tmp/cloud.key" -out "$tmp/cloud.crt" -days 1 -subj /CN=example.invalid
-          python scripts/create-device-header.py --device "$tmp/device.json" --host example.invalid --cloud-path /soil --cloud-cert "$tmp/cloud.crt" --local-key-algorithm ${{ matrix.key }}
+          python smart-soil/scripts/create-device-header.py --device "$tmp/device.json" --host example.invalid --cloud-path /soil --cloud-cert "$tmp/cloud.crt" --local-key-algorithm ${{ matrix.key }}
           rm -rf "$tmp"
       - name: Verify generated local certificate and pairing pin
-        run: python scripts/test-local-cert.py
+        run: python smart-soil/scripts/test-local-cert.py
       - name: Build configured firmware and verify actual linked TLS algorithms
-        run: bash scripts/sdk-build.sh ${{ matrix.environment }}
+        run: bash smart-soil/scripts/sdk-build.sh ${{ matrix.environment }}
       - name: Remove ephemeral credentials
         if: always()
-        run: rm -f include/device_secrets.h device-qr.json
+        run: rm -f smart-soil/include/device_secrets.h smart-soil/device-qr.json

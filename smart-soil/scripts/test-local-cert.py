@@ -3,12 +3,14 @@
 import hashlib
 import json
 from pathlib import Path
+
+FIRMWARE_ROOT = Path(__file__).resolve().parents[1]
 import re
 import subprocess
 import tempfile
 
-header = Path("include/device_secrets.h").read_text()
-qr = json.loads(Path("device-qr.json").read_text())
+header = (FIRMWARE_ROOT / "include/device_secrets.h").read_text()
+qr = json.loads((FIRMWARE_ROOT / "device-qr.json").read_text())
 
 def macro(name):
     match = re.search(r"^#define " + name + r" (.+)$", header, re.MULTILINE)

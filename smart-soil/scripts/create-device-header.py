@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
+FIRMWARE_ROOT = Path(__file__).resolve().parents[1]
 import re
 import secrets
 import subprocess
@@ -34,9 +36,16 @@ p.add_argument("--port", type=int, default=443)
 p.add_argument("--cloud-path", choices=["", "/soil"], default="", help="Cloud service path; use /soil for shared HTTPS port")
 p.add_argument("--cloud-cert", required=True, help="Trusted cloud leaf certificate PEM (obtain out of band)")
 p.add_argument("--local-key-algorithm", choices=["rsa", "p256"], default="rsa", help="RSA for existing compatibility, P-256 recommended for new ESP8266 SDK v3.4 identities")
-p.add_argument("--out", default="include/device_secrets.h")
-p.add_argument("--qr", default="device-qr.json")
+p.add_argument("--out", default=str(FIRMWARE_ROOT / "include/device_secrets.h"))
+p.add_argument("--qr", default=str(FIRMWARE_ROOT / "device-qr.json"))
 args = p.parse_args()
+# Do not accidentally create a different identity when upgrading an existing checkout.
+if (Path(args.out).resolve() == FIRMWARE_ROOT / "include/device_secrets.h"
+        and Path(args.qr).resolve() == FIRMWARE_ROOT / "device-qr.json"
+        and (not Path(args.out).exists() or not Path(args.qr).exists())
+        and any((FIRMWARE_ROOT.parent / name).exists()
+                for name in ("include/device_secrets.h", "device-qr.json"))):
+    p.error("Legacy device credentials found. Run smart-soil/scripts/migrate-local-files.py first.")
 d = json.loads(Path(args.device).read_text())
 if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", d["hardwareId"]):
     p.error("hardwareId must be 1–40 ASCII ID characters")

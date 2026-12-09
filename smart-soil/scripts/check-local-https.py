@@ -5,13 +5,15 @@ import hashlib
 import http.client
 import json
 from pathlib import Path
+
+FIRMWARE_ROOT = Path(__file__).resolve().parents[1]
 import re
 import ssl
 import sys
 
 p = argparse.ArgumentParser()
-p.add_argument("--header", default="include/device_secrets.h")
-p.add_argument("--qr", default="device-qr.json")
+p.add_argument("--header", default=str(FIRMWARE_ROOT / "include/device_secrets.h"))
+p.add_argument("--qr", default=str(FIRMWARE_ROOT / "device-qr.json"))
 args = p.parse_args()
 stage = "local certificate / QR"
 conn = None

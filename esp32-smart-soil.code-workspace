@@ -1,8 +1,16 @@
 {
 	"folders": [
 		{
-			"name": "esp32-smart-soil",
-			"path": "."
+			"name": "smart-soil",
+			"path": "smart-soil"
+		},
+		{
+			"name": "server",
+			"path": "server"
+		},
+		{
+			"name": "iphone",
+			"path": "iphone"
 		}
 	],
 	"settings": {

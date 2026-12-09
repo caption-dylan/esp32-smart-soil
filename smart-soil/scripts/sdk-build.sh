@@ -21,6 +21,10 @@ defaults="$build/sdkconfig.defaults"
 # SDK v3.4 requires the explicitly supplied SDKCONFIG file to exist.
 # Rebuild from checked-in defaults on each build so TLS config cannot be stale.
 if [[ "$action" == clean ]]; then rm -rf "$build"; exit 0; fi
+if [[ "$action" == flash && ! -f include/device_secrets.h ]]; then
+    echo "Missing smart-soil/include/device_secrets.h; refusing to flash. For an existing checkout run python3 smart-soil/scripts/migrate-local-files.py from repository root." >&2
+    exit 1
+fi
 if [[ "$action" == build || "$action" == flash ]]; then
     cp sdkconfig.defaults "$defaults"
     printf '\nCONFIG_COMPILER_OPTIMIZATION_LEVEL_%s=y\n' "$opt" >> "$defaults"

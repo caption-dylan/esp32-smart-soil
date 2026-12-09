@@ -7,9 +7,9 @@ Extends [stage-3.md](stage-3.md). Target is legacy PlatformIO ESP8266 RTOS SDK /
 ## Build and enrollment
 
 1. From server/: `go run ./cmd/enroll -id soil-01 -out enrollment.json -device /tmp/soil-01-private.json`. Configure Go SMART_HOME_ENROLLMENT with enrollment.json. Keep private files out of Git.
-2. From repo root: `python3 scripts/create-device-header.py --device /tmp/soil-01-private.json --host home.example.com --cloud-cert /secure/cloud-leaf.pem`. Obtain cloud certificate through a trusted administrator channel, not unverified TLS.
-3. Generates ignored mode-0600 include/device_secrets.h and device-qr.json. QR contains hardwareId, devicePublicKey, ownershipProof, ssid, apPassword, localCertificateSHA256, localPort. Encode privately; seed/TLS private key are never in QR.
-4. `bash scripts/test-firmware-host.sh`; `pio run -e debug`; `pio run -e release`. After verification and with pump disconnected: `pio run -e debug -t upload --upload-port /dev/cu.usbserial-110`; `pio device monitor -b 74880`. Adjust port as needed.
+2. From repo root: `python3 smart-soil/scripts/create-device-header.py --device /tmp/soil-01-private.json --host home.example.com --cloud-cert /secure/cloud-leaf.pem`. Obtain cloud certificate through a trusted administrator channel, not unverified TLS.
+3. Generates ignored mode-0600 smart-soil/include/device_secrets.h and smart-soil/device-qr.json. QR contains hardwareId, devicePublicKey, ownershipProof, ssid, apPassword, localCertificateSHA256, localPort. Encode privately; seed/TLS private key are never in QR.
+4. `bash smart-soil/scripts/test-firmware-host.sh`; `bash smart-soil/scripts/sdk-build.sh debug`; `bash smart-soil/scripts/sdk-build.sh release`. After verification and with pump disconnected: `bash smart-soil/scripts/sdk-build.sh debug flash /dev/cu.usbserial-110`; `bash smart-soil/scripts/sdk-build.sh debug monitor /dev/cu.usbserial-110`. Adjust port as needed.
 5. Missing device header disables networking. Configured firmware binaries contain device secrets; do not publish or distribute them. Legacy ESP8266 has no hardware-backed flash encryption in this design.
 
 Local certificate generation uses RSA-2048 with an explicit SHA-256 signature and traditional PKCS#1 PEM to address legacy SDK X509 unknown signature OID errors (-0x262e). To replace a previously generated EC local certificate on an unbound test device: return iPhone to internet access and explicitly cancel the unfinished setup first, securely back up the old header and pairing JSON outside the repository, rerun the generator with the same private device JSON and trusted cloud certificate, reflash, and scan only the newly generated QR. The server enrollment and Ed25519 device identity do not change; the local TLS pin and AP password change. Do not regenerate credentials for a bound device without planned re-enrollment. RSA parsing, handshake and memory usage still require physical verification.
@@ -48,7 +48,7 @@ on physical hardware; this is not proof of full provisioning or WSS success.
 If handshake succeeds but HTTP headers fail, serial logs now distinguish TLS
 read result, partial line length, malformed framing and header limits.
 On a Mac connected to the AP (disconnect the iPhone first), run
-`python3 scripts/check-local-https.py`. It loads the certificate from the
+`python3 smart-soil/scripts/check-local-https.py`. It loads the certificate from the
 existing generated header, checks the QR pin, trusts only that certificate,
 verifies the actual peer leaf before sending a read-only GET /info, and does
 not send ownership proof or other credentials. iOS displays a safe stage
