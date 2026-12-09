@@ -1,6 +1,6 @@
 # Smart Home — Stage 4A
 
-iOS/iPadOS 17+ foundation. Stage 2 Smart Home Studio 1.0 remains the approved visual design. The app launches Home Studio 1.0 with MockRepository(studio: true); no real commands or permission requests on launch. Stage 4B replaces the shell with Home Studio 1.0, an adaptive mock-only Home/Devices overview. See HOME_STUDIO.md.
+iOS/iPadOS 17+ foundation. Stage 2 Smart Home Studio 1.0 remains the approved visual design. The app launches Home Studio 1.0 with MockRepository(studio: true); no real commands or permission requests on launch. Stage 4B replaces the shell with Home Studio 1.0, an adaptive mock-only Home/Devices overview. See HOME_STUDIO.md and DEVICE_STUDIO.md for stages 4B and 4C.
 
 ## Build on Mac
 
