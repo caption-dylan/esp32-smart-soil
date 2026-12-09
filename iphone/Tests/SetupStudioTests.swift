@@ -78,6 +78,13 @@ final class SetupStudioTests: XCTestCase {
         await model.checkRegistration()
         XCTAssertEqual(model.step, .finish)
     }
+    func testPendingDeviceHiddenFromHybridSnapshot() async throws {
+        let repo = MockRepository()
+        let hybrid = HybridRepository(remote: repo, local: PendingSetupProvider())
+        let snapshot = try await hybrid.snapshot()
+        XCTAssertEqual(snapshot.homes.count, 1)
+        XCTAssertTrue(snapshot.devices.isEmpty)
+    }
     @MainActor
     func testInvalidCodeAndCancel() async {
         let model = SetupModel(service: MockSetupService(repository: MockRepository()), homeID: "mock-home", isDemo: true)
@@ -110,4 +117,9 @@ private actor UncertainSetupService: SetupService {
     func finish(name: String, roomID: String?) async throws -> Device { try await mock.finish(name: name, roomID: roomID) }
     func renew() async throws { try await mock.renew() }
     func cancel() async throws { try await mock.cancel() }
+}
+
+private struct PendingSetupProvider: DeviceLocalProvider {
+    func client(deviceID: String) async throws -> any DeviceLocalRepository { throw SmartHomeError.noLocalCredential }
+    func isPendingSetup(hardwareID: String) async throws -> Bool { true }
 }
