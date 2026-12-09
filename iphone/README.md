@@ -14,6 +14,28 @@ Choose an iPhone or iPad simulator in Xcode. For physical device use a personal 
     swift test
     xcodebuild -project SmartHome.xcodeproj -scheme SmartHome -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 
+## Install on a physical iPhone or iPad
+
+Requires macOS, full Xcode 15+ with the appropriate device OS support, XcodeGen and Python 3. In Xcode Settings > Accounts, add your Apple ID and ensure the signing team has an Apple Development certificate. Connect and unlock the device, trust the Mac and enable Developer Mode when required.
+
+From the repository root:
+
+```bash
+bash iphone/install.sh
+# Explicit Personal Team-compatible mode (also the default):
+bash iphone/install.sh -P
+# List eligible physical devices:
+bash iphone/install.sh --list
+# Choose a device and signing team:
+bash iphone/install.sh -P --team ABCDE12345 --device 'YOUR_DEVICE_UDID'
+# Release build; install but do not launch:
+bash iphone/install.sh -P --release --no-launch
+```
+
+The installer regenerates SmartHome.xcodeproj using XcodeGen, selects exactly one eligible physical destination, builds with Xcode automatic development signing and provisioning updates/device registration, verifies the signed app and bundle identifier, installs using xcrun devicectl and launches by default. A unique installed development certificate's Team ID is used when no team is specified; if ambiguous or missing, pass --team or enter it interactively. You can set SMART_HOME_DEVELOPMENT_TEAM, SMART_HOME_DEVICE_ID and SMART_HOME_BUNDLE_ID in your shell. The default bundle ID is com.captiondylan.smartsoil; only override it when needed for your account, and keep it stable across reinstalls to preserve the same application identity/data. No developer ID or credentials are hardcoded. The script never uninstalls the existing application.
+
+Use --build-only to stop after signed build. Build products and install-Debug.log/install-Release.log are kept in iphone/.build/device/ (ignored by Git). Personal mode disables Hotspot Configuration; use manual system Wi-Fi pairing. Only use --hotspot when your signing team/profile supports that entitlement. No Push Notifications entitlement is enabled. Free signing profiles may expire and need rebuilding/reinstalling. For signed launch failures, follow the device's trust/Developer Mode prompts; the script cannot grant those permissions. No physical board or pump is required to install the app; do not connect a pump during initial hardware tests.
+
 ## Architecture
 
 - Models.swift / Wire.swift: exact camelCase Go/firmware models, nullable fields, extensible JSON values, RFC3339 with optional fractional seconds.
@@ -29,15 +51,15 @@ Choose an iPhone or iPad simulator in Xcode. For physical device use a personal 
 
 ## Remaining integration gates
 
-The Go/ESP8266 PRs are not merged yet. ESP firmware compiled and passed controller/Ed25519 host tests, but physical TLS, SoftAP, LAN discovery, revocation and timing remain unverified. The app has not performed device-side interoperability tests. LAN config writes and local/cloud command history reconciliation are not yet supported by firmware; do not represent them as complete.
+All development PRs #1–#10 are merged into main. ESP firmware compiled and passed controller/Ed25519 host tests, but physical TLS, SoftAP, LAN discovery, revocation and timing remain unverified. The app has not performed device-side interoperability tests. LAN config writes and local/cloud command history reconciliation are not yet supported by firmware; do not represent them as complete.
 
-The real mode has no exposed server URL settings in 4A. Later phases must add server/identity setup, QR validation and secure Keychain persistence, NEHotspotConfiguration (manual settings fallback), Bonjour endpoint resolution and verified device-to-endpoint mapping, reconnect/backoff and snapshot reconciliation on WSS reconnect, permission guidance, device unbinding, room editing and recovery. No background commands or automatic pump start retry. History is cloud moisture history. If commandOutcomeUnknown occurs, query state and read command status; do not resend the start. WSS event processing must refresh snapshots on reconnect or overflow.
+Settings Studio now provides tested HTTPS server configuration, identity diagnostics, QR/SoftAP setup, Keychain persistence, manual hotspot fallback, permission guidance and management. Automatic Bonjour endpoint resolution, WSS reconnect/backoff and snapshot reconciliation, and identity recovery remain incomplete. No background commands or automatic pump start retry. History is cloud moisture history. If commandOutcomeUnknown occurs, query state and read command status; do not resend the start. WSS event processing must refresh snapshots on reconnect or overflow.
 
 No view initiates direct network I/O. HomeStudioRoot and HomeOverview invoke HomeStudioModel; the former diagnostic FoundationView is not launched. Use HIG references pinned by .design-rules and the confirmed design for 4B onward. Actual Dynamic Type, VoiceOver, contrast, iPad split view and glass appearance require simulator/device review. Do not advance to the next UI subphase without approval.
 
 ## Setup Studio (4D)
 
-The Add Device sheet now implements the full six-step flow using MockSetupService by default. See SETUP_STUDIO.md for the explicit Debug HTTPS server configuration, supported signing capability/manual hotspot fallback, private QR payload, pending Keychain recovery, verified LAN endpoint and hardware acceptance gates. The real path is opt-in for development; no public live settings or push capability yet.
+The Add Device sheet now implements the full six-step flow using MockSetupService by default. See SETUP_STUDIO.md for the explicit Debug HTTPS server configuration, supported signing capability/manual hotspot fallback, private QR payload, pending Keychain recovery, verified LAN endpoint and hardware acceptance gates. Real server mode is opt-in through Settings Studio; no push capability yet.
 
 ## Welcome Studio (4E)
 
