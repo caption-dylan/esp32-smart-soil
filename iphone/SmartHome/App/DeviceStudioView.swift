@@ -26,16 +26,15 @@ struct DeviceStudioView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     header(card)
                     if card.device.supports("soilMoisture") { moisture(card) }
-                    ViewThatFits(in: .horizontal) {
-                        if !dynamicType.isAccessibilitySize {
+                    if dynamicType.isAccessibilitySize {
+                        controlStack(card)
+                    } else {
+                        ViewThatFits(in: .horizontal) {
                             HStack(alignment: .top, spacing: 12) {
                                 if card.device.supports("pump", writable: true) { watering(card).frame(minWidth: 235, maxWidth: .infinity) }
                                 if card.device.supports("autoMode") || card.device.supports("moistureThreshold") { automation(card).frame(minWidth: 235, maxWidth: .infinity) }
                             }
-                        }
-                        VStack(spacing: 12) {
-                            if card.device.supports("pump", writable: true) { watering(card) }
-                            if card.device.supports("autoMode") || card.device.supports("moistureThreshold") { automation(card) }
+                            controlStack(card)
                         }
                     }
                     if card.device.supports("soilMoisture") { historyPanel; calibration(card) }
@@ -75,6 +74,12 @@ struct DeviceStudioView: View {
         }
     }
 
+    private func controlStack(_ card: HomeDeviceCard) -> some View {
+        VStack(spacing: 12) {
+            if card.device.supports("pump", writable: true) { watering(card) }
+            if card.device.supports("autoMode") || card.device.supports("moistureThreshold") { automation(card) }
+        }
+    }
     private func header(_ card: HomeDeviceCard) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if model.isDemo {
