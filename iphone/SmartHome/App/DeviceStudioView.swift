@@ -146,6 +146,7 @@ struct DeviceStudioView: View {
                 .frame(minHeight: 44)
                 .disabled(card.appliedConfig == nil || model.isBusy(deviceID) || card.reading?.state.pumpEnabled == true)
             let stopping = card.canStop
+            let reason = stopping ? nil : model.wateringStartBlockedReason(deviceID)
             Button {
                 if stopping {
                     Task { await model.water(deviceID: deviceID, enabled: false) }
@@ -153,19 +154,16 @@ struct DeviceStudioView: View {
                     confirmedSeconds = seconds; confirmingWater = true
                 }
             } label: {
-                WateringActionLabel(title: stopping ? "停止浇水" : "开始浇水",
-                                    symbol: stopping ? "stop.circle" : "drop", busy: model.isBusy(deviceID))
+                WateringActionLabel(title: "开始浇水", running: stopping, busy: model.isBusy(deviceID),
+                                    reason: reason, cooldownDeadline: card.wateringCooldownDeadline,
+                                    feedback: model.feedback[deviceID])
             }
             .buttonStyle(StableWaterButtonStyle(tint: stopping ? palette.danger : palette.accent, filled: true,
-                                                waiting: model.isBusy(deviceID) || (model.refreshing && (stopping || card.canWater))))
+                                                waiting: model.isBusy(deviceID) || (model.refreshing && (stopping || card.canWater)), running: stopping))
             .disabled(model.isBusy(deviceID) || model.refreshing || !(stopping || model.startAllowed(deviceID)))
+            .accessibilityLabel(stopping ? "停止浇水" : "开始浇水")
+            .accessibilityHint(reason ?? (stopping ? "当前正在浇水" : ""))
             .accessibilityIdentifier("detailWater." + deviceID)
-            CompactWateringFeedback(
-                reason: stopping ? nil : ((model.isBusy(deviceID) || model.refreshing) ? card.wateringStartBlockedReason : model.wateringStartBlockedReason(deviceID)),
-                message: model.feedback[deviceID].flatMap { $0 == .sending ? nil : actionText($0) },
-                reasonColor: palette.warning,
-                messageColor: palette.secondary,
-                reasonID: "detailWateringBlocked." + deviceID)
             Text("手动浇水不受湿度阈值限制；设备执行安全保护与限时停止。").font(.caption).foregroundStyle(palette.secondary)
         }
     }
@@ -380,9 +378,6 @@ struct DeviceStudioView: View {
     }
     private func routeText(_ route: DeviceRoute) -> String {
         switch route { case .local: return "局域网"; case .remote: return "远端"; case .cached: return "缓存"; case .mock: return "演示" }
-    }
-    private func actionText(_ value: HomeActionFeedback) -> String {
-        switch value { case .sending: return "正在发送"; case .accepted: return "已接收，等待设备确认"; case .confirmed: return "设备已确认指令，请以上报状态为准"; case .rejected: return "指令未执行"; case .uncertain: return "执行结果未知，请刷新状态，勿重复启动" }
     }
     private func configText(_ value: ConfigSaveResult) -> String {
         switch value { case .applied: return "设备已应用配置"; case .pending: return "等待设备应用配置"; case .conflict: return "配置版本已变化，请重新编辑"; case .rejected: return "配置未确认成功"; case .uncertain: return "保存结果未知，请查询状态"; case .unavailable: return "当前无法保存" }

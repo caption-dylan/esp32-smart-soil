@@ -104,6 +104,32 @@ final class HomeStudioTests: XCTestCase {
         XCTAssertEqual(missing, .unavailable)
     }
     @MainActor
+    func testCooldownCountdownDoesNotUnlockPump() async throws {
+        let model = HomeStudioModel(repository: MockRepository(), isDemo: true)
+        await model.load()
+        var card = try XCTUnwrap(model.card("mock-soil"))
+        let original = try XCTUnwrap(card.reading?.state)
+        let observed = Date().addingTimeInterval(-2)
+        var properties = original.properties
+        properties["safetyLocked"] = .bool(true)
+        properties["pumpSafetyReason"] = .string("COOLDOWN")
+        properties["cooldownRemainingSeconds"] = .number(30)
+        let locked = DeviceState(deviceId: original.deviceId, online: true,
+                                 bootId: original.bootId, sequence: original.sequence + 1,
+                                 configVersion: original.configVersion, wifiRssi: original.wifiRssi,
+                                 uptimeSeconds: original.uptimeSeconds, errorCode: nil,
+                                 reportedAt: observed, receivedAt: observed, properties: properties)
+        card.reading = DeviceReading(state: locked, route: .remote, observedAt: observed)
+        XCTAssertEqual(card.wateringCooldownRemaining(at: observed), 30)
+        XCTAssertEqual(card.wateringCooldownRemaining(at: observed.addingTimeInterval(5)), 25)
+        XCTAssertEqual(card.wateringCooldownRemaining(at: observed.addingTimeInterval(31)), 0)
+        XCTAssertFalse(card.canWater)
+        card.reading = DeviceReading(state: locked, route: .cached, observedAt: observed)
+        XCTAssertNil(card.wateringCooldownDeadline)
+        XCTAssertFalse(card.canWater)
+    }
+
+    @MainActor
     func testUncertainWriteDoesNotReplay() async {
         let model = HomeStudioModel(repository: UncertainHomeRepository(), isDemo: true)
         await model.load()

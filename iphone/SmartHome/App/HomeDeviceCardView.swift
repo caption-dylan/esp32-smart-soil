@@ -25,16 +25,6 @@ struct HomeDeviceCardView: View {
         case .online: return ("在线", "checkmark.circle", palette.accent)
         }
     }
-    private var feedbackText: String? {
-        switch feedback {
-        case .sending: return nil
-        case .accepted: return "指令已接收，等待设备确认"
-        case .confirmed: return "设备已确认指令"
-        case .rejected: return "指令未执行，请检查设备状态"
-        case .uncertain: return "执行结果未知，请刷新状态，勿重复启动"
-        case nil: return nil
-        }
-    }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Button(action: open) {
@@ -90,20 +80,18 @@ struct HomeDeviceCardView: View {
             if card.device.supports("pump", writable: true) {
                 Divider()
                 let stopping = card.canStop
+                let reason = stopping ? nil : wateringBlockedReason
                 Button(action: water) {
-                    WateringActionLabel(title: stopping ? "停止浇水" : "浇水",
-                                        symbol: stopping ? "stop.circle" : "drop", busy: busy)
+                    WateringActionLabel(title: "浇水", running: stopping, busy: busy,
+                                        reason: reason, cooldownDeadline: card.wateringCooldownDeadline,
+                                        feedback: feedback)
                 }
-                .buttonStyle(StableWaterButtonStyle(tint: stopping ? palette.danger : palette.accent, filled: false, waiting: busy || (refreshing && (stopping || card.canWater))))
+                .buttonStyle(StableWaterButtonStyle(tint: stopping ? palette.danger : palette.accent, filled: false,
+                                                    waiting: busy || (refreshing && (stopping || card.canWater)), running: stopping))
                 .disabled(busy || refreshing || !(stopping || startAllowed))
                 .accessibilityLabel(stopping ? "停止 \(card.device.name) 浇水" : "为 \(card.device.name) 浇水")
+                .accessibilityHint(reason ?? (stopping ? "当前正在浇水" : ""))
                 .accessibilityIdentifier("water." + card.id)
-                CompactWateringFeedback(
-                    reason: stopping ? nil : ((busy || refreshing) ? card.wateringStartBlockedReason : wateringBlockedReason),
-                    message: feedbackText,
-                    reasonColor: palette.warning,
-                    messageColor: feedback == .uncertain || feedback == .rejected ? palette.warning : palette.secondary,
-                    reasonID: "wateringBlocked." + card.id)
             }
         }
         .padding(16)

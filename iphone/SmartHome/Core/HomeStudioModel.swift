@@ -79,6 +79,20 @@ public struct HomeDeviceCard: Identifiable, Sendable, Equatable {
         guard (1...30).contains(config.maxPumpDurationSeconds) else { return "浇水时长配置无效" }
         return nil
     }
+    // Presentation only: base the estimate on the report's observation time,
+    // not on the time of the latest HTTP poll. Never unlock a pump on this clock.
+    public var wateringCooldownDeadline: Date? {
+        guard let reading, reading.isLive, reading.state.pumpEnabled == false,
+              reading.state.safetyLocked == true,
+              wateringStartBlockedReason?.hasPrefix("安全冷却中") == true,
+              let remaining = reading.state.properties["cooldownRemainingSeconds"]?.double,
+              remaining.isFinite, remaining > 0, remaining <= 86400 else { return nil }
+        return reading.observedAt.addingTimeInterval(remaining.rounded(.up))
+    }
+    public func wateringCooldownRemaining(at now: Date) -> Int? {
+        guard let deadline = wateringCooldownDeadline else { return nil }
+        return Int(max(0, min(86400, deadline.timeIntervalSince(now).rounded(.up))))
+    }
     public var canWater: Bool { wateringStartBlockedReason == nil }
     public var canStop: Bool {
         device.supports("pump", writable: true) && reading?.isLive == true && reading?.state.pumpEnabled == true

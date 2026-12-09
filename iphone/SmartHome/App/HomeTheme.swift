@@ -1,4 +1,5 @@
 import SwiftUI
+import SmartHomeCore
 
 enum AppAppearance: String, CaseIterable, Identifiable {
     case system, light, dark
@@ -74,53 +75,112 @@ struct HomePressStyle: ButtonStyle {
     }
 }
 
-// Animation is isolated from the button and the surrounding device card.
+// Status text stays static. The rain is rendered only inside the pump button.
 struct WateringStatusIcon: View {
     let running: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !running || reduceMotion)) { timeline in
-            ZStack(alignment: .leading) {
-                Image(systemName: running ? "drop.fill" : "drop")
-                    .frame(width: 14, height: 22)
-                if running && !reduceMotion {
-                    let phase = timeline.date.timeIntervalSinceReferenceDate
-                        .truncatingRemainder(dividingBy: 1.2) / 1.2
-                    ForEach(0..<2, id: \.self) { index in
-                        let position = (phase + Double(index) * 0.5).truncatingRemainder(dividingBy: 1)
-                        Image(systemName: "drop.fill")
-                            .font(.system(size: 7))
-                            .offset(x: 16, y: CGFloat(position * 15 - 7.5))
-                            .opacity(sin(position * .pi))
-                    }
-                }
-            }
-            .frame(width: 25, height: 24, alignment: .leading)
-            .clipped()
-        }
-        .accessibilityHidden(true)
+        Image(systemName: running ? "drop.fill" : "drop")
+            .frame(width: 25, height: 24)
+            .accessibilityHidden(true)
     }
 }
 
 struct WateringActionLabel: View {
     let title: String
-    let symbol: String
+    let running: Bool
     let busy: Bool
+    let reason: String?
+    let cooldownDeadline: Date?
+    let feedback: HomeActionFeedback?
 
-    var body: some View {
-        HStack(spacing: 8) {
-            ZStack {
-                DeferredRequestSpinner(busy: busy, placeholderSymbol: symbol)
+    private var symbol: String {
+        running ? "stop.circle" : reason != nil ? "lock.shield" : "drop"
+    }
+
+    private var normalTitle: String {
+        if running { return "浇水中 · 停止" }
+        if let reason {
+            if reason.hasPrefix("安全冷却中") { return "安全冷却 · 等待确认" }
+            switch reason {
+            case "设备状态未更新，请刷新": return "状态未更新"
+            case "上次指令结果待确认，请勿重复启动": return "指令待确认"
+            case "配置结果待确认，请等待最新状态": return "配置待确认"
+            case "设备异常，请检查设备": return "设备异常"
+            case "安全状态未知，请刷新": return "安全状态未知"
+            default: return reason
             }
-            .frame(width: 24, height: 24)
-            .accessibilityHidden(true)
-            Text(title)
+        }
+        switch feedback {
+        case .accepted: return "等待设备确认"
+        case .confirmed: return title + " · 已确认"
+        case .rejected: return title + " · 上次未执行"
+        case .uncertain: return "指令结果待确认"
+        default: return busy ? "正在处理" : title
+        }
+    }
+    var body: some View {
+        HStack(spacing: 6) {
+            DeferredRequestSpinner(busy: busy, placeholderSymbol: symbol)
+                .frame(width: 24, height: 24)
+            // Only the text has a one-second timeline; no polling or layout mutations.
+            if !running, let cooldownDeadline, reason?.hasPrefix("安全冷却中") == true {
+                TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                    let remaining = Int(max(0, min(86400, cooldownDeadline.timeIntervalSince(timeline.date).rounded(.up))))
+                    Text(remaining > 0 ? "安全冷却 · \(remaining) 秒" : "安全冷却 · 等待确认")
+                        .monospacedDigit()
+                }
+            } else {
+                Text(normalTitle)
+            }
         }
         .font(.body.weight(.medium))
+        .lineLimit(1)
+        .minimumScaleFactor(0.65)
         .frame(maxWidth: .infinity, minHeight: 44)
         .contentShape(Rectangle())
-        .transaction { $0.animation = nil }
+        .accessibilityElement(children: .combine)
+        .transaction { $0.animation = nil; $0.disablesAnimations = true }
+    }
+}
+
+// Draw the entire rain field in a single Canvas. Its intrinsic size is
+// supplied by the button background and it cannot intercept touches.
+private struct WateringRainField: View {
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0,
+                                paused: reduceMotion || scenePhase != .active)) { timeline in
+            Canvas { context, size in
+                guard size.width > 0, size.height > 0 else { return }
+                let period = max(1, size.height + 24)
+                let time = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
+                let columns = max(1, min(64, Int(size.width / 13) + 1))
+                var near = Path()
+                var far = Path()
+                for index in 0..<columns {
+                    let x = (CGFloat(index) + 0.5) * size.width / CGFloat(columns)
+                    let fast = index.isMultiple(of: 2)
+                    let speed = fast ? 80.0 : 52.0
+                    let seed = CGFloat((index * 37) % 97) / 97 * period
+                    let y = (CGFloat(time * speed) + seed).truncatingRemainder(dividingBy: period) - 12
+                    let length: CGFloat = fast ? 11 : 6
+                    if fast {
+                        near.move(to: CGPoint(x: x, y: y))
+                        near.addLine(to: CGPoint(x: x - 2, y: y + length))
+                    } else {
+                        far.move(to: CGPoint(x: x, y: y))
+                        far.addLine(to: CGPoint(x: x - 1, y: y + length))
+                    }
+                }
+                context.stroke(far, with: .color(color.opacity(0.12)), style: StrokeStyle(lineWidth: 1, lineCap: .round))
+                context.stroke(near, with: .color(color.opacity(0.25)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -185,15 +245,26 @@ struct StableWaterButtonStyle: ButtonStyle {
     let tint: Color
     let filled: Bool
     let waiting: Bool
+    let running: Bool
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         let active = enabled || waiting
+        let foreground = filled && active ? Color(uiColor: .systemBackground) : active ? tint : .secondary
         configuration.label
-            .foregroundStyle(filled && active ? Color(uiColor: .systemBackground) : active ? tint : .secondary)
+            .foregroundStyle(foreground)
             .padding(.horizontal, 12)
-            .background(filled && active ? tint : tint.opacity(active ? 0.10 : 0.04), in: RoundedRectangle(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(tint.opacity(active ? 0.35 : 0.12), lineWidth: 1) }
-            .transaction { $0.animation = nil }
+            .background {
+                ZStack {
+                    filled && active ? tint : tint.opacity(active ? 0.10 : 0.04)
+                    if running { WateringRainField(color: foreground) }
+                }.clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(tint.opacity(active ? 0.35 : 0.12), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .transaction { $0.animation = nil; $0.disablesAnimations = true }
     }
 }
 
@@ -212,30 +283,3 @@ struct ToolbarSaveLabel: View {
     }
 }
 
-// Show only meaningful feedback: an idle pump needs no placeholder rows.
-struct CompactWateringFeedback: View {
-    let reason: String?
-    let message: String?
-    let reasonColor: Color
-    let messageColor: Color
-    var reasonID: String
-
-    var body: some View {
-        if reason != nil || message != nil {
-            VStack(alignment: .leading, spacing: 4) {
-                if let reason {
-                    Label(reason, systemImage: "lock.shield")
-                        .foregroundStyle(reasonColor)
-                        .accessibilityIdentifier(reasonID)
-                }
-                if let message {
-                    Text(message).foregroundStyle(messageColor)
-                        .accessibilityIdentifier("commandFeedback")
-                }
-            }
-            .font(.caption)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .transaction { $0.animation = nil; $0.disablesAnimations = true }
-        }
-    }
-}
