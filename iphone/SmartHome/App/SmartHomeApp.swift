@@ -4,6 +4,7 @@ import SmartHomeCore
 @main @MainActor
 struct SmartHomeApp: App {
     @State private var model: HomeStudioModel
+    @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
     private let setupFactory: (@MainActor () -> any SetupService)?
     private let localAccess: LocalAccessGate
     private let diagnostics: (any SettingsDiagnostics)?
@@ -61,6 +62,7 @@ struct SmartHomeApp: App {
                             .background { if reduceTransparency { Color(uiColor: .systemBackground) } else { Rectangle().fill(.regularMaterial) } }
                     }
                 }
+                .preferredColorScheme(appearance.colorScheme)
         }
     }
 }

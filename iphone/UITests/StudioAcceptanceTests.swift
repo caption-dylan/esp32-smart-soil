@@ -112,6 +112,29 @@ final class StudioAcceptanceTests: XCTestCase {
         tap(app.buttons["返回家庭"].firstMatch)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "demoMode").firstMatch.waitForExistence(timeout: 10))
     }
+    func testAppearanceSelectionPersistsAcrossLaunch() throws {
+        openSettings()
+        tap(app.buttons["settings.category.appearance"].firstMatch)
+        let dark = app.buttons["appearance.dark"].firstMatch
+        let light = app.buttons["appearance.light"].firstMatch
+        let system = app.buttons["appearance.system"].firstMatch
+        tap(dark)
+        XCTAssertTrue(dark.isSelected)
+        let effective = app.descendants(matching: .any).matching(identifier: "appearance.effective").firstMatch
+        XCTAssertTrue(effective.waitForExistence(timeout: 5))
+        XCTAssertEqual(effective.value as? String, "深色")
+        app.terminate()
+        app.launch()
+        openSettings()
+        tap(app.buttons["settings.category.appearance"].firstMatch)
+        XCTAssertTrue(dark.isSelected)
+        XCTAssertEqual(effective.value as? String, "深色")
+        tap(light)
+        XCTAssertTrue(light.isSelected)
+        XCTAssertEqual(effective.value as? String, "浅色")
+        tap(system)
+        XCTAssertTrue(system.isSelected)
+    }
     func testSettingsNavigation() throws {
         openSettings()
         tap(app.buttons["settings.category.connection"].firstMatch)

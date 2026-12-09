@@ -2,7 +2,7 @@ import SwiftUI
 import SmartHomeCore
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
-    case homes, rooms, devices, connection, identity, permissions, about
+    case homes, rooms, devices, connection, identity, permissions, appearance, about
     var id: Self { self }
     var title: String {
         switch self {
@@ -12,6 +12,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .connection: return "连接与诊断"
         case .identity: return "身份管理"
         case .permissions: return "权限与隐私"
+        case .appearance: return "外观"
         case .about: return "关于"
         }
     }
@@ -23,6 +24,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .connection: return "network"
         case .identity: return "person.crop.circle.badge.checkmark"
         case .permissions: return "hand.raised"
+        case .appearance: return "circle.lefthalf.filled"
         case .about: return "info.circle"
         }
     }
@@ -35,7 +37,7 @@ struct SettingsMenu: View {
         List {
             Section("家庭") { rows([.homes, .rooms, .devices]) }
             Section("连接与安全") { rows([.connection, .identity, .permissions]) }
-            Section("应用") { rows([.about]) }
+            Section("应用") { rows([.appearance, .about]) }
         }
         .listStyle(.insetGrouped)
         .navigationTitle("设置")
@@ -63,6 +65,7 @@ struct SettingsDetail: View {
     let started: Bool
     let onHelp: () -> Void
     let onAdd: () -> Void
+    @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
     @AppStorage("serverOrigin.v1") private var savedOrigin = ""
     @AppStorage("serverOriginConfigured.v1") private var configured = false
     @State private var server = ServerSettingsModel()
@@ -112,6 +115,7 @@ struct SettingsDetail: View {
             case .connection: connection
             case .identity: identitySection
             case .permissions: permissions
+            case .appearance: AppearanceOptionsView(selection: $appearance)
             case .about: about
             }
         }
@@ -354,7 +358,7 @@ struct SettingsDetail: View {
     private var about: some View {
         Section("Smart Home") {
             LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
-            LabeledContent("外观", value: "跟随系统")
+            LabeledContent("外观", value: appearance.title)
             LabeledContent("最低系统", value: "iOS / iPadOS 17")
             Text("智能浇水设备 · Smart Home Studio 1.0").foregroundStyle(.secondary)
             Button("使用帮助", action: onHelp).frame(minHeight: 44)
@@ -372,6 +376,46 @@ struct SettingsDetail: View {
                 // Read-only diagnostics do not reload the entire home list unless recovery is needed.
                 if refreshIfNeeded && started && (model.phase != .ready || model.refreshFailed) { await model.load() }
             } catch { status = failure }
+        }
+    }
+}
+
+// A local preference only: no network requests, model reloads or navigation resets.
+private struct AppearanceOptionsView: View {
+    @Binding var selection: AppAppearance
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Section {
+            ForEach(AppAppearance.allCases) { option in
+                Button {
+                    selection = option
+                } label: {
+                    HStack {
+                        Label(option.title, systemImage: option.symbol)
+                        Spacer(minLength: 8)
+                        Image(systemName: "checkmark")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .opacity(selection == option ? 1 : 0)
+                            .accessibilityHidden(true)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("appearance." + option.rawValue)
+                .accessibilityAddTraits(selection == option ? .isSelected : [])
+            }
+        } header: {
+            Text("显示模式")
+        } footer: {
+            Text("选择后立即生效，并自动保存。跟随系统会使用设备当前的外观设置。")
+        }
+        Section {
+            LabeledContent("当前外观", value: scheme == .dark ? "深色" : "浅色")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("当前外观")
+                .accessibilityValue(scheme == .dark ? "深色" : "浅色")
+                .accessibilityIdentifier("appearance.effective")
         }
     }
 }
