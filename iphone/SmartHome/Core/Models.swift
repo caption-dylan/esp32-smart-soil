@@ -225,6 +225,8 @@ public struct CommandReceipt: Sendable, Equatable {
     public let route: DeviceRoute
     public let status: String
     public let errorCode: String?
+    // Server completion time, when available.
+    public var completedAt: Date? = nil
 }
 public struct HomeSnapshot: Sendable {
     public let homes: [Home]

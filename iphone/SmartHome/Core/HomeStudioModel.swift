@@ -142,6 +142,47 @@ public final class HomeStudioModel {
     private var deviceRefreshIDs: Set<String> = []
     public func isRefreshingDevice(_ id: String) -> Bool { deviceRefreshIDs.contains(id) }
     private var uncertainUntil: [String: Date] = [:]
+    private struct PendingWatering: Equatable {
+        let id: String
+        let route: DeviceRoute
+    }
+    private var pendingWatering: [String: PendingWatering] = [:]
+
+    // Only query the original command, never resend. Require a fresh device
+    // report after a confirmed completion before allowing another start.
+    private func reconcileWateringReceipt(_ id: String) async {
+        guard let pending = pendingWatering[id], !isBusy(id), !refreshing, !managing else { return }
+        let epoch = readEpoch
+        let checkedAt = Date()
+        guard let receipt = try? await repository.commandStatus(deviceID: id, commandID: pending.id, route: pending.route),
+              !Task.isCancelled, epoch == readEpoch, !refreshing, !managing,
+              !isBusy(id), pendingWatering[id] == pending,
+              receipt.id == pending.id, receipt.route == pending.route else { return }
+        switch receipt.status {
+        case "SUCCESS", "FAILED":
+            pendingWatering.removeValue(forKey: id)
+            feedback[id] = receipt.status == "SUCCESS" ? .confirmed : .rejected
+            uncertainUntil[id] = receipt.completedAt ?? checkedAt
+        case "TIMEOUT":
+            pendingWatering.removeValue(forKey: id)
+            feedback[id] = .uncertain
+            // Retain the existing conservative unknown-outcome hold.
+        default:
+            break
+        }
+    }
+
+    private func clearResolvedWateringFeedback(_ id: String) {
+        guard let card = card(id), card.canWater, let reading = card.reading, reading.isLive else { return }
+        if let until = uncertainUntil[id] {
+            guard reading.observedAt >= until else { return }
+            uncertainUntil.removeValue(forKey: id)
+            pendingWatering.removeValue(forKey: id)
+        }
+        if feedback[id] == .accepted || feedback[id] == .uncertain || feedback[id] == .confirmed {
+            feedback.removeValue(forKey: id)
+        }
+    }
 
     public init(repository: any HomeRepository, isDemo: Bool = false) {
         self.repository = repository; self.isDemo = isDemo
@@ -186,7 +227,8 @@ public final class HomeStudioModel {
         let now = Date()
         return visibleCards.contains {
             $0.canStop || actionIDs.contains($0.id) ||
-                (feedback[$0.id] == .accepted && (uncertainUntil[$0.id] ?? .distantPast) > now)
+                (pendingWatering[$0.id] != nil && (uncertainUntil[$0.id] ?? .distantPast) > now) ||
+                ($0.wateringCooldownDeadline.map { $0 <= now } ?? false)
         }
     }
 
@@ -200,6 +242,9 @@ public final class HomeStudioModel {
         for id in visibleCards.map(\.id) {
             guard !Task.isCancelled, epoch == readEpoch, !refreshing, !managing else { return }
             guard !isBusy(id), !isRefreshingDevice(id), let previous = card(id) else { continue }
+            await reconcileWateringReceipt(id)
+            guard !Task.isCancelled, epoch == readEpoch, !refreshing, !managing,
+                  !isBusy(id), !isRefreshingDevice(id) else { continue }
             guard let reading = try? await repository.reading(deviceID: id) else { continue }
             guard reading.state.deviceId == id else { continue }
             var config = previous.config
@@ -214,6 +259,7 @@ public final class HomeStudioModel {
                old.route == reading.route, reading.state.sequence < old.state.sequence { continue }
             if cards[index].reading != reading { cards[index].reading = reading }
             if cards[index].config != config { cards[index].config = config }
+            clearResolvedWateringFeedback(id)
             if let version = pendingConfigVersions[id], reading.isLive,
                cards[index].appliedConfig?.version == version {
                 pendingConfigVersions.removeValue(forKey: id)
@@ -299,6 +345,7 @@ public final class HomeStudioModel {
             if rooms != snapshot.rooms { rooms = snapshot.rooms }
             if cards != next { cards = next }
             for card in next {
+                clearResolvedWateringFeedback(card.id)
                 if let version = pendingConfigVersions[card.id], card.reading?.isLive == true,
                    card.appliedConfig?.version == version {
                     pendingConfigVersions.removeValue(forKey: card.id)
@@ -306,7 +353,10 @@ public final class HomeStudioModel {
                     configFeedback[card.id] = .applied
                 }
             }
-            blockedDevices.formIntersection(Set(next.map(\.id)))
+            let remaining = Set(next.map(\.id))
+            blockedDevices.formIntersection(remaining)
+            pendingWatering = pendingWatering.filter { remaining.contains($0.key) }
+            uncertainUntil = uncertainUntil.filter { remaining.contains($0.key) }
             if !homes.contains(where: { $0.id == selectedHomeID }) { selectedHomeID = homes.first?.id }
             refreshFailed = false; phase = .ready
         } catch is CancellationError {
@@ -350,20 +400,27 @@ public final class HomeStudioModel {
         }
         readEpoch &+= 1
         actionIDs.insert(deviceID); feedback[deviceID] = .sending
+        pendingWatering.removeValue(forKey: deviceID)
         defer { actionIDs.remove(deviceID) }
         let id = UUID().uuidString
         var params: [String: JSONValue] = ["enabled": .bool(enabled)]
         if enabled { params["durationSeconds"] = .number(Double(duration)) }
         do {
             let receipt = try await repository.command(deviceID: deviceID, commandID: id, action: "SET_PUMP", params: params)
+            guard receipt.id == id else { throw SmartHomeError.invalidResponse }
             switch receipt.status {
-            case "SUCCESS": feedback[deviceID] = .confirmed
-            case "FAILED": feedback[deviceID] = .rejected
+            case "SUCCESS":
+                feedback[deviceID] = .confirmed
+                uncertainUntil[deviceID] = receipt.completedAt ?? Date()
+            case "FAILED":
+                feedback[deviceID] = .rejected
+                uncertainUntil[deviceID] = receipt.completedAt ?? Date()
             case "TIMEOUT":
                 feedback[deviceID] = .uncertain
                 uncertainUntil[deviceID] = Date().addingTimeInterval(90)
             default:
                 feedback[deviceID] = .accepted
+                pendingWatering[deviceID] = PendingWatering(id: id, route: receipt.route)
                 uncertainUntil[deviceID] = Date().addingTimeInterval(90)
             }
         } catch SmartHomeError.rejected(let status, _) where (400..<500).contains(status) {
@@ -437,8 +494,10 @@ public final class HomeStudioModel {
         deviceRefreshIDs.insert(deviceID)
         defer { deviceRefreshIDs.remove(deviceID) }
         let epoch = readEpoch
+        await reconcileWateringReceipt(deviceID)
         let result = await readbackDevice(deviceID)
         guard !Task.isCancelled, epoch == readEpoch, !isBusy(deviceID), !refreshing else { return .unavailable }
+        clearResolvedWateringFeedback(deviceID)
         guard let expected = pendingConfigVersions[deviceID], let card = card(deviceID),
               card.reading?.isLive == true, let desired = card.config,
               desired.version >= expected else { return result }

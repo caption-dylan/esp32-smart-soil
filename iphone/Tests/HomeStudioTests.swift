@@ -130,6 +130,26 @@ final class HomeStudioTests: XCTestCase {
     }
 
     @MainActor
+    func testAcceptedWateringRecoversAfterConfirmedCompletionAndSafeState() async throws {
+        let repository = AcceptedWateringRepository()
+        let model = HomeStudioModel(repository: repository, isDemo: true)
+        let id = "mock-soil"
+        await model.load()
+        await model.water(deviceID: id, enabled: true, duration: 5)
+        XCTAssertEqual(model.feedback[id], .accepted)
+        XCTAssertFalse(model.startAllowed(id))
+        await model.refreshReadings()
+        XCTAssertEqual(model.feedback[id], .confirmed)
+        XCTAssertFalse(model.startAllowed(id), "Old pre-command report must not unlock")
+        await repository.publishSafeState()
+        await model.refreshReadings()
+        XCTAssertTrue(model.startAllowed(id), "Fresh unlocked state must not wait 90 seconds")
+        XCTAssertNil(model.feedback[id])
+        let count = await repository.writeCount()
+        XCTAssertEqual(count, 1, "Only read back the original command")
+    }
+
+    @MainActor
     func testUncertainWriteDoesNotReplay() async {
         let model = HomeStudioModel(repository: UncertainHomeRepository(), isDemo: true)
         await model.load()
@@ -170,6 +190,33 @@ private actor ScopedRefreshRepository: HomeRepository {
     func config(deviceID: String) async throws -> DeviceConfig { configs.append(deviceID); return try await mock.config(deviceID: deviceID) }
     func command(deviceID: String, commandID: String, action: String, params: [String: JSONValue]) async throws -> CommandReceipt { try await mock.command(deviceID: deviceID, commandID: commandID, action: action, params: params) }
     func commandStatus(deviceID: String, commandID: String, route: DeviceRoute) async throws -> CommandReceipt { try await mock.commandStatus(deviceID: deviceID, commandID: commandID, route: route) }
+    func updateConfig(deviceID: String, expectedVersion: Int, commandID: String, changes: [String: JSONValue]) async throws -> ConfigReceipt { try await mock.updateConfig(deviceID: deviceID, expectedVersion: expectedVersion, commandID: commandID, changes: changes) }
+    func history(deviceID: String, start: Date, end: Date, cursor: String?) async throws -> Page<HistoryPoint> { try await mock.history(deviceID: deviceID, start: start, end: end, cursor: cursor) }
+}
+
+private actor AcceptedWateringRepository: HomeRepository {
+    private let mock = MockRepository()
+    private var completion: Date?
+    private var reportTime = Date().addingTimeInterval(-5)
+    private var writes = 0
+    func writeCount() -> Int { writes }
+    func publishSafeState() { reportTime = Date() }
+    func snapshot() async throws -> HomeSnapshot { try await mock.snapshot() }
+    func createHome(name: String) async throws -> Home { try await mock.createHome(name: name) }
+    func createRoom(homeID: String, name: String) async throws -> Room { try await mock.createRoom(homeID: homeID, name: name) }
+    func reading(deviceID: String) async throws -> DeviceReading {
+        let reading = try await mock.reading(deviceID: deviceID)
+        return DeviceReading(state: reading.state, route: .remote, observedAt: reportTime)
+    }
+    func config(deviceID: String) async throws -> DeviceConfig { try await mock.config(deviceID: deviceID) }
+    func command(deviceID: String, commandID: String, action: String, params: [String: JSONValue]) async throws -> CommandReceipt {
+        writes += 1
+        completion = Date()
+        return CommandReceipt(id: commandID, route: .remote, status: "SENT", errorCode: nil)
+    }
+    func commandStatus(deviceID: String, commandID: String, route: DeviceRoute) async throws -> CommandReceipt {
+        CommandReceipt(id: commandID, route: route, status: "SUCCESS", errorCode: nil, completedAt: completion)
+    }
     func updateConfig(deviceID: String, expectedVersion: Int, commandID: String, changes: [String: JSONValue]) async throws -> ConfigReceipt { try await mock.updateConfig(deviceID: deviceID, expectedVersion: expectedVersion, commandID: commandID, changes: changes) }
     func history(deviceID: String, start: Date, end: Date, cursor: String?) async throws -> Page<HistoryPoint> { try await mock.history(deviceID: deviceID, start: start, end: end, cursor: cursor) }
 }

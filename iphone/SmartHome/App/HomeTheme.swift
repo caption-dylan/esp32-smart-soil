@@ -111,10 +111,10 @@ struct WateringActionLabel: View {
             }
         }
         switch feedback {
-        case .accepted: return "等待设备确认"
-        case .confirmed: return title + " · 已确认"
+        // A nil blocking reason means the device can accept a new start;
+        // historical receipt feedback must not replace the active button title.
+        case .accepted, .confirmed, .uncertain: return title
         case .rejected: return title + " · 上次未执行"
-        case .uncertain: return "指令结果待确认"
         default: return busy ? "正在处理" : title
         }
     }

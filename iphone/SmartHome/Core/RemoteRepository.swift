@@ -80,7 +80,7 @@ public actor RemoteRepository: HomeRepository, ProvisioningRepository, Managemen
         do {
             let c: Command = try await write("POST", path, body: ["commandId": .string(commandID), "action": .string(action), "params": .object(params)])
             guard c.id == commandID, c.deviceId == deviceID else { throw SmartHomeError.invalidResponse }
-            return CommandReceipt(id: c.id, route: .remote, status: c.status, errorCode: c.errorCode)
+            return CommandReceipt(id: c.id, route: .remote, status: c.status, errorCode: c.errorCode, completedAt: c.completedAt)
         } catch let error as SmartHomeError {
             if case .rejected(let status, _) = error, (400..<500).contains(status) { throw error }
             throw SmartHomeError.commandOutcomeUnknown(id: commandID)
@@ -90,7 +90,7 @@ public actor RemoteRepository: HomeRepository, ProvisioningRepository, Managemen
         guard route == .remote else { throw SmartHomeError.invalidInput }
         let c: Command = try await get("/commands/" + Wire.id(commandID))
         guard c.deviceId == deviceID, c.id == commandID else { throw SmartHomeError.invalidResponse }
-        return CommandReceipt(id: c.id, route: .remote, status: c.status, errorCode: c.errorCode)
+        return CommandReceipt(id: c.id, route: .remote, status: c.status, errorCode: c.errorCode, completedAt: c.completedAt)
     }
     public func updateConfig(deviceID: String, expectedVersion: Int, commandID: String, changes: [String: JSONValue]) async throws -> ConfigReceipt {
         let path = "/devices/" + (try Wire.id(deviceID)) + "/config"
