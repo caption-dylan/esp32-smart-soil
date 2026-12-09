@@ -118,6 +118,7 @@ struct SetupStudioView: View {
                     .font(.caption).foregroundStyle(palette.secondary)
             }
             Text(stepTitle(model.step)).font(.largeTitle.bold()).foregroundStyle(palette.primary)
+                .accessibilityIdentifier("setup.step")
                 .accessibilityAddTraits(.isHeader)
             if let issue = model.issue {
                 Label(issueText(issue), systemImage: "exclamationmark.triangle")
@@ -233,7 +234,7 @@ struct SetupStudioView: View {
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(palette.secondary).accessibilityHidden(true)
                     }
                     .frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(HomePressStyle())
+                }.buttonStyle(HomePressStyle()).accessibilityIdentifier("setup.network." + network.ssid)
                 Divider()
             }
             Button("重新扫描") { Task { await model.rescan() } }.frame(minHeight: 44)
