@@ -80,6 +80,7 @@ public final class SetupModel {
     public private(set) var networks: [WiFiNetwork] = []
     public private(set) var device: Device?
     public private(set) var hotspotName = ""
+    public private(set) var hotspotPassword = ""
     public private(set) var submitted = false
     public private(set) var prepared = false
     public private(set) var leftHotspot = false
@@ -117,7 +118,7 @@ public final class SetupModel {
     private func prepare(_ code: PairingCode) async throws {
         guard step == .identify, Wire.validID(homeID) else { throw SetupIssue.noHome }
         let result = try await service.prepare(pairing: code, homeID: homeID)
-        prepared = true; hotspotName = code.ssid
+        prepared = true; hotspotName = code.ssid; hotspotPassword = code.apPassword
         switch result {
         case .ready: step = .connect
         case .resumeRegistration, .resumeFinish:
@@ -238,14 +239,19 @@ public final class SetupModel {
         await run {
             guard step == .finish, SetupInput.validName(name) else { throw SetupIssue.invalidCode }
             device = try await service.finish(name: name.trimmingCharacters(in: .whitespacesAndNewlines), roomID: roomID)
-            step = .complete
+            hotspotPassword = ""; step = .complete
         }
+    }
+    public func suspend() async {
+        guard !busy else { return }
+        await service.leave()
+        hotspotPassword = ""
     }
     public func cancelSetup() async -> Bool {
         guard !busy else { return false }
         if !prepared { return true }
         var cancelled = false
-        await run { try await service.cancel(); cancelled = true }
+        await run { try await service.cancel(); hotspotPassword = ""; cancelled = true }
         return cancelled
     }
 }
