@@ -50,6 +50,7 @@ public final class LANPermissionModel {
     public func check() async {
         guard observation != .checking else { return }
         observation = .checking
+        await gate.setEnabled(false)
         let result = await probe.check()
         if Task.isCancelled { observation = .unchecked; return }
         observation = result
