@@ -47,7 +47,7 @@ struct WelcomePermissionView: View {
                     Text("你可以先使用家庭功能，遇到对应操作时再决定是否授权。")
                         .foregroundStyle(palette.secondary)
                     panel("局域网", icon: "wifi") {
-                        Text("用于发现家庭网络中的设备，以及在同一网络直接控制设备。拒绝访问不会阻止已绑定设备的远端控制，但配网需要局域网访问。")
+                        Text("用于发现家庭网络中的设备，以及在同一网络直接控制设备。若远端服务可通过互联网访问，拒绝局域网权限后仍可远程控制已绑定设备。配网需要局域网访问。")
                             .foregroundStyle(palette.secondary)
                         if isDemo {
                             Text("演示模式不进行真实网络检查。").font(.caption).foregroundStyle(palette.secondary)
@@ -70,7 +70,7 @@ struct WelcomePermissionView: View {
                                 Task { await model.check(); onRouteChanged() }
                             }.buttonStyle(.borderedProminent).frame(minHeight: 44)
                                 .disabled(model.observation == .checking)
-                            Button("仅使用远端连接") {
+                            Button("仅尝试远端连接") {
                                 Task { await model.useRemoteOnly(); onRouteChanged() }
                             }.frame(minHeight: 44).disabled(model.observation == .checking)
                         }
