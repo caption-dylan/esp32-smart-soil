@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "esp_system.h"
+#include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
@@ -61,6 +62,8 @@ void app_main(void)
     if (!device_runtime_init()) { printf("DEVICE INIT FAILED\r\n"); return; }
     if (!reset_button_init()) { device_runtime_stop(); printf("RESET GPIO INIT FAILED\r\n"); return; }
     printf("BOOT: ESP8266 SDK v3.4 SMART SOIL; pump starts off\r\n");
+    printf("TLS buffers: fixed RX=%u TX=%u; firmware built %s %s\r\n",
+           (unsigned)CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN, (unsigned)CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN, __DATE__, __TIME__);
     if (xTaskCreate(soil_task, "soil_task", 2048, NULL, 3, NULL) != pdPASS) {
         device_runtime_stop();
         printf("CONTROL TASK FAILED; networking disabled\r\n");

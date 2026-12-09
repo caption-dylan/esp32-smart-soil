@@ -39,6 +39,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: SDK shell syntax checks
+        run: bash -n scripts/sdk-verify-tls.sh && bash -n scripts/sdk-build.sh && bash -n scripts/sdk-install.sh
       - name: Safety and RFC 8032 tests
         run: bash scripts/test-firmware-host.sh
   firmware:
