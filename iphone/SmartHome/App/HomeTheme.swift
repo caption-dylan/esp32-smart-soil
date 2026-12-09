@@ -9,6 +9,7 @@ struct HomePalette {
     let warning: Color
     let danger: Color
     let border: Color
+    let track: Color
 
     init(scheme: ColorScheme, contrast: ColorSchemeContrast) {
         let dark = scheme == .dark
@@ -21,6 +22,7 @@ struct HomePalette {
         warning = Color(hex: dark ? 0xE7BC80 : 0x87541C)
         danger = Color(hex: dark ? 0xF6A0A3 : 0xA32C32)
         border = high ? secondary : Color(hex: dark ? 0x526057 : 0xD0D9D0)
+        track = high ? primary : Color(hex: dark ? 0x748477 : 0x808D83)
     }
 }
 private extension Color {
