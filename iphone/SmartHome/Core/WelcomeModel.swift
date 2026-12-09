@@ -14,7 +14,10 @@ public final class CameraPermissionModel {
     public private(set) var access: CameraAccess = .notDetermined
     public private(set) var requesting = false
     public init(service: any CameraPermissionService) { self.service = service }
-    public func refresh() async { access = await service.status() }
+    public func refresh() async {
+        guard !requesting else { return }
+        access = await service.status()
+    }
     // Only invoked by the scan button; never by initialization or refresh.
     public func scanRequested() async -> Bool {
         guard !requesting else { return false }
