@@ -23,7 +23,7 @@ struct SetupStudioView: View {
     @State private var manualSSID = ""
     @State private var manualSecured = true
     @State private var closing = false
-    @State private var cameraRequesting = false
+    @State private var camera = CameraPermissionModel(service: CameraPermissionAdapter())
     @State private var lanHost = ""
     @Environment(\.scenePhase) private var scenePhase
 
@@ -65,7 +65,7 @@ struct SetupStudioView: View {
                         if model.step == .complete { onFinish(); dismiss() }
                         else if model.prepared { closing = true }
                         else { dismiss() }
-                    }.disabled(model.busy || cameraRequesting)
+                    }.disabled(model.busy || camera.requesting)
                 }
             }
             .confirmationDialog("退出设备设置？", isPresented: $closing, titleVisibility: .visible) {
@@ -80,9 +80,15 @@ struct SetupStudioView: View {
                 Text("保留进度可用同一配对码恢复。取消会撤销未完成的远端注册，设备可能仍需物理重置；不会删除已完成绑定。")
             }
         }
-        .interactiveDismissDisabled(model.busy || cameraRequesting || (model.prepared && model.step != .complete))
+        .interactiveDismissDisabled(model.busy || camera.requesting || (model.prepared && model.step != .complete))
         .onChange(of: scenePhase) { _, value in
             if value == .background { revealHotspotPassword = false; scanner = false; password = "" }
+            if value == .active {
+                Task {
+                    await camera.refresh()
+                    if camera.access == .authorized { cameraMessage = nil }
+                }
+            }
         }
         .onChange(of: model.step) { _, _ in scanner = false; password = ""; revealHotspotPassword = false }
     }
@@ -117,6 +123,7 @@ struct SetupStudioView: View {
                 Label(issueText(issue), systemImage: "exclamationmark.triangle")
                     .font(.subheadline).foregroundStyle(palette.warning)
                     .accessibilityIdentifier("setupIssue")
+                if !model.isDemo && model.step != .connect && (issue == .pairing || issue == .scan || issue == .pending || issue == .wifiNetwork) { localRecovery }
             }
             if model.busy {
                 ProgressView(busyText).frame(maxWidth: .infinity, alignment: .leading)
@@ -132,7 +139,7 @@ struct SetupStudioView: View {
                 case .complete: complete
                 }
             }
-            .disabled(model.busy || cameraRequesting)
+            .disabled(model.busy || camera.requesting)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -140,6 +147,7 @@ struct SetupStudioView: View {
         panel {
             Text("扫描设备配对二维码，或输入设备提供的完整配对 JSON。配对码包含敏感信息，请勿分享。")
                 .foregroundStyle(palette.secondary)
+            Text("摄像头仅用于读取二维码；拒绝权限后仍可手动输入配对码。").font(.caption).foregroundStyle(palette.secondary)
             if scanner {
                 PairingQRScanner(onCode: { value in
                     scanner = false
@@ -155,9 +163,9 @@ struct SetupStudioView: View {
             }
             if let cameraMessage {
                 Text(cameraMessage).font(.caption).foregroundStyle(palette.warning)
-                Button("打开 App 设置") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                }.frame(minHeight: 44)
+                if camera.access == .denied {
+                    Button("打开 App 设置", action: openAppSettings).frame(minHeight: 44)
+                }
             }
             SecureField("完整配对 JSON", text: $qrText)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -178,8 +186,13 @@ struct SetupStudioView: View {
             Label(model.hotspotName, systemImage: "wifi").font(.headline).foregroundStyle(palette.primary)
             Text("确保设备已通电且处于配网模式。热点开放时间有限。")
                 .foregroundStyle(palette.secondary)
+            if !model.isDemo {
+                Label("连接设备需要局域网访问。系统可能在验证设备时询问；可以拒绝并保留进度，稍后从系统设置恢复。", systemImage: "hand.raised")
+                    .font(.subheadline).foregroundStyle(palette.secondary)
+            }
             primary("连接设备热点", symbol: "wifi") { Task { await model.connect() } }
             Button("手动连接热点") { manualHotspot.toggle() }.frame(minHeight: 44)
+            if model.issue == .pairing && !model.isDemo { localRecovery }
             if manualHotspot || model.issue == .hotspot || model.issue == .pairing {
                 Text("打开系统设置 → Wi-Fi，选择上述热点，连接后返回本页。若提示无互联网，请保持连接。")
                     .font(.subheadline).foregroundStyle(palette.secondary)
@@ -336,17 +349,26 @@ struct SetupStudioView: View {
         case .complete: return "正在完成设置"
         }
     }
+    private var localRecovery: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("无法确认局域网连接。若拒绝过权限，请在系统设置开启「局域网」，返回后重试当前步骤。设备离线或证书错误也可能造成连接失败。")
+                .font(.caption).foregroundStyle(palette.secondary)
+            Button("打开 App 设置", action: openAppSettings).frame(minHeight: 44)
+        }
+    }
     private func requestCamera() {
-        guard !cameraRequesting else { return }
-        guard DataScannerViewController.isSupported else { cameraMessage = "此设备不支持扫码，请手动输入。"; return }
-        cameraRequesting = true
+        guard !camera.requesting else { return }
         Task {
-            let granted = await AVCaptureDevice.requestAccess(for: .video)
-            cameraRequesting = false
-            guard granted, DataScannerViewController.isAvailable else {
-                cameraMessage = "摄像头权限未开启或暂不可用，请手动输入或前往设置。"; return
+            if await camera.scanRequested() {
+                cameraMessage = nil; scanner = true
+            } else {
+                switch camera.access {
+                case .denied: cameraMessage = "摄像头访问已拒绝。可手动输入，或前往系统设置开启后再扫描。"
+                case .restricted: cameraMessage = "摄像头访问受系统限制，请手动输入配对码。"
+                case .unavailable: cameraMessage = "此设备暂不支持扫码，请手动输入配对码。"
+                default: cameraMessage = "摄像头尚不可用，请手动输入或重试。"
+                }
             }
-            cameraMessage = nil; scanner = true
         }
     }
     private func panel<Content: View>(@ViewBuilder content: () -> Content) -> some View {
