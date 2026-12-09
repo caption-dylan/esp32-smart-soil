@@ -16,26 +16,28 @@ struct CareRangeView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("Care Range · 养护状态").font(.caption.weight(.semibold)).foregroundStyle(palette.secondary)
+            Text("Care Range · 养护状态尺").font(.caption.weight(.semibold)).foregroundStyle(palette.secondary)
             GeometryReader { geometry in
                 let width = geometry.size.width
+                let trackWidth = max(0, width - 16)
                 ZStack(alignment: .leading) {
-                    Capsule().fill(palette.border).frame(height: 7)
+                    Capsule().fill(palette.track).frame(height: 7).padding(.horizontal, 8)
                     if let band {
                         Capsule().fill(palette.accent.opacity(0.28))
-                            .frame(width: max(1, width * CGFloat((band.upperBound - band.lowerBound) / 100)), height: 11)
-                            .offset(x: width * CGFloat(band.lowerBound / 100))
-                        ForEach([band.lowerBound, band.upperBound], id: \.self) { edge in
+                            .frame(width: max(1, trackWidth * CGFloat((band.upperBound - band.lowerBound) / 100)), height: 11)
+                            .offset(x: 8 + trackWidth * CGFloat(band.lowerBound / 100))
+                        ForEach(0..<2, id: \.self) { index in
+                            let edge = index == 0 ? band.lowerBound : band.upperBound
                             Rectangle().fill(palette.accent)
                                 .frame(width: 2, height: 15)
-                                .offset(x: min(max(0, width * CGFloat(edge / 100) - 1), max(0, width - 2)))
+                                .offset(x: min(max(0, 7 + trackWidth * CGFloat(edge / 100)), max(0, width - 2)))
                         }
                     }
                     if let moisture, (0...100).contains(moisture) {
                         Circle().fill(palette.surface)
                             .overlay { Circle().strokeBorder(palette.primary, lineWidth: 3) }
                             .frame(width: 16, height: 16)
-                            .offset(x: max(0, width - 16) * CGFloat(moisture / 100))
+                            .offset(x: trackWidth * CGFloat(moisture / 100))
                             .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: moisture)
                     }
                 }
@@ -58,6 +60,6 @@ struct CareRangeView: View {
     private var accessibleValue: String {
         let current = moisture.map { "当前湿度 \($0.formatted(.number.precision(.fractionLength(0...1))))%" } ?? "当前湿度未知"
         guard let band else { return current + "，阈值尚未同步" }
-        return current + "，启动阈值 \(band.lowerBound)%，停止阈值 \(band.upperBound)%"
+        return current + "，启动阈值 \(band.lowerBound.formatted(.number.precision(.fractionLength(0...1))))%，停止阈值 \(band.upperBound.formatted(.number.precision(.fractionLength(0...1))))%"
     }
 }
