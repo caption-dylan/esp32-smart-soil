@@ -1,27 +1,17 @@
-# Smart Home
+# Smart Home 智能家居
 
-One repository for multiple device types, a shared Go service and an iPhone/iPad app.
+统一管理多种智能设备，共用 Go 服务端及 iPhone/iPad 客户端。
 
-| Directory | Purpose |
+**开发、编译、烧录、真机安装、远程部署和测试命令统一见 [常用命令手册](COMMANDS.md)。**
+
+| 目录 | 用途 |
 | --- | --- |
-| [smart-soil/](smart-soil/) | ESP8266 smart-soil firmware, SDK scripts, credentials tooling and host tests |
-| [server/](server/) | Shared Go REST/WSS service, SQLite and deployment |
-| [iphone/](iphone/) | Shared SwiftUI application |
-| [docs/](docs/) and [protocol/](protocol/) | Cross-component documentation and common protocol contracts |
-| [smart-soil/protocol/](smart-soil/protocol/) | Smart Soil capabilities, commands, state/configuration and hardware integration |
+| [smart-soil/](smart-soil/) | ESP8266 智能土壤固件、SDK 脚本、凭证工具和主机测试 |
+| [server/](server/) | 通用 Go REST/WSS 服务、SQLite 和部署 |
+| [iphone/](iphone/) | 通用 SwiftUI 客户端 |
+| [docs/](docs/) 与 [protocol/](protocol/) | 公共文档和通信协议 |
+| [smart-soil/protocol/](smart-soil/protocol/) | 智能土壤专属能力、指令、状态、配置及硬件集成 |
 
-Future device firmware gets its own sibling directory. Keep device-specific build outputs and private credentials in the device directory, not in shared server or app sources.
+未来设备固件使用独立的同级目录。设备专属构建产物与私有凭证应保留在对应设备目录中，不应放入公共服务端或客户端源码，也不得提交 Git。
 
-## Smart soil — from repository root
-
-```bash
-# Existing checkout only: copy and validate the existing private header and QR.
-python3 smart-soil/scripts/migrate-local-files.py
-bash smart-soil/scripts/test-firmware-host.sh
-bash smart-soil/scripts/sdk-build.sh debug
-# With pump power disconnected:
-bash smart-soil/scripts/sdk-build.sh debug flash
-bash smart-soil/scripts/sdk-build.sh debug monitor
-```
-
-The SDK and toolchain installation are reused. The directory split alone does not require flashing or erasing a working board. See [SDK guide](docs/ESP8266_SDK_34.md) for setup and safety requirements. Server and iPhone commands remain unchanged.
+目录调整本身不需要重新烧录或擦除已正常运行的设备。详细操作及安全要求见 [常用命令手册](COMMANDS.md) 和 [SDK 使用说明](docs/ESP8266_SDK_34.md)。
