@@ -267,6 +267,23 @@ struct SetupStudioView: View {
                     Button("续期配网会话") { Task { await model.renewClaim() } }.frame(minHeight: 44)
                 }
             }
+            DisclosureGroup("设备仍在配网模式？") {
+                Text("仅重新连接并读取设备状态，不会重新发送 Wi-Fi 密码。")
+                    .font(.caption).foregroundStyle(palette.secondary)
+                Button("重新连接热点并查询") { Task { await model.reconnectForStatus() } }.frame(minHeight: 44)
+                Text("手动连接：在系统 Wi-Fi 设置选择 \(model.hotspotName)，然后返回。")
+                    .font(.caption).foregroundStyle(palette.secondary)
+                Button(revealHotspotPassword ? "隐藏热点密码" : "显示热点密码") {
+                    revealHotspotPassword.toggle()
+                }.frame(minHeight: 44)
+                if revealHotspotPassword {
+                    Text(model.hotspotPassword).font(.body.monospaced()).textSelection(.enabled)
+                }
+                Button("已手动连接，查询状态") {
+                    revealHotspotPassword = false
+                    Task { await model.reconnectForStatus(manual: true) }
+                }.frame(minHeight: 44)
+            }
         }
     }
     private var finish: some View {
