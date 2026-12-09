@@ -32,9 +32,10 @@ struct DeviceConfigEditor: View {
     private var calibrationInputValid: Bool {
         !calibration || (Int(dryText) != nil && Int(wetText) != nil)
     }
+    private var versionChanged: Bool { model.card(deviceID)?.config?.version != draft.expectedVersion }
     private var canSave: Bool {
         calibrationInputValid && candidate.valid && candidate.changes(from: original)?.isEmpty == false &&
-        model.canEditConfig(deviceID) && !model.refreshing && !saving && result != .conflict
+        model.canEditConfig(deviceID) && !model.refreshing && !saving && result != .conflict && !versionChanged
     }
     var body: some View {
         NavigationStack {
@@ -78,7 +79,9 @@ struct DeviceConfigEditor: View {
                 if !candidate.valid || !calibrationInputValid {
                     Text("参数无效，请检查校准、湿度阈值及运行上限。").foregroundStyle(.secondary)
                 }
-                if let result {
+                if versionChanged {
+                    Text("配置已改变。关闭后重新打开编辑器。").foregroundStyle(.secondary)
+                } else if let result {
                     Text(result == .conflict ? "配置已改变。关闭后重新打开编辑器。" : "未确认保存成功，请先查询设备状态。")
                         .foregroundStyle(.secondary)
                 }
