@@ -4,7 +4,7 @@ import SmartHomeCore
 @main @MainActor
 struct SmartHomeApp: App {
     @State private var model: HomeStudioModel
-    private let setupFactory: @MainActor () -> any SetupService
+    private let setupFactory: (@MainActor () -> any SetupService)?
     private let localAccess: LocalAccessGate
     private let diagnostics: (any SettingsDiagnostics)?
     private let activeOrigin: String?
@@ -39,9 +39,8 @@ struct SmartHomeApp: App {
             activeOrigin = url.absoluteString
             invalidServer = false
         } else {
-            let mock = MockRepository(studio: true)
-            _model = State(initialValue: HomeStudioModel(repository: mock, isDemo: true))
-            setupFactory = { MockSetupService(repository: mock) }
+            _model = State(initialValue: HomeStudioModel(repository: UnconfiguredHomeRepository()))
+            setupFactory = nil
             localAccess = LocalAccessGate()
             diagnostics = nil
             activeOrigin = nil
@@ -55,7 +54,7 @@ struct SmartHomeApp: App {
                            diagnostics: diagnostics, activeOrigin: activeOrigin)
                 .safeAreaInset(edge: .top) {
                     if invalidServer {
-                        Text("已保存的服务地址无效。当前仅演示，请在设置中修正。")
+                        Text("已保存的服务地址无效，请在设置中修正。")
                             .font(.subheadline).padding(8).frame(maxWidth: .infinity)
                             .background { if reduceTransparency { Color(uiColor: .systemBackground) } else { Rectangle().fill(.regularMaterial) } }
                     }

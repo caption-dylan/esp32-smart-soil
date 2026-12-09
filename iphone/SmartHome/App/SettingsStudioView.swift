@@ -69,7 +69,7 @@ struct SettingsDetail: View {
     @State private var editor: ResourceEditor?
     @State private var pendingDelete: DeleteTarget?
     @State private var confirmServer = false
-    @State private var confirmDemo = false
+    @State private var confirmDisconnect = false
     @State private var status: String?
     @State private var identity: IdentitySummary?
     @State private var diagnosticBusy = false
@@ -148,15 +148,15 @@ struct SettingsDetail: View {
             }
             Button("取消", role: .cancel) {}
         } message: { Text("不同服务使用独立身份。不会把现有 Token、设备或家庭迁移至新服务。") }
-        .confirmationDialog("切换到演示模式？", isPresented: $confirmDemo, titleVisibility: .visible) {
+        .confirmationDialog("清除服务地址？", isPresented: $confirmDisconnect, titleVisibility: .visible) {
             Button("保存，下次启动生效") {
-                savedOrigin = ""; configured = true; status = "已保存演示模式，下次启动生效。真实服务身份仍保留。"
+                savedOrigin = ""; configured = true; status = "已清除服务地址，下次启动生效。真实服务身份仍保留。"
             }
             Button("取消", role: .cancel) {}
         } message: { Text("不会删除远端家庭、设备或身份。") }
     }
     @ViewBuilder private var loadNotice: some View {
-        if !started { Section { Text("请先在家庭页面连接当前服务。").foregroundStyle(.secondary) } }
+        if !started { Section { Text(activeOrigin == nil ? "请先在连接与诊断中配置服务地址。" : "请先在家庭页面连接当前服务。").foregroundStyle(.secondary) } }
         else if model.phase != .ready || model.refreshFailed {
             Section { Button("刷新家庭数据") { Task { await model.load() } }.frame(minHeight: 44).disabled(model.refreshing) }
         }
@@ -216,7 +216,7 @@ struct SettingsDetail: View {
     }
     @ViewBuilder private var connection: some View {
         Section("当前连接") {
-            LabeledContent("模式", value: model.isDemo ? "演示" : "真实服务")
+            LabeledContent("模式", value: model.isDemo ? "测试演示" : activeOrigin == nil ? "未配置" : "真实服务")
             if let activeOrigin { Text(activeOrigin).font(.subheadline).textSelection(.enabled) }
             if configured && savedOrigin != (activeOrigin ?? "") { Text("存在下次启动生效的配置").foregroundStyle(.secondary) }
             Button("验证当前远端服务") {
@@ -240,7 +240,9 @@ struct SettingsDetail: View {
             case .idle: Text("仅检查 /healthz，不发送现有身份或 Token。局域网服务可能触发系统访问提示。").font(.caption).foregroundStyle(.secondary)
             }
             Button("保存服务地址") { confirmServer = true }.frame(minHeight: 44).disabled(!server.canSave)
-            Button("使用演示模式") { confirmDemo = true }.frame(minHeight: 44).disabled(server.checking)
+            if activeOrigin != nil || !savedOrigin.isEmpty {
+                Button("清除服务地址") { confirmDisconnect = true }.frame(minHeight: 44).disabled(server.checking)
+            }
         } header: { Text("远端服务配置") } footer: { Text("只支持 HTTPS 根地址。保存后下次启动生效，仍需主动连接。") }
         Section("局域网") {
             Button("权限检查与连接模式", action: onHelp).frame(minHeight: 44)

@@ -15,7 +15,7 @@ enum StudioSection: String, CaseIterable, Identifiable {
 
 struct HomeStudioRoot: View {
     let model: HomeStudioModel
-    let setupFactory: @MainActor () -> any SetupService
+    let setupFactory: (@MainActor () -> any SetupService)?
     let localAccess: LocalAccessGate
     let diagnostics: (any SettingsDiagnostics)?
     let activeOrigin: String?
@@ -60,15 +60,14 @@ struct HomeStudioRoot: View {
         }
         .tint(palette.accent)
         .task(id: RefreshKey(phase: scenePhase, started: liveStarted)) {
-            guard scenePhase == .active, model.isDemo || liveStarted else { return }
+            guard scenePhase == .active, model.isDemo || (activeOrigin != nil && liveStarted) else { return }
             await model.load()
-            // Demo snapshots are local; live mode only ages existing readings.
-            // Real WSS and snapshot reconciliation remain a separate integration task.
+            // Read-only foreground polling keeps pump feedback current without
+            // disabling controls through repeated full snapshot loads.
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(model.isDemo ? 2 : 5)) } catch { return }
+                do { try await Task.sleep(for: .seconds(model.hasActiveWatering ? 1 : 2)) } catch { return }
                 if Task.isCancelled { return }
-                if model.isDemo { await model.load() }
-                else { model.expireReadings() }
+                await model.refreshReadings()
             }
         }
         .sheet(isPresented: $showingHelp) {
@@ -91,7 +90,7 @@ struct HomeStudioRoot: View {
         }
         .onChange(of: model.selectedHomeID) { _, _ in selectedID = nil; phonePath = []; devicePath = []; pendingWater = nil }
         .sheet(isPresented: $showingAdd, onDismiss: { Task { await model.load() } }) {
-            if let home = model.selectedHome {
+            if let home = model.selectedHome, let setupFactory {
                 SetupStudioView(service: setupFactory(), homeID: home.id, rooms: model.rooms, isDemo: model.isDemo) {
                     Task { await model.load() }
                 }
@@ -202,6 +201,12 @@ struct HomeStudioRoot: View {
                      }, onAdd: { showingAdd = true },
                      onCreate: { newHomeName = ""; showingCreateHome = true },
                      started: model.isDemo || liveStarted,
+                     hasService: model.isDemo || activeOrigin != nil,
+                     onConfigure: {
+                         section = .settings
+                         settingsCategory = .connection
+                         settingsPath = [.connection]
+                     },
                      showWelcome: grouped && !welcomeDismissed,
                      onStart: { liveStarted = true },
                      onDismissWelcome: { welcomeDismissed = true },
@@ -262,6 +267,8 @@ private struct HomeOverview: View {
     let onAdd: () -> Void
     let onCreate: () -> Void
     let started: Bool
+    let hasService: Bool
+    let onConfigure: () -> Void
     let showWelcome: Bool
     let onStart: () -> Void
     let onDismissWelcome: () -> Void
@@ -286,11 +293,12 @@ private struct HomeOverview: View {
                 }
                 if !started {
                     ContentUnavailableView {
-                        Label("连接你的家庭", systemImage: "house")
+                        Label(hasService ? "连接你的家庭" : "尚未配置服务", systemImage: "house")
                     } description: {
-                        Text("已配置远端服务。选择连接后才访问服务；如果服务位于局域网，系统可能请求局域网访问权限。")
+                        Text(hasService ? "已配置远端服务。选择连接后才访问服务；如果服务位于局域网，系统可能请求局域网访问权限。" : "请先配置真实服务地址，连接后即可查看家庭和设备。")
                     } actions: {
-                        Button("连接服务", action: onStart).buttonStyle(.borderedProminent).frame(minHeight: 44)
+                        Button(hasService ? "连接服务" : "配置服务", action: hasService ? onStart : onConfigure)
+                            .buttonStyle(.borderedProminent).frame(minHeight: 44)
                     }
                 } else {
                 if model.managing { ProgressView("正在保存家庭或设备设置") }

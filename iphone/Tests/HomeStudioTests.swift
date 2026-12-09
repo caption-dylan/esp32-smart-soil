@@ -44,6 +44,40 @@ final class HomeStudioTests: XCTestCase {
         XCTAssertEqual(model.card("mock-soil")?.reading?.state.pumpEnabled, false)
     }
     @MainActor
+    func testUnconfiguredRepositoryNeverCreatesDemoData() async {
+        let model = HomeStudioModel(repository: UnconfiguredHomeRepository())
+        await model.load()
+        XCTAssertEqual(model.phase, .failed)
+        XCTAssertFalse(model.isDemo)
+        XCTAssertTrue(model.homes.isEmpty)
+        XCTAssertTrue(model.rooms.isEmpty)
+        XCTAssertTrue(model.cards.isEmpty)
+        await model.createHome(name: "Garden")
+        XCTAssertTrue(model.homes.isEmpty)
+    }
+
+    @MainActor
+    func testReadOnlyPollingTracksPumpWithoutGlobalRefresh() async throws {
+        let repository = MockRepository()
+        let model = HomeStudioModel(repository: repository, isDemo: true)
+        await model.load()
+        let id = "mock-soil"
+        XCTAssertTrue(model.startAllowed(id))
+        _ = try await repository.command(deviceID: id, commandID: "external-start",
+                                         action: "SET_PUMP", params: ["enabled": .bool(true), "durationSeconds": .number(5)])
+        await model.refreshReadings()
+        XCTAssertTrue(model.card(id)?.canStop == true)
+        XCTAssertTrue(model.hasActiveWatering)
+        XCTAssertFalse(model.refreshing)
+        _ = try await repository.command(deviceID: id, commandID: "external-stop",
+                                         action: "SET_PUMP", params: ["enabled": .bool(false)])
+        await model.refreshReadings()
+        XCTAssertEqual(model.card(id)?.reading?.state.pumpEnabled, false)
+        XCTAssertFalse(model.hasActiveWatering)
+        XCTAssertFalse(model.refreshing)
+    }
+
+    @MainActor
     func testUncertainWriteDoesNotReplay() async {
         let model = HomeStudioModel(repository: UncertainHomeRepository(), isDemo: true)
         await model.load()

@@ -40,3 +40,17 @@ public protocol DeviceLocalProvider: Sendable {
 public extension DeviceLocalProvider {
     func isPendingSetup(hardwareID: String) async throws -> Bool { false }
 }
+
+// A missing server is not a demo or a writable local store.
+public struct UnconfiguredHomeRepository: HomeRepository {
+    public init() {}
+    public func snapshot() async throws -> HomeSnapshot { throw SmartHomeError.unavailable }
+    public func createHome(name: String) async throws -> Home { throw SmartHomeError.unavailable }
+    public func createRoom(homeID: String, name: String) async throws -> Room { throw SmartHomeError.unavailable }
+    public func reading(deviceID: String) async throws -> DeviceReading { throw SmartHomeError.unavailable }
+    public func config(deviceID: String) async throws -> DeviceConfig { throw SmartHomeError.unavailable }
+    public func command(deviceID: String, commandID: String, action: String, params: [String: JSONValue]) async throws -> CommandReceipt { throw SmartHomeError.unavailable }
+    public func commandStatus(deviceID: String, commandID: String, route: DeviceRoute) async throws -> CommandReceipt { throw SmartHomeError.unavailable }
+    public func updateConfig(deviceID: String, expectedVersion: Int, commandID: String, changes: [String: JSONValue]) async throws -> ConfigReceipt { throw SmartHomeError.unavailable }
+    public func history(deviceID: String, start: Date, end: Date, cursor: String?) async throws -> Page<HistoryPoint> { throw SmartHomeError.unavailable }
+}

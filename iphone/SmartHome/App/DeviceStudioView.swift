@@ -120,29 +120,32 @@ struct DeviceStudioView: View {
         let maximum = max(1, min(30, card.appliedConfig?.maxPumpDurationSeconds ?? 1))
         let seconds = min(maximum, max(1, waterSeconds))
         return panel("手动浇水") {
-            Label(card.pumpStatusText, systemImage: card.reading?.isLive == true && card.reading?.state.pumpEnabled == true ? "drop.fill" : "drop")
-                .font(.headline).foregroundStyle(palette.primary)
+            HStack(spacing: 6) {
+                WateringStatusIcon(running: card.canStop)
+                Text(card.pumpStatusText)
+            }
+            .font(.headline).foregroundStyle(card.canStop ? palette.accent : palette.primary)
             if card.reading?.isLive != true { Text("当前水泵状态无法确认，请刷新。").font(.caption).foregroundStyle(palette.warning) }
             if card.reading?.state.pumpEnabled != true {
                 Stepper("浇水时长：\(seconds) 秒", value: Binding(get: { seconds }, set: { waterSeconds = $0 }), in: 1...maximum)
                     .frame(minHeight: 44)
                     .disabled(card.appliedConfig == nil || model.isBusy(deviceID))
             }
-            if card.canStop {
-                Button(role: .destructive) {
+            let stopping = card.canStop
+            Button {
+                if stopping {
                     Task { await model.water(deviceID: deviceID, enabled: false) }
-                } label: {
-                    Label("停止浇水", systemImage: "stop.circle").frame(maxWidth: .infinity, minHeight: 44)
-                }.buttonStyle(.bordered).tint(palette.danger)
-                    .disabled(model.isBusy(deviceID) || model.refreshing)
-            } else {
-                Button {
+                } else {
                     confirmedSeconds = seconds; confirmingWater = true
-                } label: {
-                    Label("开始浇水", systemImage: "drop").frame(maxWidth: .infinity, minHeight: 44)
-                }.buttonStyle(.borderedProminent).tint(palette.accent)
-                    .disabled(!model.startAllowed(deviceID) || model.refreshing)
+                }
+            } label: {
+                WateringActionLabel(title: stopping ? "停止浇水" : "开始浇水",
+                                    symbol: stopping ? "stop.circle" : "drop", busy: model.isBusy(deviceID))
             }
+            .buttonStyle(.borderedProminent)
+            .tint(stopping ? palette.danger : palette.accent)
+            .disabled(model.isBusy(deviceID) || model.refreshing || !(stopping || model.startAllowed(deviceID)))
+            .accessibilityIdentifier("detailWater." + deviceID)
             if let feedback = model.feedback[deviceID] {
                 Label(actionText(feedback), systemImage: feedback == .confirmed ? "checkmark.circle" : "info.circle")
                     .font(.caption).foregroundStyle(palette.secondary)

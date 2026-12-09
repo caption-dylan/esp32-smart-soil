@@ -98,6 +98,8 @@ public final class HomeStudioModel {
     private var pendingConfigCommands: [String: String] = [:]
     private var configBlockedUntil: [String: Date] = [:]
     private var actionIDs: Set<String> = []
+    private var readEpoch = 0
+    private var polling = false
     private var uncertainUntil: [String: Date] = [:]
 
     public init(repository: any HomeRepository, isDemo: Bool = false) {
@@ -133,6 +135,48 @@ public final class HomeStudioModel {
         }
         return true
     }
+    public var hasActiveWatering: Bool {
+        let now = Date()
+        return visibleCards.contains {
+            $0.canStop || actionIDs.contains($0.id) ||
+                (feedback[$0.id] == .accepted && (uncertainUntil[$0.id] ?? .distantPast) > now)
+        }
+    }
+
+    // Poll only device readings, never mutate the global refresh/busy state.
+    // Discard reads superseded by a full load or a device write.
+    public func refreshReadings() async {
+        guard phase == .ready, !refreshing, !managing, !polling else { return }
+        polling = true
+        defer { polling = false }
+        let epoch = readEpoch
+        for id in visibleCards.map(\.id) {
+            guard !Task.isCancelled, epoch == readEpoch, !refreshing, !managing else { return }
+            guard !isBusy(id), let previous = card(id) else { continue }
+            guard let reading = try? await repository.reading(deviceID: id) else { continue }
+            guard reading.state.deviceId == id else { continue }
+            var config = previous.config
+            if reading.isLive, config?.version != reading.state.configVersion {
+                config = (try? await repository.config(deviceID: id)) ?? config
+            }
+            guard !Task.isCancelled, epoch == readEpoch, !refreshing, !managing else { return }
+            guard !isBusy(id), let index = cards.firstIndex(where: { $0.id == id }),
+                  cards[index].reading == previous.reading, cards[index].config == previous.config else { continue }
+            // Reject an older response from the same device boot and route.
+            if let old = previous.reading, old.state.bootId == reading.state.bootId,
+               old.route == reading.route, reading.state.sequence < old.state.sequence { continue }
+            if cards[index].reading != reading { cards[index].reading = reading }
+            if cards[index].config != config { cards[index].config = config }
+            if let version = pendingConfigVersions[id], reading.isLive,
+               cards[index].appliedConfig?.version == version {
+                pendingConfigVersions.removeValue(forKey: id)
+                pendingConfigCommands.removeValue(forKey: id)
+                configFeedback[id] = .applied
+            }
+        }
+        expireReadings()
+    }
+
     // Local clock-only invalidation; no network traffic or command is generated.
     public func expireReadings(now: Date = Date()) {
         for index in cards.indices {
@@ -143,6 +187,7 @@ public final class HomeStudioModel {
     }
     public func load() async {
         guard !refreshing, !managing else { return }
+        readEpoch &+= 1
         refreshing = true
         if phase != .ready { phase = .loading }
         defer { refreshing = false }
@@ -191,6 +236,7 @@ public final class HomeStudioModel {
     }
     public func createHome(name: String) async {
         guard !refreshing, !managing, actionIDs.isEmpty, SetupInput.validName(name) else { return }
+        readEpoch &+= 1
         managing = true; managementResult = nil
         var createdID: String?
         do {
@@ -210,6 +256,7 @@ public final class HomeStudioModel {
         if enabled {
             guard let config = card.appliedConfig, duration >= 1, duration <= min(30, config.maxPumpDurationSeconds) else { return }
         }
+        readEpoch &+= 1
         actionIDs.insert(deviceID); feedback[deviceID] = .sending
         defer { actionIDs.remove(deviceID) }
         let id = UUID().uuidString
@@ -253,6 +300,7 @@ public final class HomeStudioModel {
         if changes.keys.contains("moistureThreshold") && !card.device.supports("moistureThreshold", writable: true) { return .rejected }
         if (changes.keys.contains("dryRaw") || changes.keys.contains("wetRaw")) && !card.device.supports("soilMoisture") { return .rejected }
         if changes.keys.contains("maxPumpDurationSeconds") && !card.device.supports("pump", writable: true) { return .rejected }
+        readEpoch &+= 1
         actionIDs.insert(deviceID)
         defer { actionIDs.remove(deviceID) }
         let id = UUID().uuidString
@@ -338,6 +386,7 @@ public final class HomeStudioModel {
     public func manage(_ mutation: SettingsMutation) async -> SettingsResult {
         guard phase == .ready, !refreshFailed, !refreshing, !managing, actionIDs.isEmpty,
               let management = repository as? any ManagementRepository else { return .unavailable }
+        readEpoch &+= 1
         managing = true
         managementResult = nil
         var result: SettingsResult = .saved

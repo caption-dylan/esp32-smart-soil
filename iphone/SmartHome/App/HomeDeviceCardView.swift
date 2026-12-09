@@ -44,8 +44,15 @@ struct HomeDeviceCardView: View {
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(card.device.name).font(.headline).foregroundStyle(palette.primary)
-                            Label(status.0, systemImage: status.1)
-                                .font(.subheadline).foregroundStyle(status.2)
+                            HStack(spacing: 5) {
+                                if card.status == .watering {
+                                    WateringStatusIcon(running: true)
+                                } else {
+                                    Image(systemName: status.1).accessibilityHidden(true)
+                                }
+                                Text(status.0)
+                            }
+                            .font(.subheadline).foregroundStyle(status.2)
                         }
                         Spacer(minLength: 2)
                         Image(systemName: selected ? "checkmark.circle.fill" : "chevron.right")
@@ -83,14 +90,8 @@ struct HomeDeviceCardView: View {
                 Divider()
                 let stopping = card.canStop
                 Button(action: water) {
-                    HStack {
-                        if busy { ProgressView().tint(palette.accent) }
-                        else { Image(systemName: stopping ? "stop.circle" : "drop") }
-                        Text(stopping ? "停止浇水" : "浇水")
-                    }
-                    .font(.body.weight(.medium))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .contentShape(Rectangle())
+                    WateringActionLabel(title: stopping ? "停止浇水" : "浇水",
+                                        symbol: stopping ? "stop.circle" : "drop", busy: busy)
                 }
                 .buttonStyle(.bordered)
                 .tint(stopping ? palette.danger : palette.accent)

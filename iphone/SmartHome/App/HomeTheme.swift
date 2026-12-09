@@ -48,3 +48,54 @@ struct HomePressStyle: ButtonStyle {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
+
+// Animation is isolated from the button and the surrounding device card.
+struct WateringStatusIcon: View {
+    let running: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !running || reduceMotion)) { timeline in
+            ZStack(alignment: .leading) {
+                Image(systemName: running ? "drop.fill" : "drop")
+                    .frame(width: 14, height: 22)
+                if running && !reduceMotion {
+                    let phase = timeline.date.timeIntervalSinceReferenceDate
+                        .truncatingRemainder(dividingBy: 1.2) / 1.2
+                    ForEach(0..<2, id: \.self) { index in
+                        let position = (phase + Double(index) * 0.5).truncatingRemainder(dividingBy: 1)
+                        Image(systemName: "drop.fill")
+                            .font(.system(size: 7))
+                            .offset(x: 16, y: CGFloat(position * 15 - 7.5))
+                            .opacity(sin(position * .pi))
+                    }
+                }
+            }
+            .frame(width: 25, height: 24, alignment: .leading)
+            .clipped()
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+struct WateringActionLabel: View {
+    let title: String
+    let symbol: String
+    let busy: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ZStack {
+                Image(systemName: symbol).opacity(busy ? 0 : 1)
+                if busy { ProgressView().controlSize(.small) }
+            }
+            .frame(width: 24, height: 24)
+            .accessibilityHidden(true)
+            Text(title)
+        }
+        .font(.body.weight(.medium))
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .contentShape(Rectangle())
+        .transaction { $0.animation = nil }
+    }
+}
