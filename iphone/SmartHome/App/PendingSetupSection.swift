@@ -6,6 +6,7 @@ struct PendingSetupSection: View {
     let diagnostics: (any SettingsDiagnostics)?
     let started: Bool
     let homes: [Home]
+    let refreshID: Int
     let onChange: () async -> Void
     @State private var records: [PendingSetupRecord] = []
     @State private var loaded = false
@@ -40,7 +41,7 @@ struct PendingSetupSection: View {
                 }
                 Button { Task { await reload() } } label: {
                     RequestActionLabel(title: "刷新未完成记录", busy: busy && !removing)
-                }.disabled(busy)
+                }.buttonStyle(StableRequestButtonStyle(busy: busy && !removing)).disabled(busy)
             }
         } header: {
             Text("未完成绑定")
@@ -48,7 +49,8 @@ struct PendingSetupSection: View {
             Text("可清除未完成或已过期的配网会话以及对应的旧配对缓存。不会解除已完成绑定。")
         }
         .transaction { $0.animation = nil }
-        .task(id: started) { if started { await reload() } }
+        .task(id: refreshID) { if started { await reload() } }
+        .onChange(of: started) { _, ready in if ready { Task { await reload() } } }
         .sheet(item: $selected) { record in
             NavigationStack {
                 Form {
@@ -58,7 +60,7 @@ struct PendingSetupSection: View {
                     if let removalFeedback { Text(removalFeedback).font(.subheadline) }
                     Button(role: .destructive) { Task { await remove(record) } } label: {
                         RequestActionLabel(title: "确认删除", busy: removing)
-                    }.disabled(!disconnected || busy || removalFeedback != nil)
+                    }.buttonStyle(StableRequestButtonStyle(busy: removing)).disabled(!disconnected || busy || removalFeedback != nil)
                 }
                 .navigationTitle("删除未完成记录")
                 .navigationBarTitleDisplayMode(.inline)

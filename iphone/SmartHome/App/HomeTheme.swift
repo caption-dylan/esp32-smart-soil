@@ -68,11 +68,9 @@ struct HomeCardSurface: ViewModifier {
     }
 }
 struct HomePressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.72 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+            .transaction { $0.animation = nil }
     }
 }
 
@@ -114,7 +112,7 @@ struct WateringActionLabel: View {
         HStack(spacing: 8) {
             ZStack {
                 Image(systemName: symbol).opacity(busy ? 0 : 1)
-                if busy { ProgressView().controlSize(.small) }
+                DeferredRequestSpinner(busy: busy)
             }
             .frame(width: 24, height: 24)
             .accessibilityHidden(true)
@@ -137,16 +135,97 @@ struct RequestActionLabel: View {
         HStack {
             Text(title)
             Spacer(minLength: 8)
-            ZStack {
-                Color.clear
-                if busy { ProgressView().controlSize(.small) }
-            }
-            .frame(width: 22, height: 22)
+            DeferredRequestSpinner(busy: busy)
+                .frame(width: 22, height: 22)
             .accessibilityHidden(true)
         }
         .frame(minHeight: 44)
         .contentShape(Rectangle())
         .accessibilityValue(busy ? "正在处理" : "")
+        .transaction { $0.animation = nil }
+    }
+}
+
+// Suppress transient spinners on very fast requests without delaying completion.
+struct DeferredRequestSpinner: View {
+    let busy: Bool
+    @State private var visible = false
+    var body: some View {
+        ZStack {
+            Color.clear
+            if busy && visible { ProgressView().controlSize(.small) }
+        }
+        .task(id: busy) {
+            visible = false
+            guard busy else { return }
+            do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
+            if !Task.isCancelled { visible = true }
+        }
+        .accessibilityHidden(true)
+        .transaction { $0.animation = nil }
+    }
+}
+
+// Form actions keep their text color while waiting and avoid native row-selection flashes.
+// Actual invalid/unavailable actions remain visibly disabled.
+struct StableRequestButtonStyle: ButtonStyle {
+    var busy = false
+    var color: Color? = nil
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle((enabled || busy) ? (color ?? (configuration.role == .destructive ? .red : .accentColor)) : Color.secondary)
+            .contentShape(Rectangle())
+            .transaction { $0.animation = nil }
+    }
+}
+
+struct StableWaterButtonStyle: ButtonStyle {
+    let tint: Color
+    let filled: Bool
+    let waiting: Bool
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        let active = enabled || waiting
+        configuration.label
+            .foregroundStyle(filled && active ? Color(uiColor: .systemBackground) : active ? tint : .secondary)
+            .padding(.horizontal, 12)
+            .background(filled && active ? tint : tint.opacity(active ? 0.10 : 0.04), in: RoundedRectangle(cornerRadius: 10))
+            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(tint.opacity(active ? 0.35 : 0.12), lineWidth: 1) }
+            .transaction { $0.animation = nil }
+    }
+}
+
+struct ToolbarSaveLabel: View {
+    let busy: Bool
+    var body: some View {
+        ZStack {
+            Text("保存")
+            // Overlay stays inside the same toolbar slot; title never changes width.
+            DeferredRequestSpinner(busy: busy)
+                .frame(width: 16, height: 16)
+                .offset(x: -32)
+        }
+        .accessibilityLabel("保存")
+        .accessibilityValue(busy ? "正在保存" : "")
+        .transaction { $0.animation = nil }
+    }
+}
+
+// Stable feedback region grows only for genuinely longer content (including accessibility sizes).
+struct StableFeedbackText: View {
+    let message: String?
+    let color: Color
+    var lines = 1
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Text(Array(repeating: " ", count: lines).joined(separator: "\n"))
+                .hidden().accessibilityHidden(true)
+            Text(message ?? " ").foregroundStyle(color)
+                .accessibilityHidden(message == nil)
+        }
+        .font(.caption)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .transaction { $0.animation = nil }
     }
 }

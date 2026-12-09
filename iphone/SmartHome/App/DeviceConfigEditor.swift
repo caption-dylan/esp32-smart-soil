@@ -87,25 +87,29 @@ struct DeviceConfigEditor: View {
                     Text(result == .conflict ? "配置已改变。关闭后重新打开编辑器。" : "未确认保存成功，请先查询设备状态。")
                         .foregroundStyle(.secondary)
                 }
-                Section {
-                    Button {
-                        let value = candidate
-                        saving = true
-                        Task {
-                            let response = await model.saveConfig(deviceID: deviceID, draft: value)
-                            saving = false
-                            result = response
-                            if response == .applied || response == .pending || response == .uncertain { dismiss() }
-                        }
-                    } label: {
-                        RequestActionLabel(title: "保存设置", busy: saving)
-                    }.disabled(!canSave)
-                }
+
             }
             .disabled(saving)
             .navigationTitle(calibration ? "校准传感器" : "养护设置")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(saving) } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        guard canSave else { return }
+                        let value = candidate
+                        saving = true
+                        Task {
+                            let response = await model.saveConfig(deviceID: deviceID, draft: value)
+                            saving = false; result = response
+                            if response == .applied || response == .pending || response == .uncertain { dismiss() }
+                        }
+                    } label: { ToolbarSaveLabel(busy: saving) }
+                    .buttonStyle(StableRequestButtonStyle(busy: saving))
+                    .disabled(!canSave)
+                    .accessibilityIdentifier("config.save")
+                }
+            }
             .interactiveDismissDisabled(saving)
         }
     }

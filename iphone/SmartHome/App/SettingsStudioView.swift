@@ -81,6 +81,8 @@ struct SettingsDetail: View {
     private var diagnosticBusy: Bool { diagnosticAction != nil }
     @State private var lanDevice: String?
     @State private var lanHost = ""
+    @State private var pendingRefreshID = 0
+    private var isManagement: Bool { [.homes, .rooms, .devices].contains(category) }
 
     private enum ResourceEditor: Identifiable {
         case home(Home?), room(String, Room?), device(Device)
@@ -118,6 +120,11 @@ struct SettingsDetail: View {
             case .appearance: AppearanceOptionsView(selection: $appearance)
             case .about: about
             }
+        }
+        .refreshable {
+            guard started, isManagement else { return }
+            await model.load()
+            if category == .devices { pendingRefreshID += 1 }
         }
         .transaction { $0.animation = nil }
         .navigationTitle(category.title)
@@ -174,12 +181,8 @@ struct SettingsDetail: View {
     }
     @ViewBuilder private var loadNotice: some View {
         if !started { Section { Text("请先在连接与诊断中配置服务地址。").foregroundStyle(.secondary) } }
-        else {
-            Section {
-                Button { Task { await model.load() } } label: {
-                    RequestActionLabel(title: "刷新家庭数据", busy: model.refreshing)
-                }.disabled(model.refreshing || model.managing)
-            }
+        else if model.refreshFailed || model.phase != .ready {
+            Section { Text(model.refreshFailed ? "刷新失败，保留上次记录。请下拉重试。" : "下拉刷新家庭数据").foregroundStyle(.secondary) }
         }
     }
     @ViewBuilder private var homes: some View {
@@ -218,7 +221,7 @@ struct SettingsDetail: View {
     }
     @ViewBuilder private var devices: some View {
         loadNotice
-        PendingSetupSection(diagnostics: diagnostics, started: started, homes: model.homes) {
+        PendingSetupSection(diagnostics: diagnostics, started: started, homes: model.homes, refreshID: pendingRefreshID) {
             await model.load()
         }
         ForEach(model.homes) { home in
@@ -264,7 +267,7 @@ struct SettingsDetail: View {
                 }
             } label: {
                 RequestActionLabel(title: "验证当前远端服务", busy: diagnosticAction == .remote)
-            }.disabled(diagnostics == nil || !started || diagnosticBusy)
+            }.buttonStyle(StableRequestButtonStyle(busy: diagnosticAction == .remote)).disabled(diagnostics == nil || !started || diagnosticBusy)
             Text("仅检查身份认证和家庭读取，不发送设备控制指令。").font(.caption).foregroundStyle(.secondary)
         }
         Section {
@@ -280,7 +283,7 @@ struct SettingsDetail: View {
             .disabled(server.checking)
             Button { Task { await server.test() } } label: {
                 RequestActionLabel(title: "测试连接", busy: server.checking)
-            }.disabled(server.candidate == nil || server.checking)
+            }.buttonStyle(StableRequestButtonStyle(busy: server.checking)).disabled(server.candidate == nil || server.checking)
             Text(serverCheckMessage).font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("settings.serverCheckResult")
             Text("仅检查 /healthz，不发送现有身份或 Token。局域网服务可能触发系统访问提示。")
@@ -310,7 +313,7 @@ struct SettingsDetail: View {
                     }
                 } label: {
                     RequestActionLabel(title: "验证并保存局域网地址", busy: diagnosticAction == .lan)
-                }.disabled(lanDevice == nil || SetupInput.lanOrigin(lanHost) == nil || diagnosticBusy || !writable)
+                }.buttonStyle(StableRequestButtonStyle(busy: diagnosticAction == .lan)).disabled(lanDevice == nil || SetupInput.lanOrigin(lanHost) == nil || diagnosticBusy || !writable)
                 Text("校验证书指纹及设备 ID 后才保存。此操作可能触发系统局域网授权提示。").font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -333,7 +336,7 @@ struct SettingsDetail: View {
                 }
             } label: {
                 RequestActionLabel(title: "查看本地身份", busy: diagnosticAction == .localIdentity)
-            }.disabled(diagnostics == nil || diagnosticBusy)
+            }.buttonStyle(StableRequestButtonStyle(busy: diagnosticAction == .localIdentity)).disabled(diagnostics == nil || diagnosticBusy)
             Button {
                 guard let diagnostics else { return }
                 runDiagnostic(.verifyIdentity, failure: "身份验证失败，请检查网络或服务") {
@@ -342,7 +345,7 @@ struct SettingsDetail: View {
                 }
             } label: {
                 RequestActionLabel(title: "验证当前身份", busy: diagnosticAction == .verifyIdentity)
-            }.disabled(diagnostics == nil || !started || diagnosticBusy)
+            }.buttonStyle(StableRequestButtonStyle(busy: diagnosticAction == .verifyIdentity)).disabled(diagnostics == nil || !started || diagnosticBusy)
         }
         Section("身份恢复") {
             Text("当前协议尚未提供身份迁移、备份或恢复机制。不要删除 App 的 Keychain 身份；丢失身份可能无法访问原家庭。").foregroundStyle(.secondary)
@@ -477,9 +480,8 @@ struct DeviceLocationEditor: View {
                                 if value == .saved { dismiss() }
                             }
                         } label: {
-                            ZStack { Text("保存").opacity(busy ? 0 : 1); if busy { ProgressView().controlSize(.small) } }
-                                .accessibilityLabel(busy ? "正在保存" : "保存")
-                        }.disabled(!canSave)
+                            ToolbarSaveLabel(busy: busy)
+                        }.buttonStyle(StableRequestButtonStyle(busy: busy)).disabled(!canSave)
                     }
                 }
         }.interactiveDismissDisabled(busy)
@@ -521,9 +523,8 @@ private struct SettingsNameEditor: View {
                                 if value == .saved { dismiss() }
                             }
                         } label: {
-                            ZStack { Text("保存").opacity(busy ? 0 : 1); if busy { ProgressView().controlSize(.small) } }
-                                .accessibilityLabel(busy ? "正在保存" : "保存")
-                        }.disabled(busy || !SetupInput.validName(name) || result == .uncertain)
+                            ToolbarSaveLabel(busy: busy)
+                        }.buttonStyle(StableRequestButtonStyle(busy: busy)).disabled(busy || !SetupInput.validName(name) || result == .uncertain)
                     }
                 }
         }.interactiveDismissDisabled(busy)
@@ -557,7 +558,7 @@ private struct SettingsDeleteView: View {
                     }
                 } label: {
                     RequestActionLabel(title: device ? "确认解除绑定" : "确认删除", busy: busy)
-                }.disabled(busy || (device && !disconnected) || result == .uncertain)
+                }.buttonStyle(StableRequestButtonStyle(busy: busy)).disabled(busy || (device && !disconnected) || result == .uncertain)
             }.disabled(busy)
                 .navigationTitle(device ? "解除绑定" : "删除确认").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) } }
