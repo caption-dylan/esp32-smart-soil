@@ -1,6 +1,6 @@
 # Smart Home Go Server — Stage 3
 
-Single-user installation identity, device provisioning, REST, SQLite, and authenticated WebSocket. The ESP8266 implementation is in [docs/stage-3b-esp8266.md](../docs/stage-3b-esp8266.md); the SwiftUI client is not implemented in this stage. This is a review implementation, not a production security certification.
+Single-user installation identity, device provisioning, REST, SQLite, and authenticated WebSocket. The ESP8266 firmware and SwiftUI project are intentionally unchanged. This is a review implementation, not a production security certification.
 
 ## Run locally
 
@@ -15,16 +15,16 @@ Defaults to loopback 127.0.0.1:8766 and data/smart-home.sqlite3. The health endp
 
     curl http://127.0.0.1:8766/healthz
 
-The app API uses Ed25519 installation signatures. Device enrollment uses a per-device HMAC-SHA256 secret because the legacy ESP8266 RTOS SDK firmware does not provide the Ed25519 primitive used by the phone app. A device cannot be claimed by serial number alone. Generate development enrollment material:
+The app and device APIs require authentication. A device cannot be claimed by serial number alone. Generate development enrollment material:
 
-    go run ./cmd/enroll -id soil-00ABCDEF -out enrollment.json -device /tmp/soil-private.json -header ../include/device_secrets.h
+    go run ./cmd/enroll -id soil-01 -out enrollment.json -device /tmp/soil-01-private.json
     SMART_HOME_ENROLLMENT=enrollment.json go run ./cmd/server
 
-Use the exact hardwareId reported by the device's local info endpoint. The enrollment file stores a per-device HMAC-SHA256 secret and SHA-256 hash of the high-entropy ownership proof. The generated firmware header is ignored by Git and must be compiled into the matching physical device. Keep device-private.json, enrollment.json and include/device_secrets.h confidential; never commit them or real Wi-Fi credentials/tokens. Do not reuse one device secret across devices.
+Keep the private seed and ownership proof confidential. The server enrollment file contains the public key and SHA-256 hash of the high-entropy ownership proof, not the private key. Production device enrollment and secure credential storage must be implemented in stage 3B. Never commit private material, enrollment files, real Wi-Fi credentials or tokens.
 
 ## REST quick start
 
-Create a random installation ID and Ed25519 key pair on the client. App public keys, signatures, challenges and tokens use unpadded base64url. Device registration proof is a 32-byte HMAC-SHA256 digest encoded as lowercase hex. The client signs the UTF-8 challenge message exactly as specified in protocol/stage-3.md.
+Create a random installation ID and Ed25519 key pair on the client. Public keys, signatures, challenges and tokens use unpadded base64url. The client signs the UTF-8 challenge message exactly as specified in protocol/stage-3.md.
 
     BASE=http://127.0.0.1:8766/api/v1
     curl -X POST "$BASE/auth/installations" -H 'Content-Type: application/json' -d '{"installationId":"example-installation","publicKey":"REPLACE_WITH_BASE64URL_PUBLIC_KEY"}'

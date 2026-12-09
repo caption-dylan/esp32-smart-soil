@@ -1,0 +1,151 @@
+#include "device_transport.h"
+#ifdef SMART_SOIL_PROVISIONED
+#include "device_secrets.h"
+#include "device_runtime.h"
+#include "esp_common.h"
+#include "mbedtls/base64.h"
+#include "mbedtls/sha256.h"
+#include "monocypher-ed25519.h"
+#include <stdio.h>
+#include <string.h>
+
+/* Legacy Espressif libmbedtls references this from ssl_tls.o. Match its\n * documented TLS maximum; reducing this requires rebuilding/verifying the SDK. */
+unsigned int max_content_len = 16384U;
+
+bool device_random(unsigned char *buf, size_t n) { return os_get_random(buf,n)==0; }
+static int rng(void *ctx, unsigned char *buf, size_t n) { (void)ctx; return device_random(buf,n)?0:-1; }
+
+bool device_equal(const char *a,const char *b)
+{
+    if (!a || !b) return false;
+    size_t n=strlen(a),m=strlen(b);
+    if (n!=m) return false;
+    unsigned char diff=0;
+    for (size_t i=0;i<n;i++) diff|=(unsigned char)(a[i]^b[i]);
+    return diff==0;
+}
+bool device_id_valid(const char *s)
+{
+    if (!s || !*s || strlen(s)>=DEVICE_ID_CAP) return false;
+    for (;*s;s++) if (!((*s>='A'&&*s<='Z')||(*s>='a'&&*s<='z')||
+         (*s>='0'&&*s<='9')||*s=='-'||*s=='_')) return false;
+    return true;
+}
+bool device_encode64(const unsigned char *buf,size_t len,char *out,size_t cap)
+{
+    size_t n=0;
+    if (mbedtls_base64_encode((unsigned char*)out,cap,&n,buf,len)!=0 || n>=cap) return false;
+    for (size_t i=0;i<n;i++) {if(out[i]=='+')out[i]='-';else if(out[i]=='/')out[i]='_';}
+    while(n&&out[n-1]=='=')n--;
+    out[n]=0;return true;
+}
+bool device_decode64(const char *text,unsigned char *out,size_t expected)
+{
+    if(!text||strlen(text)>128)return false;
+    char b[132];size_t n=strlen(text),decoded=0;
+    for(size_t i=0;i<n;i++){
+        char c=text[i];
+        if(c=='-')c='+';else if(c=='_')c='/';
+        else if(!((c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')))return false;
+        b[i]=c;
+    }
+    while(n%4)b[n++]='=';
+    return mbedtls_base64_decode(out,expected,&decoded,(unsigned char*)b,n)==0&&decoded==expected;
+}
+bool device_sign_registration(const char *session,const char *claim,char out[87])
+{
+    unsigned char seed[32],secret_key[64],public_key[32],expected[32],sig[64];
+    char msg[420]; bool ok=false;
+    int n=snprintf(msg,sizeof msg,"smart-home/device/v1\n%s\n%s\n%s",DEVICE_HARDWARE_ID,session,claim);
+    if(n<=0||(size_t)n>=sizeof msg||!device_decode64(DEVICE_PRIVATE_SEED,seed,32)||
+       !device_decode64(DEVICE_PUBLIC_KEY,expected,32))goto done;
+    crypto_ed25519_key_pair(secret_key,public_key,seed);
+    if(memcmp(expected,public_key,32)!=0)goto done;
+    crypto_ed25519_sign(sig,secret_key,(unsigned char*)msg,(size_t)n);
+    /* Base64 encoder requires padding space, even though protocol removes it. */
+    char tmp[90];
+    if(device_encode64(sig,64,tmp,sizeof tmp)){strcpy(out,tmp);ok=true;}
+    crypto_wipe(tmp,sizeof tmp);
+done:
+    crypto_wipe(seed,sizeof seed);crypto_wipe(secret_key,sizeof secret_key);
+    crypto_wipe(sig,sizeof sig);crypto_wipe(msg,sizeof msg);return ok;
+}
+void device_tls_init(device_tls_t *t)
+{
+    mbedtls_net_init(&t->net);mbedtls_ssl_init(&t->ssl);mbedtls_ssl_config_init(&t->config);
+    mbedtls_x509_crt_init(&t->certificate);mbedtls_pk_init(&t->key);
+}
+void device_tls_close(device_tls_t *t)
+{
+    mbedtls_net_free(&t->net);mbedtls_ssl_free(&t->ssl);mbedtls_ssl_config_free(&t->config);
+    mbedtls_x509_crt_free(&t->certificate);mbedtls_pk_free(&t->key);
+}
+static bool config_tls(device_tls_t *t,int endpoint)
+{
+    if(mbedtls_ssl_config_defaults(&t->config,endpoint,MBEDTLS_SSL_TRANSPORT_STREAM,MBEDTLS_SSL_PRESET_DEFAULT)!=0)return false;
+    mbedtls_ssl_conf_rng(&t->config,rng,NULL);
+    mbedtls_ssl_conf_min_version(&t->config,MBEDTLS_SSL_MAJOR_VERSION_3,MBEDTLS_SSL_MINOR_VERSION_3);
+    mbedtls_ssl_conf_max_version(&t->config,MBEDTLS_SSL_MAJOR_VERSION_3,MBEDTLS_SSL_MINOR_VERSION_3);
+    mbedtls_ssl_conf_read_timeout(&t->config,3000);
+    return true;
+}
+static bool handshake(device_tls_t *t)
+{
+    mbedtls_ssl_set_bio(&t->ssl,&t->net,mbedtls_net_send,mbedtls_net_recv,mbedtls_net_recv_timeout);
+    uint32_t start=device_now_ms();
+    int rc;
+    do {
+        rc=mbedtls_ssl_handshake(&t->ssl);
+        if((uint32_t)(device_now_ms()-start)>10000U)return false;
+    }while(rc==MBEDTLS_ERR_SSL_WANT_READ||rc==MBEDTLS_ERR_SSL_WANT_WRITE);
+    return rc==0;
+}
+static bool pinned(const mbedtls_x509_crt *crt)
+{
+    if(!crt||!crt->raw.p||strlen(DEVICE_CLOUD_CERT_SHA256)!=64)return false;
+    unsigned char hash[32]; char hex[65];
+    static const char digits[]="0123456789abcdef";
+    mbedtls_sha256(crt->raw.p,crt->raw.len,hash,0);
+    for(unsigned i=0;i<32;i++){hex[i*2]=digits[hash[i]>>4];hex[i*2+1]=digits[hash[i]&15];}
+    hex[64]=0;
+    return device_equal(hex,DEVICE_CLOUD_CERT_SHA256);
+}
+bool device_tls_cloud(device_tls_t *t)
+{
+    if(!DEVICE_CLOUD_HOST[0]||strlen(DEVICE_CLOUD_CERT_SHA256)!=64)return false;
+    if(!config_tls(t,MBEDTLS_SSL_IS_CLIENT))return false;
+    /* Direct leaf pin is the trust anchor. No application data is sent unless it matches. */
+    mbedtls_ssl_conf_authmode(&t->config,MBEDTLS_SSL_VERIFY_OPTIONAL);
+    if(mbedtls_ssl_setup(&t->ssl,&t->config)!=0||
+       mbedtls_ssl_set_hostname(&t->ssl,DEVICE_CLOUD_HOST)!=0||
+       mbedtls_net_connect(&t->net,DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,MBEDTLS_NET_PROTO_TCP)!=0||
+       !handshake(t)||!pinned(mbedtls_ssl_get_peer_cert(&t->ssl)))return false;
+    return true;
+}
+bool device_tls_local(device_tls_t *t,mbedtls_net_context *accepted)
+{
+    t->net=*accepted;mbedtls_net_init(accepted);
+    if(!config_tls(t,MBEDTLS_SSL_IS_SERVER))return false;
+    if(mbedtls_x509_crt_parse(&t->certificate,(const unsigned char*)DEVICE_LOCAL_CERT,strlen(DEVICE_LOCAL_CERT)+1)!=0||
+       mbedtls_pk_parse_key(&t->key,(const unsigned char*)DEVICE_LOCAL_KEY,strlen(DEVICE_LOCAL_KEY)+1,NULL,0)!=0||
+       mbedtls_ssl_conf_own_cert(&t->config,&t->certificate,&t->key)!=0)return false;
+    mbedtls_ssl_conf_authmode(&t->config,MBEDTLS_SSL_VERIFY_NONE);
+    return mbedtls_ssl_setup(&t->ssl,&t->config)==0&&handshake(t);
+}
+void device_tls_timeout(device_tls_t *t,uint32_t ms) {mbedtls_ssl_conf_read_timeout(&t->config,ms);}
+int device_tls_read(device_tls_t *t,void *buf,size_t len){return mbedtls_ssl_read(&t->ssl,buf,len);}
+bool device_tls_write(device_tls_t *t,const void *buf,size_t len)
+{
+    const unsigned char *p=buf;uint32_t start=device_now_ms();
+    while(len){
+        int n=mbedtls_ssl_write(&t->ssl,p,len);
+        if(n==MBEDTLS_ERR_SSL_WANT_READ||n==MBEDTLS_ERR_SSL_WANT_WRITE){
+            if((uint32_t)(device_now_ms()-start)>5000U)return false;
+            continue;
+        }
+        if(n<=0)return false;
+        p+=n;len-=(size_t)n;
+    }
+    return true;
+}
+#endif

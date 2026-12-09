@@ -70,6 +70,7 @@ type Device struct {
 type DeviceCredential struct {
 	DeviceID string `json:"deviceId"`
 	TokenHash string `json:"tokenHash"`
+	PublicKey string `json:"publicKey"`
 }
 
 type DeviceState struct {
@@ -147,11 +148,10 @@ type Message struct {
 
 type Enrollment struct {
 	HardwareID string `json:"hardwareId"`
-	DeviceSecret string `json:"deviceSecret"`
+	PublicKey string `json:"publicKey"`
 	OwnershipHash string `json:"ownershipHash"`
 }
 
 func DefaultConfig(id string) DeviceConfig {
-	dry,wet:=int64(712),int64(294)
-	return DeviceConfig{DeviceID:id, AutoMode:false, MoistureThreshold:50.7, MoistureHysteresis:0, MaxPumpDurationSeconds:10, PumpCooldownSeconds:60, ReportIntervalSeconds:5, DryRaw:&dry, WetRaw:&wet, Version:1, UpdatedAt:time.Now().UTC()}
+	return DeviceConfig{DeviceID:id, MoistureThreshold:30, MoistureHysteresis:10, MaxPumpDurationSeconds:10, PumpCooldownSeconds:60, ReportIntervalSeconds:5, Version:1, UpdatedAt:time.Now().UTC()}
 }

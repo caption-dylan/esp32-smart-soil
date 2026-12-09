@@ -1,0 +1,7 @@
+.build/
+.swiftpm/
+SmartHome.xcodeproj/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+acceptance-results/

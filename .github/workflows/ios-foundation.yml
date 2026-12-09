@@ -1,0 +1,29 @@
+name: iOS foundation
+on:
+  push:
+    branches: [main, 'feat/stage-4a-ios-foundation', 'feat/stage-4b-home-studio', 'feat/stage-4c-device-studio', 'feat/stage-4d-setup-studio', 'feat/stage-4e-welcome-studio', 'feat/stage-4f-settings-studio', 'feat/stage-5-hig-audit']
+    paths: ['iphone/**', '.github/workflows/ios-foundation.yml']
+  pull_request:
+    paths: ['iphone/**', '.github/workflows/ios-foundation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: iphone
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift package tests
+        run: swift test
+      - name: Generate project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Universal iOS simulator build
+        run: xcodebuild -project SmartHome.xcodeproj -scheme SmartHome -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+      - name: Universal iOS simulator release build
+        run: xcodebuild -project SmartHome.xcodeproj -scheme SmartHome -configuration Release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

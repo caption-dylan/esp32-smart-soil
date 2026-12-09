@@ -116,18 +116,18 @@ func(s *Server)provisionRoutes(){
 		p.Status="CANCELLED";p.ClaimDigest="";save(q.q,"provisioning_sessions",p.ID,p.HomeID,p);return ok(map[string]bool{"cancelled":true})
 	})
 	s.route("POST "+prefix+"/devices/register",false,func(q *request)result{
-		var in struct{HardwareID,Model,FirmwareVersion,RegistrationProof,SessionID,ClaimToken,Type string;ProtocolVersion int64;Capabilities []model.Capability};decode(q.r,&in)
+		var in struct{HardwareID,Model,FirmwareVersion,RegistrationProof,DevicePublicKey,SessionID,ClaimToken,Type string;ProtocolVersion int64;Capabilities []model.Capability};decode(q.r,&in)
 		p:=get[storedProvision](q.q,"provisioning_sessions",in.SessionID)
 		if p.Status!="PENDING"||!now().Before(p.ExpiresAt){fail(410,"SESSION_EXPIRED","Provisioning session expired or used")}
 		e,exists:=s.enrollment[in.HardwareID]
 		msg:="smart-home/device/v1\n"+in.HardwareID+"\n"+p.ID+"\n"+in.ClaimToken
-		if !exists||p.HardwareID!=in.HardwareID||subtle.ConstantTimeCompare([]byte(p.ClaimDigest),[]byte(digest(in.ClaimToken)))!=1||!verifyDeviceProof(e.DeviceSecret,msg,in.RegistrationProof){fail(403,"INVALID_DEVICE_PROOF","Invalid registration proof")}
+		if !exists||p.HardwareID!=in.HardwareID||e.PublicKey!=in.DevicePublicKey||subtle.ConstantTimeCompare([]byte(p.ClaimDigest),[]byte(digest(in.ClaimToken)))!=1||!verify(e.PublicKey,msg,in.RegistrationProof){fail(403,"INVALID_DEVICE_PROOF","Invalid registration proof")}
 		if in.ProtocolVersion!=1{fail(422,"FIRMWARE_INCOMPATIBLE","Protocol version 1 required")}
 		if in.Model==""||in.FirmwareVersion==""||len(in.Capabilities)>64{invalid("Invalid device metadata")}
 		for _,d:=range list[model.Device](q.q,"devices",nil){if d.HardwareID==in.HardwareID{conflict("Device already registered")}}
 		if in.Type==""{in.Type="SMART_IRRIGATION"}
 		d:=model.Device{ID:secret(),HardwareID:in.HardwareID,HomeID:p.HomeID,RoomID:p.RoomID,Name:in.Model,Type:in.Type,Model:in.Model,FirmwareVersion:in.FirmwareVersion,ProtocolVersion:in.ProtocolVersion,Capabilities:in.Capabilities,CreatedAt:now(),UpdatedAt:now()}
-		token:=secret();save(q.q,"devices",d.ID,d.HomeID,d);save(q.q,"device_credentials",d.ID,d.ID,model.DeviceCredential{DeviceID:d.ID,TokenHash:digest(token)})
+		token:=secret();save(q.q,"devices",d.ID,d.HomeID,d);save(q.q,"device_credentials",d.ID,d.ID,model.DeviceCredential{DeviceID:d.ID,TokenHash:digest(token),PublicKey:e.PublicKey})
 		save(q.q,"device_configs",d.ID,d.ID,model.DefaultConfig(d.ID))
 		save(q.q,"device_states",d.ID,d.ID,model.DeviceState{DeviceID:d.ID,Properties:json.RawMessage("{}"),ReceivedAt:now()})
 		p.DeviceID=&d.ID;p.Status="REGISTERED";p.ClaimDigest="";save(q.q,"provisioning_sessions",p.ID,p.HomeID,p)

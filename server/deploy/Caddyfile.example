@@ -1,4 +1,3 @@
 home.example.com {
-    tls /etc/smart-home/tls/server.crt /etc/smart-home/tls/server.key
-    reverse_proxy 127.0.0.1:8766
+	reverse_proxy 127.0.0.1:8766
 }

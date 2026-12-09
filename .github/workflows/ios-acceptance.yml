@@ -1,0 +1,38 @@
+name: iOS simulator acceptance
+on:
+  push:
+    branches: ['feat/stage-5-hig-audit']
+    paths: ['iphone/**', '.github/workflows/ios-acceptance.yml']
+  pull_request:
+    paths: ['iphone/**', '.github/workflows/ios-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iPhone, iPad]
+        appearance: [light, dark]
+    defaults:
+      run:
+        working-directory: iphone
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Run actual simulator interaction tests
+        run: bash scripts/simulator-acceptance.sh ${{ matrix.family }} ${{ matrix.appearance }}
+      - name: Upload XCTest result and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-${{ matrix.family }}-${{ matrix.appearance }}
+          path: iphone/acceptance-results/
+          if-no-files-found: warn
+          retention-days: 14

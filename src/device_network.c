@@ -1,0 +1,226 @@
+#include "device_network.h"
+#include "esp_common.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#ifndef SMART_SOIL_PROVISIONED
+bool device_network_start(void)
+{
+    wifi_station_disconnect();
+    wifi_set_opmode_current(NULL_MODE);
+    return false;
+}
+#else
+#include "device_secrets.h"
+#include "device_runtime.h"
+#include "device_transport.h"
+#include "device_protocol.h"
+#include "device_local.h"
+#include "device_mdns.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define AP_TTL_MS 300000U
+static bool ap_mode;
+static uint32_t ap_started,sta_attempt,last_register,cloud_retry,cloud_wait,heartbeat_at,report_at;
+static const char *registration_error;
+static mbedtls_net_context listener;
+static device_tls_t *cloud;
+static bool cloud_open,listener_open;
+static bool last_running,last_healthy;
+static uint32_t last_config;
+
+static void delay_ms(unsigned ms){unsigned t=ms/portTICK_RATE_MS;vTaskDelay(t?t:1);}
+static bool elapsed(uint32_t start,uint32_t ms){return (uint32_t)(device_now_ms()-start)>=ms;}
+static unsigned jitter(unsigned upper){unsigned char b[2];return device_random(b,sizeof b)?(((unsigned)b[0]<<8)|b[1])%upper:0;}
+static void cloud_close(void)
+{
+    if(cloud){device_tls_close(cloud);free(cloud);cloud=NULL;}
+    cloud_open=false;device_clock_reset();cloud_retry=device_now_ms();
+}
+static void listener_close(void)
+{
+    if(listener_open){mbedtls_net_free(&listener);listener_open=false;}
+}
+static bool listener_start(void)
+{
+    if(listener_open)return true;
+    mbedtls_net_init(&listener);
+    if(mbedtls_net_bind(&listener,ap_mode?"192.168.4.1":NULL,"8443",MBEDTLS_NET_PROTO_TCP)!=0||
+       mbedtls_net_set_nonblock(&listener)!=0){mbedtls_net_free(&listener);return false;}
+    listener_open=true;return true;
+}
+static bool configure_ap(void)
+{
+    struct softap_config c;memset(&c,0,sizeof c);
+    if(!wifi_set_opmode_current(STATIONAP_MODE))return false;
+    memcpy(c.ssid,DEVICE_AP_SSID,strlen(DEVICE_AP_SSID));c.ssid_len=(uint8)strlen(DEVICE_AP_SSID);
+    memcpy(c.password,DEVICE_AP_PASSWORD,strlen(DEVICE_AP_PASSWORD));c.channel=1;c.authmode=AUTH_WPA2_PSK;
+    c.max_connection=1;c.beacon_interval=100;
+    if(!wifi_softap_set_config_current(&c))return false;
+    wifi_softap_dhcps_start();ap_mode=true;ap_started=device_now_ms();
+    device_local_reset_session();return true;
+}
+static bool configure_station(const device_binding_t *b)
+{
+    wifi_station_disconnect();wifi_station_set_reconnect_policy(false);
+    if(!b->ssid[0])return true;
+    struct station_config c;memset(&c,0,sizeof c);
+    memcpy(c.ssid,b->ssid,strlen(b->ssid));memcpy(c.password,b->password,strlen(b->password));
+    bool ok=wifi_station_set_config_current(&c)&&wifi_station_connect();
+    memset(&c,0,sizeof c);sta_attempt=device_now_ms();return ok;
+}
+static bool provision_ready(void)
+{
+    unsigned char b[32];
+    bool ok=device_id_valid(DEVICE_HARDWARE_ID)&&strlen(DEVICE_HARDWARE_ID)<=40&&
+       device_decode64(DEVICE_PUBLIC_KEY,b,32)&&device_decode64(DEVICE_PRIVATE_SEED,b,32)&&
+       device_decode64(DEVICE_OWNERSHIP_PROOF,b,32)&&strlen(DEVICE_AP_SSID)>0&&strlen(DEVICE_AP_SSID)<=32&&
+       strlen(DEVICE_AP_PASSWORD)>=16&&strlen(DEVICE_AP_PASSWORD)<=63&&DEVICE_CLOUD_HOST[0]&&
+       strlen(DEVICE_CLOUD_CERT_SHA256)==64&&DEVICE_LOCAL_CERT[0]&&DEVICE_LOCAL_KEY[0];
+    memset(b,0,sizeof b);return ok;
+}
+static bool register_cloud(const device_binding_t *b)
+{
+    if(!b->session_id[0]||!b->claim_token[0])return false;
+    cJSON *body=device_registration_json(b);if(!body){registration_error="INVALID_DEVICE_PROOF";return false;}
+    char *json=cJSON_PrintUnformatted(body);cJSON_Delete(body);
+    char *reply=malloc(HTTP_LIMIT+1);device_tls_t *tls=calloc(1,sizeof *tls);
+    if(!json||!reply||!tls){free(json);free(reply);free(tls);registration_error="STORAGE_ERROR";return false;}
+    device_tls_init(tls);int status=0;
+    bool received=device_tls_cloud(tls)&&device_http_register(tls,json,reply,HTTP_LIMIT+1,&status);
+    device_tls_close(tls);free(tls);memset(json,0,strlen(json));free(json);
+    bool ok=false;
+    if(received&&status==201){
+        cJSON *o=device_json_parse(reply);
+        cJSON *data=o?cJSON_GetObjectItem(o,"data"):NULL;
+        const char *id=device_json_string(data,"deviceId"),*token=device_json_string(data,"deviceToken");
+        if(id&&token&&device_runtime_register(id,token)){ok=true;registration_error=NULL;}
+        else registration_error="STORAGE_ERROR";
+        cJSON_Delete(o);
+    }else registration_error=!received?"NETWORK_UNREACHABLE":status==410?"SESSION_EXPIRED":
+         status==403?"INVALID_DEVICE_PROOF":status==409?"RESOURCE_CONFLICT":"PROVISIONING_FAILED";
+    memset(reply,0,HTTP_LIMIT+1);free(reply);return ok;
+}
+static void retry_cloud(bool increase)
+{
+    cloud_close();
+    if(increase){cloud_wait=cloud_wait<1000?1000:cloud_wait>=15000?30000:cloud_wait*2;}
+    else cloud_wait=1000;
+    cloud_wait+=jitter(250);
+}
+static bool open_cloud(const device_binding_t *b)
+{
+    cloud=calloc(1,sizeof *cloud);if(!cloud){retry_cloud(true);return false;}
+    device_tls_init(cloud);int status=0;
+    if(!device_tls_cloud(cloud)||!device_ws_upgrade(cloud,b->device_id,b->device_token,&status)){
+        if(status==401){device_runtime_revoke();printf("Cloud credential revoked; physical reset required\r\n");}
+        retry_cloud(true);return false;
+    }
+    device_tls_timeout(cloud,200);
+    if(!device_send_hello(cloud,b->device_id)){retry_cloud(true);return false;}
+    cloud_open=true;cloud_wait=1000;
+    heartbeat_at=report_at=device_now_ms();
+    soil_control_t s;device_runtime_snapshot(&s);last_running=s.running;last_healthy=s.healthy;last_config=s.config.version;
+    return true;
+}
+static bool cloud_step(const device_binding_t *b,char *rx)
+{
+    int n=device_ws_read(cloud,rx,HTTP_LIMIT+1);bool reboot=false;
+    if(n<0||(n>0&&!device_cloud_message(cloud,b->device_id,rx,&reboot)))return false;
+    if(reboot){device_runtime_stop();delay_ms(100);system_restart();return false;}
+    if(!device_clock_fresh()&&elapsed(heartbeat_at,12000U))return false;
+    if(elapsed(heartbeat_at,15000U)){
+        heartbeat_at=device_now_ms();if(!device_send_message(cloud,"HEARTBEAT",b->device_id,cJSON_CreateObject()))return false;
+    }
+    soil_control_t s;device_runtime_snapshot(&s);
+    if(s.running!=last_running||s.healthy!=last_healthy||s.config.version!=last_config||elapsed(report_at,s.config.report_seconds*1000U)){
+        last_running=s.running;last_healthy=s.healthy;last_config=s.config.version;report_at=device_now_ms();
+        if(!device_send_state(cloud,b->device_id))return false;
+    }
+    return true;
+}
+static bool serve_local(bool *reconfigure)
+{
+    if(!listener_open)return false;
+    mbedtls_net_context accepted;mbedtls_net_init(&accepted);size_t peer_len=0;
+    if(mbedtls_net_accept(&listener,&accepted,NULL,0,&peer_len)!=0){mbedtls_net_free(&accepted);return false;}
+    /* Only one TLS context at a time on this memory-limited MCU. */
+    if(cloud_open)retry_cloud(false);
+    (void)mbedtls_net_set_block(&accepted);
+    device_tls_t *tls=calloc(1,sizeof *tls);
+    if(tls){
+        device_tls_init(tls);
+        if(device_tls_local(tls,&accepted))device_local_handle(tls,ap_mode,registration_error,reconfigure);
+        device_tls_close(tls);free(tls);
+    }
+    mbedtls_net_free(&accepted);return true;
+}
+static void network_task(void *arg)
+{
+    (void)arg;
+    device_binding_t *b=malloc(sizeof *b);char *rx=malloc(HTTP_LIMIT+1);
+    if(!b||!rx||!provision_ready()||!device_protocol_init()||!device_runtime_binding(b)||b->revoked){
+        free(b);free(rx);wifi_set_opmode_current(NULL_MODE);printf("NETWORK CONFIG INVALID OR REVOKED\r\n");vTaskDelete(NULL);return;
+    }
+    wifi_station_set_auto_connect(false);
+    if(b->device_id[0]){
+        wifi_set_opmode_current(STATION_MODE);ap_mode=false;
+    }else if(!configure_ap()){
+        wifi_set_opmode_current(NULL_MODE);free(b);free(rx);vTaskDelete(NULL);return;
+    }
+    configure_station(b);
+    last_register=device_now_ms()-5000U;cloud_retry=device_now_ms()-1000U;cloud_wait=1000;
+    uint32_t mdns_attempt=device_now_ms()-5000U;
+    for(;;){
+        if(!device_runtime_binding(b)||b->revoked){
+            cloud_close();listener_close();device_mdns_stop();wifi_set_opmode_current(NULL_MODE);delay_ms(1000);continue;
+        }
+        bool bound=b->device_id[0]!=0;
+        if(ap_mode&&elapsed(ap_started,AP_TTL_MS)){
+            listener_close();device_local_reset_session();wifi_set_opmode_current(NULL_MODE);ap_mode=false;
+            printf("Provisioning window expired; reboot to retry\r\n");
+            for(;;)delay_ms(1000);
+        }
+        STATION_STATUS st=wifi_station_get_connect_status();
+        bool online=st==STATION_GOT_IP;
+        if(!online){
+            if(cloud_open)retry_cloud(true);
+            device_mdns_stop();
+            if(!ap_mode)listener_close();
+            if(b->ssid[0]&&elapsed(sta_attempt,st==STATION_CONNECTING?30000U:10000U))configure_station(b);
+        }
+        if(ap_mode||(bound&&online)){
+            (void)listener_start();bool reconfigure=false;
+            if(serve_local(&reconfigure)&&reconfigure){
+                if(device_runtime_binding(b)){
+                    registration_error=NULL;configure_station(b);last_register=device_now_ms()-5000U;
+                    delay_ms(100);continue;
+                }
+            }
+        }
+        if(online&&!bound&&b->session_id[0]&&elapsed(last_register,5000U)){
+            last_register=device_now_ms();
+            if(register_cloud(b)){
+                listener_close();device_local_reset_session();
+                wifi_set_opmode_current(STATION_MODE);ap_mode=false;
+                cloud_retry=device_now_ms()-1000U;
+                printf("Device registration complete\r\n");
+            }
+        }else if(online&&bound&&!ap_mode){
+            struct ip_info info;
+            if(elapsed(mdns_attempt,5000U)){mdns_attempt=device_now_ms();if(wifi_get_ip_info(STATION_IF,&info))device_mdns_start(info.ip.addr);}
+            device_mdns_poll();
+            if(!cloud_open&&elapsed(cloud_retry,cloud_wait))open_cloud(b);
+            if(cloud_open&&!cloud_step(b,rx))retry_cloud(true);
+        }
+        delay_ms(100);
+    }
+}
+bool device_network_start(void)
+{
+    if(!provision_ready()){wifi_station_disconnect();wifi_set_opmode_current(NULL_MODE);return false;}
+    if(xTaskCreate(network_task,"soil_net",2048,NULL,1,NULL)==pdPASS)return true;
+    wifi_set_opmode_current(NULL_MODE);return false;
+}
+#endif

@@ -1,0 +1,328 @@
+import SwiftUI
+import SmartHomeCore
+import Charts
+
+struct DeviceStudioView: View {
+    let model: HomeStudioModel
+    let deviceID: String
+    let palette: HomePalette
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @ScaledMetric(relativeTo: .body) private var chartHeight = 175.0
+    @State private var waterSeconds = 5
+    @State private var confirmingWater = false
+    @State private var confirmedSeconds = 5
+    @State private var editor: EditKind?
+    @State private var historyHours = 24
+    @State private var history: [HistoryPoint] = []
+    @State private var historyPhase: HistoryPhase = .loading
+    @State private var historyRetry = 0
+
+    private enum HistoryPhase { case loading, ready, failed }
+    private enum EditKind: String, Identifiable {
+        case automation, calibration
+        var id: Self { self }
+    }
+    var body: some View {
+        ScrollView {
+            if let card = model.card(deviceID) {
+                VStack(alignment: .leading, spacing: 16) {
+                    header(card)
+                    if card.device.supports("soilMoisture") { moisture(card) }
+                    if dynamicType.isAccessibilitySize {
+                        controlStack(card)
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .top, spacing: 12) {
+                                if card.device.supports("pump", writable: true) { watering(card).frame(minWidth: 235, maxWidth: .infinity) }
+                                if card.device.supports("autoMode") || card.device.supports("moistureThreshold") { automation(card).frame(minWidth: 235, maxWidth: .infinity) }
+                            }
+                            controlStack(card)
+                        }
+                    }
+                    if card.device.supports("soilMoisture") { historyPanel; calibration(card) }
+                    diagnostics(card)
+                }
+                .padding(16)
+                .frame(maxWidth: 900, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            } else {
+                ContentUnavailableView("设备不可用", systemImage: "wifi.slash", description: Text("请返回家庭首页刷新设备列表。"))
+            }
+        }
+        .background(palette.background)
+        .navigationTitle("设备详情")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable {
+            await model.reconcileConfig(deviceID: deviceID)
+            historyRetry += 1
+        }
+        .task(id: "\(deviceID)-\(historyHours)-\(historyRetry)") { await loadHistory() }
+        .confirmationDialog("开始浇水？", isPresented: $confirmingWater, titleVisibility: .visible) {
+            Button("浇水 \(confirmedSeconds) 秒") {
+                Task { await model.water(deviceID: deviceID, enabled: true, duration: confirmedSeconds) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("仅发送一次限时指令，以设备上报的状态为准。")
+        }
+        .sheet(item: $editor) { kind in
+            if let card = model.card(deviceID), let config = card.config {
+                DeviceConfigEditor(model: model, deviceID: deviceID, config: config, calibration: kind == .calibration,
+                                   allowAuto: card.device.supports("autoMode", writable: true),
+                                   allowThreshold: card.device.supports("moistureThreshold", writable: true),
+                                   allowDuration: card.device.supports("pump", writable: true))
+                    .presentationDetents([.large])
+            }
+        }
+    }
+
+    private func controlStack(_ card: HomeDeviceCard) -> some View {
+        VStack(spacing: 12) {
+            if card.device.supports("pump", writable: true) { watering(card) }
+            if card.device.supports("autoMode") || card.device.supports("moistureThreshold") { automation(card) }
+        }
+    }
+    private func header(_ card: HomeDeviceCard) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if model.isDemo {
+                Label("演示模式 · 不控制真实设备", systemImage: "info.circle")
+                    .font(.caption).foregroundStyle(palette.secondary)
+            }
+            Text(card.device.name).font(.largeTitle.bold()).foregroundStyle(palette.primary)
+                .accessibilityAddTraits(.isHeader)
+            Label(statusText(card.status), systemImage: statusIcon(card.status))
+                .font(.subheadline.weight(.medium)).foregroundStyle(statusColor(card.status))
+            if let reading = card.reading {
+                Text("数据来源：\(routeText(reading.route)) · \(reading.observedAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption).foregroundStyle(palette.secondary)
+            }
+        }
+    }
+    private func moisture(_ card: HomeDeviceCard) -> some View {
+        panel("土壤湿度") {
+            Text(card.reading?.state.moisture.map { ($0 / 100).formatted(.percent.precision(.fractionLength(0...1))) } ?? "—")
+                .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                .monospacedDigit().foregroundStyle(palette.primary)
+                .accessibilityLabel("土壤湿度")
+                .accessibilityValue(card.reading?.state.moisture.map { "\($0.formatted())%" } ?? "未知")
+            Text(card.reading?.isLive == true ? "当前读数" : "非实时数据，请刷新确认")
+                .font(.subheadline).foregroundStyle(palette.secondary)
+            CareRangeView(moisture: card.reading?.state.moisture,
+                          threshold: card.appliedConfig?.moistureThreshold,
+                          stopThreshold: card.appliedConfig?.stopThreshold, palette: palette)
+            if let raw = card.reading?.state.properties["soilRaw"]?.double {
+                Text("原始 ADC：\(raw.formatted(.number.precision(.fractionLength(0))))")
+                    .font(.caption).foregroundStyle(palette.secondary)
+            }
+        }
+    }
+    private func watering(_ card: HomeDeviceCard) -> some View {
+        let maximum = max(1, min(30, card.appliedConfig?.maxPumpDurationSeconds ?? 1))
+        let seconds = min(maximum, max(1, waterSeconds))
+        return panel("手动浇水") {
+            Label(card.pumpStatusText, systemImage: card.reading?.isLive == true && card.reading?.state.pumpEnabled == true ? "drop.fill" : "drop")
+                .font(.headline).foregroundStyle(palette.primary)
+            if card.reading?.isLive != true { Text("当前水泵状态无法确认，请刷新。").font(.caption).foregroundStyle(palette.warning) }
+            if card.reading?.state.pumpEnabled != true {
+                Stepper("浇水时长：\(seconds) 秒", value: Binding(get: { seconds }, set: { waterSeconds = $0 }), in: 1...maximum)
+                    .frame(minHeight: 44)
+                    .disabled(card.appliedConfig == nil || model.isBusy(deviceID))
+            }
+            if card.canStop {
+                Button(role: .destructive) {
+                    Task { await model.water(deviceID: deviceID, enabled: false) }
+                } label: {
+                    Label("停止浇水", systemImage: "stop.circle").frame(maxWidth: .infinity, minHeight: 44)
+                }.buttonStyle(.bordered).tint(palette.danger)
+                    .disabled(model.isBusy(deviceID) || model.refreshing)
+            } else {
+                Button {
+                    confirmedSeconds = seconds; confirmingWater = true
+                } label: {
+                    Label("开始浇水", systemImage: "drop").frame(maxWidth: .infinity, minHeight: 44)
+                }.buttonStyle(.borderedProminent).tint(palette.accent)
+                    .disabled(!model.startAllowed(deviceID) || model.refreshing)
+            }
+            if let feedback = model.feedback[deviceID] {
+                Label(actionText(feedback), systemImage: feedback == .confirmed ? "checkmark.circle" : "info.circle")
+                    .font(.caption).foregroundStyle(palette.secondary)
+            }
+            if card.reading?.state.safetyLocked == true {
+                Label("设备安全保护中", systemImage: "lock.shield").font(.caption).foregroundStyle(palette.warning)
+            }
+            Text("限时运行由设备执行；App 不负责硬件安全停止。").font(.caption).foregroundStyle(palette.secondary)
+        }
+    }
+    private func automation(_ card: HomeDeviceCard) -> some View {
+        panel("自动养护") {
+            if let config = card.appliedConfig {
+                Label((card.reading?.isLive == true ? "" : "上次记录：") + (config.autoMode ? "自动养护已开启" : "自动养护已关闭"), systemImage: config.autoMode ? "checkmark.circle" : "hand.raised")
+                    .font(.headline).foregroundStyle(palette.primary)
+                if card.device.supports("moistureThreshold") {
+                    Text("启动 ≤ \(config.moistureThreshold.formatted())% · 停止 ≥ \(config.stopThreshold.formatted())%")
+                        .font(.subheadline).foregroundStyle(palette.secondary)
+                }
+            } else {
+                Label("设备应用配置尚未确认", systemImage: "clock").foregroundStyle(palette.warning)
+                if let config = card.config {
+                    Text("目标配置 v\(config.version)，设备 v\(card.reading?.state.configVersion ?? 0)")
+                        .font(.caption).foregroundStyle(palette.secondary)
+                }
+            }
+            if card.device.supports("autoMode", writable: true) || card.device.supports("moistureThreshold", writable: true) {
+                Button("编辑养护设置") { editor = .automation }
+                    .buttonStyle(.bordered).frame(minHeight: 44)
+                    .disabled(!model.canEditConfig(deviceID) || model.refreshing)
+            }
+            if let feedback = model.configFeedback[deviceID] {
+                Text(configText(feedback)).font(.caption).foregroundStyle(feedback == .applied ? palette.accent : palette.warning)
+                if feedback == .pending || feedback == .uncertain {
+                    Button("重新查询应用状态") { Task { await model.reconcileConfig(deviceID: deviceID) } }
+                        .frame(minHeight: 44)
+                }
+            }
+            if !model.isDemo { Text("配置修改需要远端服务，离线局域网暂不支持。").font(.caption).foregroundStyle(palette.secondary) }
+        }
+    }
+    private var historyPanel: some View {
+        panel("湿度历史") {
+            if dynamicType.isAccessibilitySize {
+                Picker("历史范围", selection: $historyHours) {
+                    Text("24 小时").tag(24)
+                    Text("7 天").tag(168)
+                }.pickerStyle(.inline)
+            } else {
+                Picker("历史范围", selection: $historyHours) {
+                    Text("24 小时").tag(24)
+                    Text("7 天").tag(168)
+                }.pickerStyle(.segmented).frame(minHeight: 44)
+            }
+            if model.isDemo { Text("演示样本 · 非真实测量").font(.caption).foregroundStyle(palette.secondary) }
+            switch historyPhase {
+            case .loading: ProgressView("加载历史").frame(maxWidth: .infinity, minHeight: 140)
+            case .failed:
+                Text("历史加载失败").foregroundStyle(palette.warning)
+                Button("重试") { historyRetry += 1 }.frame(minHeight: 44)
+            case .ready:
+                if history.isEmpty {
+                    Text("暂无湿度记录").foregroundStyle(palette.secondary).frame(maxWidth: .infinity, minHeight: 100)
+                } else {
+                    Chart(history) { point in
+                        LineMark(x: .value("时间", point.recordedAt), y: .value("湿度", point.value))
+                            .foregroundStyle(palette.accent)
+                        PointMark(x: .value("时间", point.recordedAt), y: .value("湿度", point.value))
+                            .foregroundStyle(palette.accent).symbolSize(10)
+                    }
+                    .chartYScale(domain: 0.0...100.0)
+                    .chartYAxis { AxisMarks(values: [0.0, 25.0, 50.0, 75.0, 100.0]) { AxisGridLine(); AxisValueLabel() } }
+                    .frame(height: min(chartHeight, 360))
+                    .accessibilityLabel("湿度百分比历史")
+                    .accessibilityHint("下方可展开最近数值记录")
+                    if let latest = history.last {
+                        Text("最新 \(latest.value.formatted(.number.precision(.fractionLength(0...1))))% · \(history.count) 条记录")
+                            .font(.caption).foregroundStyle(palette.secondary)
+                    }
+                    DisclosureGroup("查看数值记录") {
+                        ForEach(history.suffix(12).reversed()) { point in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\(point.value.formatted(.number.precision(.fractionLength(0...1))))%").font(.body.monospacedDigit())
+                                Text(point.recordedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(palette.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+                                .accessibilityElement(children: .combine)
+                        }
+                        Text("最近最多 12 条；图表显示当前范围记录。").font(.caption).foregroundStyle(palette.secondary)
+                    }
+                }
+            }
+        }
+    }
+    private func calibration(_ card: HomeDeviceCard) -> some View {
+        panel("传感器校准") {
+            Label(card.appliedConfig?.calibrated == true ? "已校准" : "未确认校准", systemImage: "slider.horizontal.3")
+                .foregroundStyle(palette.primary)
+            if let c = card.appliedConfig, let dry = c.dryRaw, let wet = c.wetRaw {
+                Text("干燥 ADC \(dry) · 湿润 ADC \(wet)").font(.subheadline).foregroundStyle(palette.secondary)
+            }
+            Button("编辑校准参数") { editor = .calibration }.buttonStyle(.bordered).frame(minHeight: 44)
+                .disabled(!model.canEditConfig(deviceID) || model.refreshing)
+            Text("仅使用实测校准值；未校准时不能开启自动养护。").font(.caption).foregroundStyle(palette.secondary)
+        }
+    }
+    private func diagnostics(_ card: HomeDeviceCard) -> some View {
+        panel("设备信息") {
+            row("型号", card.device.model)
+            row("固件版本", card.device.firmwareVersion)
+            row("协议版本", String(card.device.protocolVersion))
+            row("Wi-Fi 信号", card.reading?.state.wifiRssi.map { "\($0) dBm" } ?? "未知")
+            row("设备配置版本", card.reading.map { String($0.state.configVersion) } ?? "未知")
+            row("运行时间", card.reading.map { "\($0.state.uptimeSeconds) 秒" } ?? "未知")
+            if let error = card.reading?.state.errorCode { row("异常代码", error) }
+            Button("刷新设备状态") { Task { await model.reconcileConfig(deviceID: deviceID) } }
+                .frame(minHeight: 44).disabled(model.refreshing)
+        }
+    }
+    private func row(_ name: String, _ value: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { Text(name).foregroundStyle(palette.secondary); Spacer(minLength: 8); Text(value).foregroundStyle(palette.primary) }
+            VStack(alignment: .leading, spacing: 3) { Text(name).foregroundStyle(palette.secondary); Text(value).foregroundStyle(palette.primary) }
+        }.font(.subheadline).accessibilityElement(children: .combine)
+    }
+    private func panel<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.headline).foregroundStyle(palette.primary).accessibilityAddTraits(.isHeader)
+            content()
+        }.padding(16).frame(maxWidth: .infinity, alignment: .leading).modifier(HomeCardSurface(palette: palette))
+    }
+    private func loadHistory() async {
+        historyPhase = .loading; history = []
+        guard model.card(deviceID)?.device.supports("soilMoisture") == true else { historyPhase = .ready; return }
+        do {
+            let result = try await model.moistureHistory(deviceID: deviceID, hours: historyHours)
+            try Task.checkCancellation()
+            history = result; historyPhase = .ready
+        } catch {
+            if !Task.isCancelled { historyPhase = .failed }
+        }
+    }
+    private func statusText(_ status: HomeDeviceStatus) -> String {
+        switch status {
+        case .unknown: return "状态未知"
+        case .stale: return "数据未更新"
+        case .offline: return "离线"
+        case .error: return "设备或传感器异常"
+        case .watering: return "水泵运行中"
+        case .locked: return "安全保护中"
+        case .dry: return "湿度偏低"
+        case .online: return "在线"
+        }
+    }
+    private func statusIcon(_ status: HomeDeviceStatus) -> String {
+        switch status {
+        case .unknown: return "questionmark.circle"
+        case .stale: return "clock"
+        case .offline: return "wifi.slash"
+        case .error: return "exclamationmark.triangle"
+        case .watering: return "drop.fill"
+        case .locked: return "lock.shield"
+        case .dry: return "exclamationmark.circle"
+        case .online: return "checkmark.circle"
+        }
+    }
+    private func statusColor(_ status: HomeDeviceStatus) -> Color {
+        switch status {
+        case .error: return palette.danger
+        case .dry, .stale, .locked: return palette.warning
+        case .watering, .online: return palette.accent
+        case .offline, .unknown: return palette.secondary
+        }
+    }
+    private func routeText(_ route: DeviceRoute) -> String {
+        switch route { case .local: return "局域网"; case .remote: return "远端"; case .cached: return "缓存"; case .mock: return "演示" }
+    }
+    private func actionText(_ value: HomeActionFeedback) -> String {
+        switch value { case .sending: return "正在发送"; case .accepted: return "已接收，等待设备确认"; case .confirmed: return "设备已确认指令，请以上报状态为准"; case .rejected: return "指令未执行"; case .uncertain: return "执行结果未知，请刷新状态，勿重复启动" }
+    }
+    private func configText(_ value: ConfigSaveResult) -> String {
+        switch value { case .applied: return "设备已应用配置"; case .pending: return "等待设备应用配置"; case .conflict: return "配置版本已变化，请重新编辑"; case .rejected: return "配置未确认成功"; case .uncertain: return "保存结果未知，请查询状态"; case .unavailable: return "当前无法保存" }
+    }
+}

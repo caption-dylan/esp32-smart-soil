@@ -4,11 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -95,11 +92,8 @@ func TestProvisionAndDeviceLifecycle(t *testing.T){
 	a:=fixture(t);token:=str(a.login("owner"),"accessToken");other:=str(a.login("other"),"accessToken")
 	h:=str(a.call("POST",prefix+"/homes",token,map[string]string{"name":"Home"},201),"id")
 	rid:=str(a.call("POST",prefix+"/homes/"+h+"/rooms",token,map[string]string{"name":"Balcony"},201),"id")
-	var deviceKey [32]byte; if _,e:=rand.Read(deviceKey[:]);e!=nil{t.Fatal(e)}
-	deviceSecret:=hex.EncodeToString(deviceKey[:])
-	var ownershipBytes [32]byte; if _,e:=rand.Read(ownershipBytes[:]);e!=nil{t.Fatal(e)}
-	ownership:=hex.EncodeToString(ownershipBytes[:])
-	a.s.mu.Lock();a.s.enrollment["soil-01"]=model.Enrollment{HardwareID:"soil-01",DeviceSecret:deviceSecret,OwnershipHash:digest(ownership)};a.s.mu.Unlock()
+	pk,priv:=keys(t);ownership:=secret()
+	a.s.mu.Lock();a.s.enrollment["soil-01"]=model.Enrollment{HardwareID:"soil-01",PublicKey:pk,OwnershipHash:digest(ownership)};a.s.mu.Unlock()
 	prov:=prefix+"/provisioning/sessions"
 	a.call("POST",prov,token,map[string]any{"homeId":h,"hardwareId":"soil-01","ownershipProof":"bad"},403)
 	body:=map[string]any{"homeId":h,"roomId":rid,"hardwareId":"soil-01","ownershipProof":ownership}
@@ -108,11 +102,9 @@ func TestProvisionAndDeviceLifecycle(t *testing.T){
 	a.call("DELETE",prov+"/"+sid,token,nil,200)
 	p=a.call("POST",prov,token,body,201);sid=str(p,"sessionId")
 	p=a.call("POST",prov+"/"+sid+"/retry",token,nil,200);claim:=str(p,"claimToken")
-	reg:=map[string]any{"hardwareId":"soil-01","model":"Smart Soil","type":"SMART_IRRIGATION","firmwareVersion":"1.0.0","protocolVersion":1,"sessionId":sid,"claimToken":claim,"registrationProof":"bad","capabilities":[]model.Capability{{Key:"pump",Type:"Boolean",Writable:true},{Key:"autoMode",Type:"Boolean",Writable:true},{Key:"moistureThreshold",Type:"Percentage",Writable:true}}}
+	reg:=map[string]any{"hardwareId":"soil-01","model":"Smart Soil","type":"SMART_IRRIGATION","firmwareVersion":"1.0.0","protocolVersion":1,"sessionId":sid,"claimToken":claim,"devicePublicKey":pk,"registrationProof":"bad","capabilities":[]model.Capability{{Key:"pump",Type:"Boolean",Writable:true},{Key:"autoMode",Type:"Boolean",Writable:true},{Key:"moistureThreshold",Type:"Percentage",Writable:true}}}
 	a.call("POST",prefix+"/devices/register","",reg,403)
-	proofMessage:="smart-home/device/v1\nsoil-01\n"+sid+"\n"+claim
-	mac:=hmac.New(sha256.New,deviceKey[:]);_,_=mac.Write([]byte(proofMessage))
-	reg["registrationProof"]=hex.EncodeToString(mac.Sum(nil))
+	reg["registrationProof"]=sign(priv,"smart-home/device/v1\nsoil-01\n"+sid+"\n"+claim)
 	d:=a.call("POST",prefix+"/devices/register","",reg,201);id:=str(d,"deviceId");base:=prefix+"/devices/"+id
 	a.call("POST",prefix+"/devices/register","",reg,410)
 	a.call("GET",prefix+"/devices",token,nil,200)
@@ -142,7 +134,7 @@ func TestProvisionAndDeviceLifecycle(t *testing.T){
 	write(t,c,message("HEARTBEAT",id,map[string]any{}));readType(t,c,"HEARTBEAT_ACK")
 	v:=a.call("GET",prefix+"/commands/cmd-1",token,nil,200);if v["status"]!="SUCCESS"{t.Fatal(v)}
 	a.call("GET",base+"/commands",token,nil,200)
-	config:=map[string]any{"expectedVersion":1,"commandId":"cfg-1","changes":map[string]any{"dryRaw":712,"wetRaw":294,"moistureHysteresis":1,"autoMode":true}}
+	config:=map[string]any{"expectedVersion":1,"commandId":"cfg-1","changes":map[string]any{"dryRaw":712,"wetRaw":294,"autoMode":true}}
 	a.call("PATCH",base+"/config",token,config,202);readType(t,c,"COMMAND")
 	a.call("PATCH",base+"/config",token,config,202)
 	a.call("PATCH",base+"/config",token,map[string]any{"expectedVersion":1,"commandId":"cfg-2","changes":map[string]any{"autoMode":false}},409)

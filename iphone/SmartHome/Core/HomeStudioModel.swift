@@ -1,0 +1,400 @@
+import Foundation
+import Observation
+
+public struct HomeDeviceCard: Identifiable, Sendable {
+    public let device: Device
+    public var reading: DeviceReading?
+    public var config: DeviceConfig?
+    public var id: String { device.id }
+    public var appliedConfig: DeviceConfig? {
+        guard let reading, let config, reading.state.configVersion == config.version else { return nil }
+        return config
+    }
+    public var status: HomeDeviceStatus {
+        guard let reading else { return .unknown }
+        if reading.route == .cached { return .stale }
+        if !reading.state.online { return .offline }
+        if !reading.isLive { return .stale }
+        if reading.state.errorCode != nil || reading.state.properties["sensorHealthy"]?.bool == false { return .error }
+        if reading.state.pumpEnabled == true { return .watering }
+        if reading.state.safetyLocked == true { return .locked }
+        if let moisture = reading.state.moisture, let config = appliedConfig, moisture <= config.moistureThreshold { return .dry }
+        return .online
+    }
+    public var pumpStatusText: String {
+        guard reading?.isLive == true, let running = reading?.state.pumpEnabled else { return "水泵状态未知" }
+        return running ? "水泵运行中" : "水泵关闭"
+    }
+    public var accessibilitySummary: String {
+        let statusName: String
+        switch status {
+        case .unknown: statusName = "状态未知"
+        case .stale: statusName = "数据未更新"
+        case .offline: statusName = "离线"
+        case .error: statusName = "设备异常"
+        case .watering: statusName = "水泵运行中"
+        case .locked: statusName = "安全保护中"
+        case .dry: statusName = "湿度偏低"
+        case .online: statusName = "在线"
+        }
+        var parts = [statusName]
+        if device.supports("soilMoisture") {
+            let readingName = reading?.isLive == true ? "土壤湿度" : "上次记录的湿度"
+            parts.append(reading?.state.moisture.map { readingName + " " + $0.formatted(.number.precision(.fractionLength(0...1))) + "%" } ?? "湿度未知")
+            if let config = appliedConfig {
+                parts.append("启动阈值 " + config.moistureThreshold.formatted() + "%，停止阈值 " + config.stopThreshold.formatted() + "%")
+            }
+        }
+        if device.supports("pump") { parts.append(pumpStatusText) }
+        if device.supports("autoMode"), let auto = reading?.state.autoMode {
+            parts.append((reading?.isLive == true ? "" : "上次记录：") + (auto ? "自动养护开启" : "自动养护关闭"))
+        }
+        return parts.joined(separator: "，")
+    }
+    public var canWater: Bool {
+        guard device.supports("pump", writable: true), let reading, reading.isLive,
+              reading.state.errorCode == nil, reading.state.pumpEnabled == false,
+              reading.state.safetyLocked == false, reading.state.properties["sensorHealthy"]?.bool == true,
+              let config = appliedConfig, (1...30).contains(config.maxPumpDurationSeconds) else { return false }
+        return true
+    }
+    public var canStop: Bool {
+        device.supports("pump", writable: true) && reading?.isLive == true && reading?.state.pumpEnabled == true
+    }
+}
+
+public enum HomeDeviceStatus: String, Sendable {
+    case unknown, stale, offline, error, watering, locked, dry, online
+}
+public struct HomeRoomGroup: Identifiable, Sendable {
+    public let id: String
+    public let room: Room?
+    public let cards: [HomeDeviceCard]
+}
+public enum HomeLoadPhase: Equatable, Sendable { case idle, loading, ready, failed }
+public enum ConfigSaveResult: Equatable, Sendable { case applied, pending, conflict, rejected, uncertain, unavailable }
+
+public enum HomeActionFeedback: Equatable, Sendable {
+    case sending, accepted, confirmed, rejected, uncertain
+}
+
+@MainActor @Observable
+public final class HomeStudioModel {
+    private let repository: any HomeRepository
+    public let isDemo: Bool
+    public private(set) var phase: HomeLoadPhase = .idle
+    public private(set) var homes: [Home] = []
+    public private(set) var rooms: [Room] = []
+    public private(set) var cards: [HomeDeviceCard] = []
+    public private(set) var selectedHomeID: String?
+    public private(set) var feedback: [String: HomeActionFeedback] = [:]
+    public private(set) var refreshFailed = false
+    public private(set) var refreshing = false
+    public private(set) var managing = false
+    public private(set) var managementResult: SettingsResult?
+    private var blockedDevices: Set<String> = []
+    public private(set) var configFeedback: [String: ConfigSaveResult] = [:]
+    private var pendingConfigVersions: [String: Int] = [:]
+    private var pendingConfigCommands: [String: String] = [:]
+    private var configBlockedUntil: [String: Date] = [:]
+    private var actionIDs: Set<String> = []
+    private var uncertainUntil: [String: Date] = [:]
+
+    public init(repository: any HomeRepository, isDemo: Bool = false) {
+        self.repository = repository; self.isDemo = isDemo
+    }
+    public var selectedHome: Home? { homes.first { $0.id == selectedHomeID } }
+    public var visibleCards: [HomeDeviceCard] { cards.filter { $0.device.homeId == selectedHomeID } }
+    public var groups: [HomeRoomGroup] {
+        let selectedRooms = rooms.filter { $0.homeId == selectedHomeID }.sorted { ($0.sortOrder, $0.id) < ($1.sortOrder, $1.id) }
+        let sorted = visibleCards.sorted { ($0.device.sortOrder, $0.id) < ($1.device.sortOrder, $1.id) }
+        var result = selectedRooms.map { room in
+            HomeRoomGroup(id: room.id, room: room, cards: sorted.filter { $0.device.roomId == room.id })
+        }.filter { !$0.cards.isEmpty }
+        let known = Set(selectedRooms.map(\.id))
+        let unassigned = sorted.filter { card in card.device.roomId.map { !known.contains($0) } ?? true }
+        if !unassigned.isEmpty { result.append(HomeRoomGroup(id: "__unassigned__", room: nil, cards: unassigned)) }
+        return result
+    }
+    public var onlineCount: Int { visibleCards.filter { $0.reading?.isLive == true }.count }
+    public var attentionCount: Int { visibleCards.filter { [.dry, .error, .offline, .stale, .unknown, .locked].contains($0.status) }.count }
+    public func selectHome(_ id: String) {
+        guard homes.contains(where: { $0.id == id }) else { return }
+        selectedHomeID = id
+    }
+    public func card(_ id: String) -> HomeDeviceCard? { cards.first { $0.id == id } }
+    public func isBusy(_ id: String) -> Bool { managing || blockedDevices.contains(id) || actionIDs.contains(id) }
+    public func startAllowed(_ id: String) -> Bool {
+        guard !isBusy(id), let card = card(id), card.canWater, pendingConfigVersions[id] == nil else { return false }
+        if let until = configBlockedUntil[id], (card.reading?.observedAt ?? .distantPast) < until { return false }
+        if let until = uncertainUntil[id] {
+            // Require a fresh snapshot after the longest command/pump interval.
+            return (card.reading?.observedAt ?? .distantPast) >= until
+        }
+        return true
+    }
+    // Local clock-only invalidation; no network traffic or command is generated.
+    public func expireReadings(now: Date = Date()) {
+        for index in cards.indices {
+            guard let reading = cards[index].reading, reading.route != .cached,
+                  reading.state.online, !(0..<45).contains(now.timeIntervalSince(reading.observedAt)) else { continue }
+            cards[index].reading = DeviceReading(state: reading.state, route: .cached, observedAt: reading.observedAt)
+        }
+    }
+    public func load() async {
+        guard !refreshing, !managing else { return }
+        refreshing = true
+        if phase != .ready { phase = .loading }
+        defer { refreshing = false }
+        do {
+            let snapshot = try await repository.snapshot()
+            try Task.checkCancellation()
+            let old = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var next: [HomeDeviceCard] = []
+            for device in snapshot.devices {
+                try Task.checkCancellation()
+                let reading = try? await repository.reading(deviceID: device.id)
+                let config = try? await repository.config(deviceID: device.id)
+                let prior = old[device.id]
+                let stale = prior?.reading.map { DeviceReading(state: $0.state, route: .cached, observedAt: $0.observedAt) }
+                next.append(HomeDeviceCard(device: device, reading: reading ?? stale, config: config ?? prior?.config))
+            }
+            try Task.checkCancellation()
+            homes = snapshot.homes; rooms = snapshot.rooms; cards = next
+            for card in next {
+                if let version = pendingConfigVersions[card.id], card.reading?.isLive == true,
+                   card.appliedConfig?.version == version {
+                    pendingConfigVersions.removeValue(forKey: card.id)
+                    pendingConfigCommands.removeValue(forKey: card.id)
+                    configFeedback[card.id] = .applied
+                }
+            }
+            blockedDevices.formIntersection(Set(next.map(\.id)))
+            if !homes.contains(where: { $0.id == selectedHomeID }) { selectedHomeID = homes.first?.id }
+            refreshFailed = false; phase = .ready
+        } catch is CancellationError {
+            if phase == .loading { phase = .idle }
+        } catch {
+            if phase == .ready {
+                refreshFailed = true
+                for index in cards.indices {
+                    if let old = cards[index].reading {
+                        cards[index].reading = DeviceReading(state: old.state, route: .cached, observedAt: old.observedAt)
+                    }
+                }
+            } else { phase = .failed }
+        }
+    }
+    public func createDemoHome(name: String) async {
+        guard isDemo else { return }
+        await createHome(name: name)
+    }
+    public func createHome(name: String) async {
+        guard !refreshing, !managing, actionIDs.isEmpty, SetupInput.validName(name) else { return }
+        managing = true; managementResult = nil
+        var createdID: String?
+        do {
+            let home = try await repository.createHome(name: name.trimmingCharacters(in: .whitespacesAndNewlines))
+            createdID = home.id
+            managementResult = .saved
+        } catch SmartHomeError.rejected(let status, _) where (400..<500).contains(status) {
+            managementResult = status == 409 ? .conflict : .invalid
+        } catch { managementResult = .uncertain }
+        managing = false
+        await load()
+        if let createdID { selectHome(createdID) }
+    }
+    public func water(deviceID: String, enabled: Bool, duration: Int = 5) async {
+        guard !refreshing, let card = card(deviceID),
+              (enabled ? startAllowed(deviceID) : (card.canStop && !isBusy(deviceID))) else { return }
+        if enabled {
+            guard let config = card.appliedConfig, duration >= 1, duration <= min(30, config.maxPumpDurationSeconds) else { return }
+        }
+        actionIDs.insert(deviceID); feedback[deviceID] = .sending
+        defer { actionIDs.remove(deviceID) }
+        let id = UUID().uuidString
+        var params: [String: JSONValue] = ["enabled": .bool(enabled)]
+        if enabled { params["durationSeconds"] = .number(Double(duration)) }
+        do {
+            let receipt = try await repository.command(deviceID: deviceID, commandID: id, action: "SET_PUMP", params: params)
+            switch receipt.status {
+            case "SUCCESS": feedback[deviceID] = .confirmed
+            case "FAILED": feedback[deviceID] = .rejected
+            case "TIMEOUT":
+                feedback[deviceID] = .uncertain
+                uncertainUntil[deviceID] = Date().addingTimeInterval(90)
+            default:
+                feedback[deviceID] = .accepted
+                uncertainUntil[deviceID] = Date().addingTimeInterval(90)
+            }
+        } catch SmartHomeError.rejected(let status, _) where (400..<500).contains(status) {
+            feedback[deviceID] = .rejected
+        } catch {
+            feedback[deviceID] = .uncertain
+            uncertainUntil[deviceID] = Date().addingTimeInterval(90)
+        }
+        // Never infer physical pump state from the command response or replay the command.
+        await load()
+    }
+
+    public func canEditConfig(_ id: String) -> Bool {
+        guard let card = card(id), card.reading?.isLive == true, card.config != nil,
+              !isBusy(id), pendingConfigVersions[id] == nil else { return false }
+        if let until = configBlockedUntil[id], (card.reading?.observedAt ?? .distantPast) < until { return false }
+        if let until = uncertainUntil[id], (card.reading?.observedAt ?? .distantPast) < until { return false }
+        return card.reading?.route != .cached
+    }
+
+    public func saveConfig(deviceID: String, draft: DeviceConfigDraft) async -> ConfigSaveResult {
+        guard !refreshing, canEditConfig(deviceID), let card = card(deviceID), let config = card.config else { return .unavailable }
+        guard draft.expectedVersion == config.version else { return .conflict }
+        guard draft.valid, let changes = draft.changes(from: config), !changes.isEmpty else { return .rejected }
+        if changes.keys.contains("autoMode") && !card.device.supports("autoMode", writable: true) { return .rejected }
+        if changes.keys.contains("moistureThreshold") && !card.device.supports("moistureThreshold", writable: true) { return .rejected }
+        if (changes.keys.contains("dryRaw") || changes.keys.contains("wetRaw")) && !card.device.supports("soilMoisture") { return .rejected }
+        if changes.keys.contains("maxPumpDurationSeconds") && !card.device.supports("pump", writable: true) { return .rejected }
+        actionIDs.insert(deviceID)
+        defer { actionIDs.remove(deviceID) }
+        let id = UUID().uuidString
+        let result: ConfigSaveResult
+        do {
+            let receipt = try await repository.updateConfig(deviceID: deviceID, expectedVersion: draft.expectedVersion, commandID: id, changes: changes)
+            guard receipt.command.id == id, receipt.command.deviceId == deviceID,
+                  receipt.desiredConfigVersion == draft.expectedVersion + 1 else {
+                configBlockedUntil[deviceID] = Date().addingTimeInterval(90)
+                configFeedback[deviceID] = .uncertain
+                await load()
+                return .uncertain
+            }
+            switch receipt.command.status {
+            case "FAILED":
+                result = .rejected
+            case "TIMEOUT":
+                configBlockedUntil[deviceID] = Date().addingTimeInterval(90)
+                result = .uncertain
+            default:
+                pendingConfigVersions[deviceID] = receipt.desiredConfigVersion
+                pendingConfigCommands[deviceID] = id
+                result = .pending
+            }
+        } catch SmartHomeError.rejected(let status, _) where status == 409 {
+            result = .conflict
+        } catch SmartHomeError.rejected(let status, _) where (400..<500).contains(status) {
+            result = .rejected
+        } catch {
+            configBlockedUntil[deviceID] = Date().addingTimeInterval(90)
+            result = .uncertain
+        }
+        configFeedback[deviceID] = result
+        await load()
+        return configFeedback[deviceID] ?? result
+    }
+
+    // Explicit recovery of a pending version after a fresh server snapshot. No write is retried.
+    public func reconcileConfig(deviceID: String) async {
+        await load()
+        guard let expected = pendingConfigVersions[deviceID], let card = card(deviceID),
+              card.reading?.isLive == true, let desired = card.config,
+              desired.version >= expected else { return }
+        if card.appliedConfig?.version == desired.version {
+            pendingConfigVersions.removeValue(forKey: deviceID)
+            pendingConfigCommands.removeValue(forKey: deviceID)
+            configFeedback[deviceID] = desired.version == expected ? .applied : .conflict
+        } else if let id = pendingConfigCommands[deviceID],
+                  let receipt = try? await repository.commandStatus(deviceID: deviceID, commandID: id, route: isDemo ? .mock : .remote),
+                  pendingConfigCommands[deviceID] == id {
+            if receipt.status == "FAILED" || receipt.status == "TIMEOUT" {
+                pendingConfigVersions.removeValue(forKey: deviceID)
+                pendingConfigCommands.removeValue(forKey: deviceID)
+                configBlockedUntil[deviceID] = Date().addingTimeInterval(90)
+                configFeedback[deviceID] = receipt.status == "FAILED" ? .rejected : .uncertain
+            }
+        }
+    }
+
+    public func moistureHistory(deviceID: String, hours: Int, now: Date = Date()) async throws -> [HistoryPoint] {
+        guard [24, 168].contains(hours), card(deviceID)?.device.supports("soilMoisture") == true else { throw SmartHomeError.invalidInput }
+        let start = now.addingTimeInterval(-Double(hours) * 3600)
+        var cursor: String?
+        var seen = Set<String>()
+        var points: [String: HistoryPoint] = [:]
+        // Bound requests and memory. The server's history endpoint is paginated.
+        for _ in 0..<64 {
+            try Task.checkCancellation()
+            let page = try await repository.history(deviceID: deviceID, start: start, end: now, cursor: cursor)
+            for point in page.items where point.deviceId == deviceID && point.metric == "soilMoisture" &&
+                (0...100).contains(point.value) && (start...now).contains(point.recordedAt) {
+                points[point.id] = point
+            }
+            guard let next = page.nextCursor, !next.isEmpty else {
+                return points.values.sorted { ($0.recordedAt, $0.id) < ($1.recordedAt, $1.id) }
+            }
+            guard seen.insert(next).inserted else { throw SmartHomeError.invalidResponse }
+            cursor = next
+        }
+        throw SmartHomeError.invalidResponse
+    }
+
+    public func manage(_ mutation: SettingsMutation) async -> SettingsResult {
+        guard phase == .ready, !refreshFailed, !refreshing, !managing, actionIDs.isEmpty,
+              let management = repository as? any ManagementRepository else { return .unavailable }
+        managing = true
+        managementResult = nil
+        var result: SettingsResult = .saved
+        var unbinding: String?
+        func validName(_ text: String) throws -> String {
+            let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard SetupInput.validName(name) else { throw SmartHomeError.invalidInput }
+            return name
+        }
+        do {
+            switch mutation {
+            case .createHome(let name):
+                _ = try await repository.createHome(name: validName(name))
+            case .renameHome(let id, let name):
+                guard homes.contains(where: { $0.id == id }) else { throw SmartHomeError.invalidInput }
+                let value = try await management.renameHome(id: id, name: validName(name))
+                guard value.id == id else { throw SmartHomeError.invalidResponse }
+            case .deleteHome(let id):
+                guard homes.contains(where: { $0.id == id }),
+                      !rooms.contains(where: { $0.homeId == id }),
+                      !cards.contains(where: { $0.device.homeId == id }) else { throw SmartHomeError.rejected(status: 409, code: "RESOURCE_CONFLICT") }
+                try await management.deleteHome(id: id)
+            case .createRoom(let homeID, let name):
+                guard homes.contains(where: { $0.id == homeID }) else { throw SmartHomeError.invalidInput }
+                _ = try await repository.createRoom(homeID: homeID, name: validName(name))
+            case .renameRoom(let id, let name):
+                guard rooms.contains(where: { $0.id == id }) else { throw SmartHomeError.invalidInput }
+                let value = try await management.renameRoom(id: id, name: validName(name))
+                guard value.id == id else { throw SmartHomeError.invalidResponse }
+            case .deleteRoom(let id):
+                guard rooms.contains(where: { $0.id == id }), !cards.contains(where: { $0.device.roomId == id }) else {
+                    throw SmartHomeError.rejected(status: 409, code: "RESOURCE_CONFLICT")
+                }
+                try await management.deleteRoom(id: id)
+            case .editDevice(let id, let name, let roomID):
+                guard let device = card(id)?.device, roomID == nil || rooms.contains(where: { $0.id == roomID && $0.homeId == device.homeId }) else {
+                    throw SmartHomeError.invalidInput
+                }
+                let value = try await management.renameDevice(deviceID: id, name: validName(name), roomID: roomID)
+                guard value.id == id, value.homeId == device.homeId, value.roomId == roomID else { throw SmartHomeError.invalidResponse }
+            case .unbind(let id, let disconnected):
+                guard disconnected, card(id) != nil else { throw SmartHomeError.invalidInput }
+                unbinding = id
+                blockedDevices.insert(id)
+                try await management.unbindDevice(id: id)
+                cards.removeAll { $0.id == id }
+            }
+        } catch SmartHomeError.invalidInput { result = .invalid }
+        catch SmartHomeError.rejected(let status, _) where (400..<500).contains(status) {
+            result = status == 409 ? .conflict : .invalid
+        } catch { result = .uncertain }
+        managing = false
+        await load()
+        if let id = unbinding, result != .uncertain || (!refreshFailed && card(id) == nil) {
+            blockedDevices.remove(id)
+        }
+        managementResult = result
+        return result
+    }
+}

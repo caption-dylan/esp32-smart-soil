@@ -1,0 +1,101 @@
+import XCTest
+import UIKit
+
+final class StudioAcceptanceTests: XCTestCase {
+    private var app: XCUIApplication!
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+        app = XCUIApplication()
+        // Only honored by the Debug simulator build. Never connect real equipment.
+        app.launchEnvironment["SMART_HOME_UI_TEST_DEMO"] = "1"
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "demoMode").firstMatch.waitForExistence(timeout: 20))
+        let dismiss = app.buttons["知道了"].firstMatch
+        if dismiss.exists && dismiss.isHittable { dismiss.tap() }
+    }
+    override func tearDownWithError() throws {
+        app?.terminate()
+    }
+
+    private func capture(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+    private func tap(_ element: XCUIElement, scroll: Bool = true,
+                     file: StaticString = #filePath, line: UInt = #line) {
+        // Wait for actual visible/enabled controls; support offscreen scrollable content.
+        for _ in 0..<10 {
+            if element.waitForExistence(timeout: 1), element.isHittable, element.isEnabled {
+                element.tap()
+                return
+            }
+            if scroll && (!element.exists || !element.isHittable) {
+                let scrollView = app.scrollViews.firstMatch
+                if scrollView.exists && scrollView.isHittable { scrollView.swipeUp() }
+                else { app.swipeUp() }
+            }
+        }
+        XCTFail("Control not reachable: \(element.debugDescription)", file: file, line: line)
+    }
+    private func assertText(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.staticTexts[label].firstMatch.waitForExistence(timeout: 15), label, file: file, line: line)
+    }
+    private func openSettings() {
+        let tab = app.tabBars.buttons["设置"].firstMatch
+        if tab.exists { tap(tab, scroll: false) }
+        else { tap(app.descendants(matching: .any).matching(identifier: "studioSection.settings").firstMatch, scroll: false) }
+    }
+    func testHomeAndDevice() throws {
+        capture("01-home")
+        let card = app.buttons["deviceCard.mock-soil"].firstMatch
+        tap(card)
+        assertText("设备详情")
+        capture("02-device-detail")
+        tap(app.buttons["编辑养护设置"].firstMatch)
+        assertText("养护设置")
+        capture("03-config")
+        tap(app.buttons["取消"].firstMatch, scroll: false)
+        assertText("设备详情")
+    }
+    func testPermissionHelp() throws {
+        tap(app.buttons["使用帮助"].firstMatch, scroll: false)
+        assertText("按需访问")
+        capture("04-permission-help")
+        assertText("演示模式不进行真实网络检查。")
+        XCTAssertFalse(app.buttons["检查局域网访问"].exists)
+        tap(app.buttons["完成"].firstMatch, scroll: false)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "demoMode").firstMatch.waitForExistence(timeout: 10))
+    }
+    func testDemoSetupAndBinding() throws {
+        tap(app.buttons["添加设备"].firstMatch, scroll: false)
+        assertText("识别设备")
+        capture("05-setup-identify")
+        tap(app.buttons["使用演示设备"].firstMatch)
+        tap(app.buttons["连接设备热点"].firstMatch)
+        XCTAssertTrue(app.buttons["setup.network.Guest"].firstMatch.waitForExistence(timeout: 15))
+        capture("06-setup-network")
+        tap(app.buttons["setup.network.Guest"].firstMatch)
+        tap(app.buttons["连接 Wi-Fi"].firstMatch)
+        tap(app.buttons["返回家庭 Wi-Fi"].firstMatch)
+        tap(app.buttons["已返回，检查注册结果"].firstMatch)
+        assertText("设置名称与房间")
+        capture("07-setup-binding")
+        tap(app.buttons["完成绑定"].firstMatch)
+        assertText("设备添加成功")
+        capture("08-setup-success")
+        tap(app.buttons["返回家庭"].firstMatch)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "demoMode").firstMatch.waitForExistence(timeout: 10))
+    }
+    func testSettingsNavigation() throws {
+        openSettings()
+        tap(app.buttons["settings.category.connection"].firstMatch)
+        assertText("连接与诊断")
+        capture("09-settings-connection")
+        let save = app.buttons["保存服务地址"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        XCTAssertFalse(save.isEnabled)
+    }
+}

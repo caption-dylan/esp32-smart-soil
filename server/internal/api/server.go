@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -43,12 +42,6 @@ func secret()string{var b [32]byte;_,e:=rand.Read(b[:]);check(e);return base64.R
 func digest(s string)string{b:=sha256.Sum256([]byte(s));return hex.EncodeToString(b[:])}
 func key(s string)(ed25519.PublicKey,error){b,e:=base64.RawURLEncoding.DecodeString(s);if e!=nil||len(b)!=ed25519.PublicKeySize{return nil,errors.New("invalid Ed25519 public key")};return ed25519.PublicKey(b),nil}
 func verify(pk,msg,sig string)bool{p,e:=key(pk);if e!=nil{return false};b,e:=base64.RawURLEncoding.DecodeString(sig);return e==nil&&ed25519.Verify(p,[]byte(msg),b)}
-func verifyDeviceProof(secretHex,msg,proofHex string)bool{
-	keyBytes,e:=hex.DecodeString(secretHex);if e!=nil||len(keyBytes)!=32{return false}
-	proof,e:=hex.DecodeString(proofHex);if e!=nil||len(proof)!=sha256.Size{return false}
-	mac:=hmac.New(sha256.New,keyBytes);_,_=mac.Write([]byte(msg))
-	return hmac.Equal(proof,mac.Sum(nil))
-}
 func raw(v any)json.RawMessage{b,e:=json.Marshal(v);check(e);return b}
 func decode(r *http.Request,v any){d:=json.NewDecoder(io.LimitReader(r.Body,65537));d.DisallowUnknownFields();if e:=d.Decode(v);e!=nil{invalid("Invalid JSON body")};if d.Decode(new(any))!=io.EOF{invalid("Unexpected trailing data")}}
 func name(s string)string{s=strings.TrimSpace(s);if s==""||len(s)>256{invalid("Invalid name")};return s}
@@ -78,7 +71,7 @@ func New(store *db.Store,enrollmentPath,publicURL string)(*Server,error){
 	if publicURL!=""{u,e:=url.Parse(publicURL);if e!=nil||u.Scheme!="https"||u.Host==""||u.User!=nil||u.RawQuery!=""||u.Fragment!=""||strings.Trim(u.Path,"/")!=""{return nil,errors.New("SMART_HOME_PUBLIC_URL must be an HTTPS origin")}}
 	ctx,cancel:=context.WithCancel(context.Background())
 	s:=&Server{store:store,mux:http.NewServeMux(),enrollment:map[string]model.Enrollment{},publicURL:strings.TrimRight(publicURL,"/"),devices:map[string]*peer{},clients:map[*peer]string{},limits:map[string]rate{},ctx:ctx,cancel:cancel}
-	if enrollmentPath!=""{b,e:=os.ReadFile(enrollmentPath);if e!=nil{cancel();return nil,e};var entries []model.Enrollment;if e=json.Unmarshal(b,&entries);e!=nil{cancel();return nil,e};for _,v:=range entries{secretBytes,se:=hex.DecodeString(v.DeviceSecret);h,he:=hex.DecodeString(v.OwnershipHash);if !validID(v.HardwareID)||se!=nil||len(secretBytes)!=32||he!=nil||len(h)!=32||s.enrollment[v.HardwareID].HardwareID!=""{cancel();return nil,errors.New("invalid or duplicate device enrollment")};s.enrollment[v.HardwareID]=v}}
+	if enrollmentPath!=""{b,e:=os.ReadFile(enrollmentPath);if e!=nil{cancel();return nil,e};var entries []model.Enrollment;if e=json.Unmarshal(b,&entries);e!=nil{cancel();return nil,e};for _,v:=range entries{_,e:=key(v.PublicKey);h,he:=hex.DecodeString(v.OwnershipHash);if !validID(v.HardwareID)||e!=nil||he!=nil||len(h)!=32||s.enrollment[v.HardwareID].HardwareID!=""{cancel();return nil,errors.New("invalid or duplicate device enrollment")};s.enrollment[v.HardwareID]=v}}
 	states,e:=db.List[model.DeviceState](store.DB,"device_states",nil);if e!=nil{cancel();return nil,e}
 	for _,st:=range states{st.Online=false;if e=db.Put(store.DB,"device_states",st.DeviceID,st.DeviceID,st);e!=nil{cancel();return nil,e}}
 	s.routes()

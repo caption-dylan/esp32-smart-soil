@@ -2,130 +2,72 @@
 #include "esp_common.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp8266/eagle_soc.h"
+#include "esp8266/gpio_register.h"
+#include "esp8266/pin_mux_register.h"
 
 #include "config.h"
-#include "adc.h"
-#include "pump.h"
-#include "storage.h"
-#include "irrigation.h"
-#include "wifi_manager.h"
-#include "local_api.h"
-#include "cloud.h"
-#include "button_reset.h"
-#include "espconn.h"
+#include "device_runtime.h"
+#include "device_network.h"
 
-/**
- * 4MB Flash 射频校准扇区
- */
-uint32 user_rf_cal_sector_set(void)
+uint32 user_rf_cal_sector_set(void) { return 1024U - 5U; }
+
+/* Only the running firmware interprets FLASH/GPIO0 as reset; never hold it at boot. */
+static void reset_button_init(void)
 {
-    return 1024U - 5U;
+    GPIO_REG_WRITE(GPIO_ENABLE_W1TC_ADDRESS, 1U);
+    PIN_FUNC_SELECT(PERIPHS_IO_MUX_GPIO0_U, FUNC_GPIO0);
+    PIN_PULLUP_EN(PERIPHS_IO_MUX_GPIO0_U);
 }
 
-/**
- * 土壤湿度采样任务。
- *
- * 传感器数据只进入安全控制器，不在采样任务中直接驱动水泵。
- */
 static void soil_task(void *arg)
 {
     (void)arg;
-    uint16_t raw=0;
-    for(;;){
-        if(soil_adc_read(&raw)){
-            irrigation_update_sensor(raw,1);
-            irrigation_state_t state=irrigation_get_state();
-            printf("soil_raw=%u, moisture=%u%%, request=%s, pump=%s, auto=%s\r\n",
-                (unsigned int)raw,
-                (unsigned int)state.moisture_percent,
-                state.pump_requested?"ON":"OFF",
-                state.pump_running?"ON":"OFF",
-                state.auto_mode?"ON":"OFF");
-        }else{
-            irrigation_update_sensor(0,0);
-            printf("soil ADC error, pump forced OFF\r\n");
+    uint32_t last_sample = device_now_ms() - SOIL_INTERVAL_MS;
+    uint32_t pressed_at = 0;
+    bool pressed = false, armed = false;
+    for (;;) {
+        uint32_t now = device_now_ms();
+        if (armed) device_runtime_stop();
+        device_runtime_tick();
+        if ((uint32_t)(now - last_sample) >= SOIL_INTERVAL_MS) {
+            last_sample = now;
+            device_runtime_sample();
+            if (armed) device_runtime_stop();
+            soil_control_t s;
+            device_runtime_snapshot(&s);
+            printf("soil_raw=%u, moisture=%u%%, request=%s, pump=%s, healthy=%s\r\n",
+                   (unsigned)s.raw, (unsigned)s.moisture,
+                   s.requested ? "ON" : "OFF", s.running ? "ON" : "OFF",
+                   s.healthy ? "YES" : "NO");
         }
-        vTaskDelay(SOIL_INTERVAL_MS/portTICK_RATE_MS);
+        bool down = (GPIO_REG_READ(GPIO_IN_ADDRESS) & 1U) == 0;
+        if (down && !pressed) { pressed = true; pressed_at = now; }
+        if (down && pressed && !armed && (uint32_t)(now - pressed_at) >= 5000U) {
+            device_runtime_stop();
+            armed = true;
+            printf("Physical reset armed; release FLASH button\r\n");
+        }
+        if (!down && pressed) {
+            pressed = false;
+            if (armed) {
+                if (device_runtime_reset()) { printf("Local credentials cleared\r\n"); system_restart(); }
+                else { printf("Storage reset failed; outputs disabled\r\n"); }
+                armed = false;
+            }
+        }
+        vTaskDelay((100U / portTICK_RATE_MS) ? (100U / portTICK_RATE_MS) : 1U);
     }
 }
-
-/**
- * 系统初始化完成后启动网络、配对、本地 API 与云连接。
- */
-static void app_start(void)
-{
-    if(!storage_init()){
-        printf("STORAGE INIT FAILED; networking disabled\r\n");
-        return;
-    }
-    if(!pump_init()){
-        printf("PUMP INIT FAILED; networking disabled\r\n");
-        return;
-    }
-    if(!irrigation_init()){
-        printf("IRRIGATION INIT FAILED; networking disabled\r\n");
-        return;
-    }
-
-
-    if(!wifi_manager_init()){
-        printf("WIFI INIT FAILED\r\n");
-        return;
-    }
-    if(!local_api_start()){
-        printf("LOCAL API INIT FAILED\r\n");
-        return;
-    }
-    if(!cloud_init()){
-        printf("CLOUD INIT FAILED\r\n");
-        return;
-    }
-    if(!button_reset_start()){
-        printf("RESET BUTTON INIT FAILED\r\n");
-    }
-    if(!irrigation_start()){
-        printf("IRRIGATION TASK START FAILED\r\n");
-        return;
-    }
-    if(xTaskCreate(soil_task,"soil_task",2048,NULL,2,NULL)!=pdPASS){
-        printf("SOIL TASK START FAILED\r\n");
-        return;
-    }
-    if(xTaskCreate(cloud_task,"cloud_task",4096,NULL,2,NULL)!=pdPASS){
-        printf("CLOUD TASK START FAILED\r\n");
-        return;
-    }
-
-    app_settings_t *settings=storage_settings();
-    printf("\r\n");
-    printf("BOOT: SMART SOIL STAGE 3B\r\n");
-    printf("DEVICE ID: %s\r\n",settings->device_id);
-    printf("FIRMWARE: %s\r\n",SMART_SOIL_FIRMWARE_VERSION);
-    printf("SOFTAP SSID: %s\r\n",settings->ap_ssid);
-    printf("SOFTAP PASSWORD: %s\r\n",settings->ap_password);
-    if(!settings->paired){
-        printf("ONE-TIME PAIRING CODE: %s\r\n",settings->pairing_code);
-    }
-    printf("LOCAL API: http://192.168.4.1/local/v1\r\n");
-    printf("PUMP OUTPUT ENABLED: %d\r\n",PUMP_ENABLED);
-    printf("AUTO MODE: DISABLED BY DEFAULT\r\n");
-    printf("PHYSICAL RESET: hold FLASH/GPIO0 for 8 seconds\r\n");
-}
-
-/**
- * ESP8266 RTOS SDK 入口。
- */
-static void app_start_task(void *arg)
-{
-    (void)arg;
-    app_start();
-    vTaskDelete(NULL);
-}
-
 void user_init(void)
 {
-    espconn_init();
-    if(xTaskCreate(app_start_task,"app_start",3072,NULL,2,NULL)!=pdPASS){
-        printf("APP START TASK FAILED\\r\\n");
+    if (!device_runtime_init()) { printf("DEVICE INIT FAILED\r\n"); return; }
+    reset_button_init();
+    printf("BOOT: ESP8266 SMART SOIL 3B; pump starts off\r\n");
+    if (xTaskCreate(soil_task, "soil_task", 768, NULL, 3, NULL) != pdPASS) {
+        device_runtime_stop();
+        printf("CONTROL TASK FAILED; networking disabled\r\n");
+        return;
     }
+    if (!device_network_start()) printf("NETWORK DISABLED; local safe control only\r\n");
 }

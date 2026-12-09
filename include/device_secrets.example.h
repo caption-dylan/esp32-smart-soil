@@ -1,15 +1,15 @@
-#ifndef SMART_SOIL_DEVICE_SECRETS_H
-#define SMART_SOIL_DEVICE_SECRETS_H
-
-/*
- * Copy the generated include/device_secrets.h into this project.
- * Generate it with:
- *   cd server
- *   go run ./cmd/enroll -id soil-XXXXXXXX
- *
- * The generated file contains unique per-device secrets. Do not commit it.
- */
-#define SMART_SOIL_DEVICE_SECRET_HEX ""
-#define SMART_SOIL_OWNERSHIP_PROOF ""
-
+#ifndef DEVICE_SECRETS_H
+#define DEVICE_SECRETS_H
+/* Copy using scripts/create-device-header.py. Never commit generated secrets. */
+#define DEVICE_HARDWARE_ID ""
+#define DEVICE_PUBLIC_KEY ""
+#define DEVICE_PRIVATE_SEED ""
+#define DEVICE_OWNERSHIP_PROOF ""
+#define DEVICE_AP_PASSWORD ""
+#define DEVICE_AP_SSID ""
+#define DEVICE_CLOUD_HOST ""
+#define DEVICE_CLOUD_PORT "443"
+#define DEVICE_CLOUD_CERT_SHA256 ""
+#define DEVICE_LOCAL_CERT ""
+#define DEVICE_LOCAL_KEY ""
 #endif
