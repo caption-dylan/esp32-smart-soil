@@ -5,42 +5,48 @@ import SmartHomeCore
 struct SmartHomeApp: App {
     @State private var model: HomeStudioModel
     private let setupFactory: @MainActor () -> any SetupService
-    private let invalidServer: Bool
     private let localAccess: LocalAccessGate
+    private let diagnostics: (any SettingsDiagnostics)?
+    private let activeOrigin: String?
+    private let invalidServer: Bool
 
     init() {
+        let defaults = UserDefaults.standard
+        var value = defaults.bool(forKey: "serverOriginConfigured.v1") ? defaults.string(forKey: "serverOrigin.v1") ?? "" : ""
         #if DEBUG
-        if let value = ProcessInfo.processInfo.environment["SMART_HOME_SERVER_URL"], !value.isEmpty {
-            if let url = URL(string: value), let live = try? LiveEnvironment(server: url) {
-                _model = State(initialValue: HomeStudioModel(repository: live.home, isDemo: false))
-                setupFactory = { live.setup(hotspot: SetupHotspotAdapter()) }
-                localAccess = live.localAccess
-                invalidServer = false
-                return
-            }
+        if !defaults.bool(forKey: "serverOriginConfigured.v1") {
+            value = ProcessInfo.processInfo.environment["SMART_HOME_SERVER_URL"] ?? ""
+        }
+        #endif
+        if !value.isEmpty, let url = ServerConfiguration.origin(value), let live = try? LiveEnvironment(server: url) {
+            _model = State(initialValue: HomeStudioModel(repository: live.home, isDemo: false))
+            setupFactory = { live.setup(hotspot: SetupHotspotAdapter()) }
+            localAccess = live.localAccess
+            diagnostics = LiveSettingsDiagnostics(environment: live)
+            activeOrigin = url.absoluteString
+            invalidServer = false
+        } else {
             let mock = MockRepository(studio: true)
             _model = State(initialValue: HomeStudioModel(repository: mock, isDemo: true))
             setupFactory = { MockSetupService(repository: mock) }
             localAccess = LocalAccessGate()
-            invalidServer = true
-            return
+            diagnostics = nil
+            activeOrigin = nil
+            invalidServer = !value.isEmpty
         }
-        #endif
-        let mock = MockRepository(studio: true)
-        _model = State(initialValue: HomeStudioModel(repository: mock, isDemo: true))
-        setupFactory = { MockSetupService(repository: mock) }
-        localAccess = LocalAccessGate()
-        invalidServer = false
     }
 
     var body: some Scene {
         WindowGroup {
-            if invalidServer {
-                ContentUnavailableView("远端地址无效", systemImage: "exclamationmark.triangle",
-                                       description: Text("请检查调试启动环境中的 HTTPS 服务地址。不会自动切换至真实或演示设备。"))
-            } else {
-                HomeStudioRoot(model: model, setupFactory: setupFactory, localAccess: localAccess)
-            }
+            HomeStudioRoot(model: model, setupFactory: setupFactory, localAccess: localAccess,
+                           diagnostics: diagnostics, activeOrigin: activeOrigin)
+                .safeAreaInset(edge: .top) {
+                    if invalidServer {
+                        Text("已保存的服务地址无效。当前仅演示，请在设置中修正。")
+                            .font(.subheadline).padding(8).frame(maxWidth: .infinity)
+                            .background(.regularMaterial)
+                    }
+                }
         }
     }
 }
