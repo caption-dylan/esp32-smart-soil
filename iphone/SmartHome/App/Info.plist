@@ -13,7 +13,19 @@
     <key>NSLocalNetworkUsageDescription</key><string>用于发现、配置和控制同一局域网中的智能家居设备。</string>
     <key>NSBonjourServices</key><array><string>_smarthome._tcp</string></array>
     <key>NSCameraUsageDescription</key><string>仅用于扫描设备配对二维码或 HTTPS 服务地址二维码，也可以手动输入。</string>
-    <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key><true/>
+        <key>NSExceptionDomains</key>
+        <dict>
+            <!-- iOS 17+: permit custom trust evaluation only at the fixed setup IP.
+                 HTTPClient requires HTTPS/TLS 1.2 and a matching QR leaf pin. -->
+            <key>192.168.4.1</key>
+            <dict>
+                <key>NSExceptionAllowsInsecureHTTPLoads</key><true/>
+            </dict>
+        </dict>
+    </dict>
     <key>UISupportedInterfaceOrientations</key><array>
         <string>UIInterfaceOrientationPortrait</string>
         <string>UIInterfaceOrientationLandscapeLeft</string>

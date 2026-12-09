@@ -2,6 +2,23 @@
 
 iOS/iPadOS 17+. Reuses Home Studio palette and solid card styling. Native sheet/navigation, adaptive step rail when width allows; compact and accessibility Dynamic Type use vertical content. The six approved steps are identify, connect SoftAP, select Wi-Fi, password, register, name/room; completion has a separate success view. No View performs network calls: SetupModel invokes SetupService. MockSetupService and LiveSetupService implement the same interface.
 
+## Local certificate trust (iOS 17+)
+
+The fixed provisioning IP 192.168.4.1 has a scoped ATS exception so the
+app can evaluate the device's self-signed certificate. The shared client
+still rejects non-HTTPS URLs, requires TLS 1.2 or later, refuses redirects,
+and requires the fixed provisioning address to use port 8443 and a leaf pin.
+The TLS challenge must match the origin host and port and the QR's exact
+SHA-256 DER fingerprint before the peer certificate can become the sole
+custom trust anchor. The basic X.509 policy deliberately replaces DNS/IP
+name validation with the out-of-band leaf identity (older device certificates
+have CN=SmartSoil and no IP SAN). No global ATS bypass, trust-all fallback,
+system-wide certificate installation, or private key transfer. Public
+remote service connections retain default system trust. Verify on a physical
+iPhone: matching QR passes, a mismatched pin is rejected, and the public
+service remains normally authenticated. A -1202 can also be caused by a
+wrong QR pin; first use scripts/check-local-https.py with the same QR/header.
+
 ## Run and signing
 
 Default startup is demo mode, with an in-memory MockRepository. Open Add Device and choose Use Demo Device. The sample network Home-2.4G accepts a valid password; wrong-password simulates a device-reported authentication failure. Choose Guest to exercise an open network. No physical network commands in demo.

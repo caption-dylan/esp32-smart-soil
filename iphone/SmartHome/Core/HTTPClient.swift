@@ -7,12 +7,31 @@ public enum TrustPolicy: Sendable, Equatable {
     case leafSHA256(String)
 }
 
+enum PinnedLeafTrust {
+    static func matches(_ der: Data, expected: String) -> Bool {
+        SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined() == expected.lowercased()
+    }
+
+    /// The QR fingerprint is the out-of-band trust anchor, not a CA or hostname.
+    /// Only evaluate an anchor after matching the exact peer leaf.
+    static func evaluate(_ trust: SecTrust, leaf: SecCertificate, expected: String) -> Bool {
+        guard matches(SecCertificateCopyData(leaf) as Data, expected: expected) else { return false }
+        guard SecTrustSetPolicies(trust, SecPolicyCreateBasicX509()) == errSecSuccess,
+              SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+              SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess else { return false }
+        return SecTrustEvaluateWithError(trust, nil)
+    }
+}
+
 final class HTTPSDelegate: NSObject, URLSessionTaskDelegate, URLSessionDelegate, @unchecked Sendable {
     private let policy: TrustPolicy
     private let host: String
-    init(policy: TrustPolicy, host: String) {
+    private let port: Int
+    init(policy: TrustPolicy, host: String, port: Int) {
         self.policy = policy
         self.host = host
+        self.port = port
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
@@ -27,18 +46,21 @@ final class HTTPSDelegate: NSObject, URLSessionTaskDelegate, URLSessionDelegate,
         }
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               challenge.protectionSpace.host.caseInsensitiveCompare(host) == .orderedSame,
+              challenge.protectionSpace.port == port,
               let trust = challenge.protectionSpace.serverTrust,
               let certificates = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
               let leaf = certificates.first else {
             completionHandler(.cancelAuthenticationChallenge, nil); return
         }
-        let actual = SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
-            .map { String(format: "%02x", $0) }.joined()
-        guard actual == expected.lowercased() else {
+        guard PinnedLeafTrust.matches(SecCertificateCopyData(leaf) as Data, expected: expected) else {
             print("Local TLS certificate pin mismatch")
             completionHandler(.cancelAuthenticationChallenge, nil); return
         }
-        print("Local TLS certificate pin matched")
+        guard PinnedLeafTrust.evaluate(trust, leaf: leaf, expected: expected) else {
+            print("Local TLS pinned anchor evaluation failed")
+            completionHandler(.cancelAuthenticationChallenge, nil); return
+        }
+        print("Local TLS certificate pin and anchor matched")
         completionHandler(.useCredential, URLCredential(trust: trust))
     }
 }
@@ -53,6 +75,10 @@ public final class HTTPClient: @unchecked Sendable {
               components.user == nil, components.password == nil, components.query == nil,
               components.fragment == nil, ServerConfiguration.validServicePath(components.percentEncodedPath),
               components.port.map({ (1...65535).contains($0) }) ?? true else { throw SmartHomeError.invalidEndpoint }
+        // The fixed provisioning address is never a cloud endpoint.
+        if host == "192.168.4.1" {
+            guard case .leafSHA256 = trust, components.port == 8443 else { throw SmartHomeError.invalidEndpoint }
+        }
         if case .leafSHA256(let pin) = trust {
             guard components.path.isEmpty || components.path == "/",
                   pin.utf8.count == 64, pin.utf8.allSatisfy({
@@ -74,7 +100,7 @@ public final class HTTPClient: @unchecked Sendable {
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.urlCredentialStorage = nil
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
-        session = URLSession(configuration: config, delegate: HTTPSDelegate(policy: trust, host: host), delegateQueue: nil)
+        session = URLSession(configuration: config, delegate: HTTPSDelegate(policy: trust, host: host, port: components.port ?? 443), delegateQueue: nil)
     }
     deinit { session.invalidateAndCancel() }
     func url(path: String, query: [URLQueryItem] = []) throws -> URL {

@@ -25,6 +25,16 @@ final class FoundationTests: XCTestCase {
         XCTAssertEqual(try root.url(path: "/healthz").absoluteString, "https://example.com/healthz")
         XCTAssertThrowsError(try HTTPClient(origin: XCTUnwrap(URL(string: "https://example.com/soil")), trust: .leafSHA256(String(repeating: "a", count: 64))))
     }
+    func testProvisioningEndpointRequiresExactPinAndHTTPS() throws {
+        let origin = try XCTUnwrap(URL(string: "https://192.168.4.1:8443"))
+        let pin = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        XCTAssertTrue(PinnedLeafTrust.matches(Data("abc".utf8), expected: pin))
+        XCTAssertTrue(PinnedLeafTrust.matches(Data("abc".utf8), expected: pin.uppercased()))
+        XCTAssertFalse(PinnedLeafTrust.matches(Data("abd".utf8), expected: pin))
+        XCTAssertThrowsError(try HTTPClient(origin: origin))
+        XCTAssertThrowsError(try HTTPClient(origin: XCTUnwrap(URL(string: "https://192.168.4.1:443")), trust: .leafSHA256(pin)))
+        XCTAssertNoThrow(try HTTPClient(origin: origin, trust: .leafSHA256(pin)))
+    }
     func testUnsafeOriginsAndIDsRejected() throws {
         XCTAssertThrowsError(try HTTPClient(origin: XCTUnwrap(URL(string: "http://192.168.4.1:8443"))))
         XCTAssertThrowsError(try HTTPClient(origin: XCTUnwrap(URL(string: "https://example.com")), trust: .leafSHA256("bad")))
