@@ -3,10 +3,15 @@ import Foundation
 public actor HybridRepository: HomeRepository {
     private let remote: any HomeRepository
     private let local: any DeviceLocalProvider
+    private let accessGate: LocalAccessGate?
     private var cached: [String: DeviceReading] = [:]
     private var pending: Set<String> = []
-    public init(remote: any HomeRepository, local: any DeviceLocalProvider) {
-        self.remote = remote; self.local = local
+    public init(remote: any HomeRepository, local: any DeviceLocalProvider, accessGate: LocalAccessGate? = nil) {
+        self.remote = remote; self.local = local; self.accessGate = accessGate
+    }
+    private func localAllowed() async -> Bool {
+        guard let accessGate else { return true }
+        return await accessGate.allowsLocalRouting()
     }
     public func snapshot() async throws -> HomeSnapshot {
         let snapshot = try await remote.snapshot()
@@ -21,6 +26,7 @@ public actor HybridRepository: HomeRepository {
     public func createRoom(homeID: String, name: String) async throws -> Room { try await remote.createRoom(homeID: homeID, name: name) }
     public func reading(deviceID: String) async throws -> DeviceReading {
         do {
+            guard await localAllowed() else { throw SmartHomeError.noLocalCredential }
             let client = try await local.client(deviceID: deviceID)
             let state = try await client.state()
             guard state.deviceId == deviceID, state.online else { throw SmartHomeError.invalidResponse }
@@ -49,7 +55,7 @@ public actor HybridRepository: HomeRepository {
         defer { pending.remove(deviceID) }
         // Choose a route before dispatch. Never retry a dispatched write on another route.
         var candidate: (any DeviceLocalRepository)?
-        if ["SET_PUMP", "REQUEST_STATE"].contains(action) {
+        if ["SET_PUMP", "REQUEST_STATE"].contains(action), await localAllowed() {
             do {
                 let client = try await local.client(deviceID: deviceID)
                 let state = try await client.state()
@@ -58,7 +64,7 @@ public actor HybridRepository: HomeRepository {
             catch { try Task.checkCancellation() }
         }
         try Task.checkCancellation()
-        if let candidate {
+        if let candidate, await localAllowed() {
             let result = try await candidate.command(id: commandID, action: action, params: params)
             return CommandReceipt(id: result.id, route: .local, status: result.status, errorCode: result.errorCode)
         }
@@ -66,6 +72,7 @@ public actor HybridRepository: HomeRepository {
     }
     public func commandStatus(deviceID: String, commandID: String, route: DeviceRoute) async throws -> CommandReceipt {
         if route == .local {
+            guard await localAllowed() else { throw SmartHomeError.noLocalCredential }
             let client = try await local.client(deviceID: deviceID)
             let result = try await client.commandStatus(id: commandID)
             guard result.id == commandID else { throw SmartHomeError.invalidResponse }

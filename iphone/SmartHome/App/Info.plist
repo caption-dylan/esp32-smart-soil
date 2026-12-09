@@ -10,9 +10,9 @@
     <key>CFBundleShortVersionString</key><string>1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>UILaunchScreen</key><dict/>
-    <key>NSLocalNetworkUsageDescription</key><string>Discover and control your smart home devices on your local network.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>用于发现、配置和控制同一局域网中的智能家居设备。</string>
     <key>NSBonjourServices</key><array><string>_smarthome._tcp</string></array>
-    <key>NSCameraUsageDescription</key><string>Scan the pairing code on your smart home device.</string>
+    <key>NSCameraUsageDescription</key><string>仅用于扫描智能设备的配对二维码，也可以手动输入配对信息。</string>
     <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
     <key>UISupportedInterfaceOrientations</key><array>
         <string>UIInterfaceOrientationPortrait</string>

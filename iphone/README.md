@@ -38,3 +38,7 @@ No view initiates direct network I/O. HomeStudioRoot and HomeOverview invoke Hom
 ## Setup Studio (4D)
 
 The Add Device sheet now implements the full six-step flow using MockSetupService by default. See SETUP_STUDIO.md for the explicit Debug HTTPS server configuration, supported signing capability/manual hotspot fallback, private QR payload, pending Keychain recovery, verified LAN endpoint and hardware acceptance gates. The real path is opt-in for development; no public live settings or push capability yet.
+
+## Welcome Studio (4E)
+
+First use opens the home UI directly, with an optional dismissible guide. The explicit Debug live server connection requires tapping Connect Service once per app launch; no automatic local traffic on startup. Help opens the contextual permissions guide. A session-only LAN routing gate enables LAN-first control after an explicit successful Bonjour browse check. Camera is requested only by the Scan button; manual pairing remains available. See WELCOME_STUDIO.md for status semantics, recovery and verification.

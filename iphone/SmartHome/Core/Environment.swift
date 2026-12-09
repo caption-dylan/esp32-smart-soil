@@ -5,6 +5,7 @@ public struct LiveEnvironment: Sendable {
     public let home: HybridRepository
     public let remote: RemoteRepository
     public let local: KeychainLocalProvider
+    public let localAccess: LocalAccessGate
     private let store: any SecretStore
     private let scope: String
     public init(server: URL, store: any SecretStore = KeychainStore()) throws {
@@ -18,7 +19,9 @@ public struct LiveEnvironment: Sendable {
         self.scope = scope
         self.remote = remote
         self.local = local
-        self.home = HybridRepository(remote: remote, local: local)
+        let gate = LocalAccessGate()
+        self.localAccess = gate
+        self.home = HybridRepository(remote: remote, local: local, accessGate: gate)
     }
     public func setup(hotspot: any SetupHotspot) -> LiveSetupService {
         LiveSetupService(remote: remote, provider: local, store: store, scope: scope, hotspot: hotspot)
