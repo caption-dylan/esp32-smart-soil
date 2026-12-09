@@ -1,17 +1,40 @@
 import SwiftUI
 import SmartHomeCore
+import Observation
+
+// Shared by the settings page and the pending section, so pull-to-refresh
+// awaits both requests instead of firing a second untracked reload.
+@MainActor @Observable
+final class PendingSetupListState {
+    var records: [PendingSetupRecord] = []
+    var loaded = false
+    var busy = false
+    var feedback: String?
+
+    func reload(using diagnostics: (any SettingsDiagnostics)?) async {
+        guard let diagnostics, !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let next = try await diagnostics.pendingSetups()
+            try Task.checkCancellation()
+            records = next; loaded = true; feedback = nil
+        } catch is CancellationError {} catch {
+            if !Task.isCancelled {
+                feedback = loaded ? "刷新失败，保留上次记录，请重试。" : "无法读取记录，请检查网络并确认远端服务已更新。"
+            }
+        }
+    }
+}
 
 @MainActor
 struct PendingSetupSection: View {
     let diagnostics: (any SettingsDiagnostics)?
     let started: Bool
     let homes: [Home]
-    let refreshID: Int
+    let list: PendingSetupListState
     let onChange: () async -> Void
-    @State private var records: [PendingSetupRecord] = []
-    @State private var loaded = false
-    @State private var busy = false
-    @State private var feedback: String?
+    private var busy: Bool { list.busy }
     @State private var removing = false
     @State private var removalFeedback: String?
     @State private var selected: PendingSetupRecord?
@@ -22,10 +45,14 @@ struct PendingSetupSection: View {
             if diagnostics == nil || !started {
                 Text("请先连接远端服务。").foregroundStyle(.secondary)
             } else {
-                Text(feedback ?? (loaded ? (records.isEmpty ? "暂无未完成绑定记录" : "共 \(records.count) 条未完成绑定记录") : "尚未读取记录"))
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("pendingSetup.feedback")
-                ForEach(records) { record in
+                HStack {
+                    Text(list.feedback ?? (list.loaded ? (list.records.isEmpty ? "暂无未完成绑定记录" : "共 \(list.records.count) 条未完成绑定记录") : "尚未读取记录"))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("pendingSetup.feedback")
+                    Spacer(minLength: 8)
+                    DeferredRequestSpinner(busy: busy && !removing).frame(width: 22, height: 22)
+                }.frame(minHeight: 44)
+                ForEach(list.records) { record in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(record.hardwareID).font(.headline)
                         Text((homes.first { $0.id == record.homeID }?.name ?? record.homeID) + " · " + statusTitle(record.status))
@@ -39,18 +66,14 @@ struct PendingSetupSection: View {
                         .accessibilityLabel("删除未完成记录 " + record.hardwareID)
                     }
                 }
-                Button { Task { await reload() } } label: {
-                    RequestActionLabel(title: "刷新未完成记录", busy: busy && !removing)
-                }.buttonStyle(StableRequestButtonStyle(busy: busy && !removing)).disabled(busy)
             }
         } header: {
             Text("未完成绑定")
         } footer: {
-            Text("可清除未完成或已过期的配网会话以及对应的旧配对缓存。不会解除已完成绑定。")
+            Text("下拉刷新记录。可清除未完成或已过期的配网会话以及对应的旧配对缓存，不会解除已完成绑定。")
         }
         .transaction { $0.animation = nil }
-        .task(id: refreshID) { if started { await reload() } }
-        .onChange(of: started) { _, ready in if ready { Task { await reload() } } }
+        .task(id: started) { if started && !list.loaded { await list.reload(using: diagnostics) } }
         .sheet(item: $selected) { record in
             NavigationStack {
                 Form {
@@ -82,33 +105,20 @@ struct PendingSetupSection: View {
         }
     }
 
-    private func reload() async {
-        guard let diagnostics, !busy, started else { return }
-        busy = true
-        defer { busy = false }
-        do {
-            let next = try await diagnostics.pendingSetups()
-            try Task.checkCancellation()
-            records = next; loaded = true; feedback = nil
-        } catch is CancellationError {} catch {
-            feedback = loaded ? "刷新失败，保留上次记录，请重试。" : "无法读取记录，请检查网络并确认远端服务已更新。"
-        }
-    }
-
     private func remove(_ record: PendingSetupRecord) async {
         guard let diagnostics, !busy, disconnected else { return }
-        busy = true; removing = true
-        defer { busy = false; removing = false }
+        list.busy = true; removing = true
+        defer { list.busy = false; removing = false }
         do {
             try await diagnostics.removePendingSetup(record)
-            records.removeAll { $0.id == record.id }
+            list.records.removeAll { $0.id == record.id }
             selected = nil
-            feedback = "已删除未完成绑定记录，可以重新扫码添加。"
+            list.feedback = "已删除未完成绑定记录，可以重新扫码添加。"
             do {
-                records = try await diagnostics.pendingSetups()
-                loaded = true
+                list.records = try await diagnostics.pendingSetups()
+                list.loaded = true
             } catch {
-                feedback = "已删除记录，但列表刷新失败，请重试。"
+                list.feedback = "已删除记录，但列表刷新失败，请下拉重试。"
             }
             await onChange()
         } catch {

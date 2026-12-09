@@ -210,7 +210,8 @@ public final class HomeStudioModel {
     // Local clock-only invalidation; no network traffic or command is generated.
     public func expireReadings(now: Date = Date()) {
         for index in cards.indices {
-            guard let reading = cards[index].reading, reading.route != .cached,
+            guard !actionIDs.contains(cards[index].id), !isRefreshingDevice(cards[index].id),
+                  let reading = cards[index].reading, reading.route != .cached,
                   reading.state.online, !(0..<45).contains(now.timeIntervalSince(reading.observedAt)) else { continue }
             cards[index].reading = DeviceReading(state: reading.state, route: .cached, observedAt: reading.observedAt)
         }

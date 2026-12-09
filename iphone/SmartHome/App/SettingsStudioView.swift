@@ -81,7 +81,7 @@ struct SettingsDetail: View {
     private var diagnosticBusy: Bool { diagnosticAction != nil }
     @State private var lanDevice: String?
     @State private var lanHost = ""
-    @State private var pendingRefreshID = 0
+    @State private var pendingSetups = PendingSetupListState()
     private var isManagement: Bool { [.homes, .rooms, .devices].contains(category) }
 
     private enum ResourceEditor: Identifiable {
@@ -124,7 +124,7 @@ struct SettingsDetail: View {
         .refreshable {
             guard started, isManagement else { return }
             await model.load()
-            if category == .devices { pendingRefreshID += 1 }
+            if category == .devices { await pendingSetups.reload(using: diagnostics) }
         }
         .transaction { $0.animation = nil }
         .navigationTitle(category.title)
@@ -221,7 +221,7 @@ struct SettingsDetail: View {
     }
     @ViewBuilder private var devices: some View {
         loadNotice
-        PendingSetupSection(diagnostics: diagnostics, started: started, homes: model.homes, refreshID: pendingRefreshID) {
+        PendingSetupSection(diagnostics: diagnostics, started: started, homes: model.homes, list: pendingSetups) {
             await model.load()
         }
         ForEach(model.homes) { home in
