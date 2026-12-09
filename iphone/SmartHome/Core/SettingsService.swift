@@ -59,6 +59,16 @@ public final class ServerSettingsModel {
     public init(checker: any ServerHealthChecking = ServerHealthCheck()) { self.checker = checker }
     public var candidate: URL? { ServerConfiguration.origin(draft) }
     public var canSave: Bool { !checking && candidate != nil && candidate == verified && state == .reachable }
+    // Scanning only stages a validated address; no network request or save.
+    @discardableResult
+    public func applyScannedAddress(_ payload: String) -> Bool {
+        guard !checking, payload.utf8.count <= 512,
+              let origin = ServerConfiguration.origin(payload) else { return false }
+        draft = origin.absoluteString
+        // Even scanning the same URL requires an explicit new connection test.
+        verified = nil; state = .idle
+        return true
+    }
     public func test() async {
         guard !checking, let origin = candidate else { return }
         checking = true; state = .checking; verified = nil

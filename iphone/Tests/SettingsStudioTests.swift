@@ -12,6 +12,30 @@ final class SettingsStudioTests: XCTestCase {
         }
     }
     @MainActor
+    func testScannedServerAddressRequiresExplicitCheck() async {
+        let checker = TestHealthChecker()
+        let model = ServerSettingsModel(checker: checker)
+        model.draft = "https://one.example"
+        await model.test()
+        XCTAssertTrue(model.canSave)
+        XCTAssertFalse(model.applyScannedAddress("http://example.com/soil"))
+        XCTAssertFalse(model.applyScannedAddress("https://example.com/soil?token=secret"))
+        XCTAssertFalse(model.applyScannedAddress("{\"hardwareId\":\"device\"}"))
+        XCTAssertFalse(model.applyScannedAddress(String(repeating: "x", count: 513)))
+        XCTAssertEqual(model.draft, "https://one.example")
+        XCTAssertTrue(model.canSave)
+
+        XCTAssertTrue(model.applyScannedAddress(" https://192.0.2.1/soil/ "))
+        XCTAssertEqual(model.draft, "https://192.0.2.1/soil")
+        XCTAssertEqual(model.state, .idle)
+        XCTAssertNil(model.verified)
+        XCTAssertFalse(model.canSave)
+        await model.test()
+        XCTAssertTrue(model.canSave)
+        XCTAssertTrue(model.applyScannedAddress("https://192.0.2.1/soil"))
+        XCTAssertFalse(model.canSave)
+    }
+    @MainActor
     func testServerSaveRequiresMatchingSuccessfulCheck() async {
         let checker = TestHealthChecker()
         let model = ServerSettingsModel(checker: checker)

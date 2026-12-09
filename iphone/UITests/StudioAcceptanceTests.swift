@@ -97,5 +97,10 @@ final class StudioAcceptanceTests: XCTestCase {
         let save = app.buttons["保存服务地址"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 10))
         XCTAssertFalse(save.isEnabled)
+        tap(app.buttons["settings.scanServerQR"].firstMatch)
+        XCTAssertTrue(app.navigationBars["扫描服务二维码"].waitForExistence(timeout: 10))
+        tap(app.buttons["取消"].firstMatch, scroll: false)
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        XCTAssertFalse(save.isEnabled)
     }
 }

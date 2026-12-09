@@ -67,4 +67,4 @@ First use opens the home UI directly, with an optional dismissible guide. The ex
 
 ## Settings Studio (4F)
 
-Settings now contains home/room/device management, connection and identity diagnostics, permissions and about. A tested HTTPS server origin can be saved from the app and becomes active after cold restart and explicit Connect Service; stored selection overrides the earlier Debug environment variable. See SETTINGS_STUDIO.md for origin scoping, physical disconnect before unbind and remaining integration gates.
+Settings now contains home/room/device management, connection and identity diagnostics, permissions and about. The Connection & Diagnostics screen also supports scanning a plain HTTPS server-address QR code (root or /soil); scanning fills the draft, then explicitly test and save. Device pairing QR scanning is separate. A tested HTTPS server origin can be saved from the app and becomes active after cold restart and explicit Connect Service; stored selection overrides the earlier Debug environment variable. See SETTINGS_STUDIO.md for origin scoping, physical disconnect before unbind and remaining integration gates.

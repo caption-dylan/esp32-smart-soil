@@ -69,6 +69,7 @@ struct SettingsDetail: View {
     @State private var editor: ResourceEditor?
     @State private var pendingDelete: DeleteTarget?
     @State private var confirmServer = false
+    @State private var scanningServer = false
     @State private var confirmDisconnect = false
     @State private var status: String?
     @State private var identity: IdentitySummary?
@@ -112,6 +113,13 @@ struct SettingsDetail: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             if category == .connection && server.draft.isEmpty { server.draft = configured ? savedOrigin : activeOrigin ?? "" }
+        }
+        .sheet(isPresented: $scanningServer) {
+            ServerQRScanView { value in
+                guard server.applyScannedAddress(value) else { return false }
+                status = "已识别服务地址，请测试连接后保存。"
+                return true
+            }
         }
         .sheet(item: $editor) { item in
             switch item {
@@ -231,6 +239,11 @@ struct SettingsDetail: View {
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().frame(minHeight: 44)
                 .accessibilityLabel("HTTPS 服务地址")
                 .disabled(server.checking)
+            Button { scanningServer = true } label: {
+                Label("扫描服务二维码", systemImage: "qrcode.viewfinder").frame(minHeight: 44)
+            }
+            .accessibilityIdentifier("settings.scanServerQR")
+            .disabled(server.checking)
             Button("测试连接") { Task { await server.test() } }.frame(minHeight: 44)
                 .disabled(server.candidate == nil || server.checking)
             switch server.state {
@@ -243,7 +256,7 @@ struct SettingsDetail: View {
             if activeOrigin != nil || !savedOrigin.isEmpty {
                 Button("清除服务地址") { confirmDisconnect = true }.frame(minHeight: 44).disabled(server.checking)
             }
-        } header: { Text("远端服务配置") } footer: { Text("支持 HTTPS 根地址及 /soil 服务地址。保存后下次启动生效，仍需主动连接。") }
+        } header: { Text("远端服务配置") } footer: { Text("可手动输入或扫描包含 HTTPS 地址的二维码，支持根地址及 /soil。测试连接并保存后，下次启动生效。") }
         Section("局域网") {
             Button("权限检查与连接模式", action: onHelp).frame(minHeight: 44)
             if diagnostics != nil && started {
