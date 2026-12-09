@@ -52,7 +52,8 @@ static bool decode_name(const unsigned char *b,unsigned len,unsigned *off,char *
         if(l&0xc0||l>63||pos+l>len)return false;
         if(!l){if(!jumped)*off=pos;out[used]=0;return true;}
         if(used){if(used+1>=cap)return false;out[used++]='.';}
-        if(used+l>=cap)return false;memcpy(out+used,b+pos,l);used+=l;pos+=l;
+        if(used+l>=cap)return false;
+        memcpy(out+used,b+pos,l);used+=l;pos+=l;
     }
     return false;
 }

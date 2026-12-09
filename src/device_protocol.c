@@ -72,7 +72,8 @@ static bool parse_time(const char *p,uint64_t *out)
        !ch(&p,'T')||!digits(&p,2,&h)||!ch(&p,':')||!digits(&p,2,&min)||!ch(&p,':')||!digits(&p,2,&s))return false;
     if(*p=='.'){
         p++;while(*p>='0'&&*p<='9'){if(places<3)ms=ms*10U+(unsigned)(*p-'0');places++;p++;if(places>9)return false;}
-        if(!places)return false;while(places<3){ms*=10;places++;}
+        if(!places)return false;
+        while(places<3){ms*=10;places++;}
     }
     if(*p!='Z'||p[1]||y<2024||y>2099||m<1||m>12||h>23||min>59||s>59)return false;
     const unsigned dm[]={31,28,31,30,31,30,31,31,30,31,30,31};
