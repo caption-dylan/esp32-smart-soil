@@ -13,8 +13,17 @@ trap 'rm -f "$symbols"' EXIT
 xtensa-lx106-elf-nm --defined-only "$build/smart-soil.elf" > "$symbols"
 # Assert actual linked algorithms, not just header declarations.
 if [[ -f include/device_secrets.h ]]; then
-    for symbol in mbedtls_ecdh_compute_shared mbedtls_ecdsa_verify mbedtls_gcm_crypt_and_tag mbedtls_ssl_conf_ciphersuites __wrap_mbedtls_ssl_setup; do
+    # PK verification in mbedTLS 2.16.5 uses read_signature (or its restartable
+    # entry point), which invokes the internal ecdsa_verify_restartable helper.
+    # The standalone public mbedtls_ecdsa_verify API may be garbage-collected.
+    for symbol in mbedtls_ecdh_compute_shared mbedtls_gcm_crypt_and_tag mbedtls_ssl_conf_ciphersuites __wrap_mbedtls_ssl_setup; do
         grep -Eq "[[:space:]]$symbol$" "$symbols" || { echo "Missing linked TLS function: $symbol" >&2; exit 1; }
+    done
+    for operation in read write; do
+        if ! grep -Eq "[[:space:]]mbedtls_ecdsa_${operation}_signature(_restartable)?$" "$symbols"; then
+            echo "Missing linked ECDSA ${operation} signature implementation" >&2
+            exit 1
+        fi
     done
 fi
 if grep -Eq '[[:space:]]max_content_len$' "$symbols"; then
