@@ -6,9 +6,11 @@ public actor MockRepository: HomeRepository {
     private var devices: [Device]
     private var states: [String: DeviceState]
     private var configs: [String: DeviceConfig]
+    private let studioHistory: Bool
     private var commands: [String: Command] = [:]
     private var stopTasks: [String: Task<Void, Never>] = [:]
     public init(empty: Bool = false, studio: Bool = false) {
+        studioHistory = studio
         let now = Date()
         let home = Home(id: "mock-home", name: "My Home", ownerId: "mock-owner", createdAt: now, updatedAt: now)
         let room = Room(id: "mock-balcony", homeId: home.id, name: "Balcony", icon: "leaf", sortOrder: 0, createdAt: now, updatedAt: now)
@@ -109,19 +111,39 @@ public actor MockRepository: HomeRepository {
             case "autoMode": guard let v = value.bool else { throw SmartHomeError.invalidInput }; c.autoMode = v
             case "moistureThreshold": guard let v = value.double else { throw SmartHomeError.invalidInput }; c.moistureThreshold = v
             case "moistureHysteresis": guard let v = value.double else { throw SmartHomeError.invalidInput }; c.moistureHysteresis = v
+            case "maxPumpDurationSeconds":
+                guard let v = value.double, (1...30).contains(v), v.rounded() == v else { throw SmartHomeError.invalidInput }; c.maxPumpDurationSeconds = Int(v)
+            case "dryRaw", "wetRaw":
+                let raw: Int?
+                if value == .null { raw = nil }
+                else {
+                    guard let v = value.double, (0...1023).contains(v), v.rounded() == v else { throw SmartHomeError.invalidInput }
+                    raw = Int(v)
+                }
+                if key == "dryRaw" { c.dryRaw = raw } else { c.wetRaw = raw }
             default: throw SmartHomeError.invalidInput
             }
         }
-        guard (0...95).contains(c.moistureThreshold), c.moistureHysteresis >= 1, c.stopThreshold <= 100, !c.autoMode || c.calibrated else { throw SmartHomeError.invalidInput }
+        guard ((c.dryRaw == nil && c.wetRaw == nil) || c.calibrated), (0...95).contains(c.moistureThreshold), c.moistureHysteresis >= 1, c.stopThreshold <= 100, !c.autoMode || c.calibrated else { throw SmartHomeError.invalidInput }
         c.version += 1; c.updatedAt = Date(); configs[deviceID] = c
         stopTasks.removeValue(forKey: deviceID)?.cancel()
         var p = state.properties; p["autoMode"] = .bool(c.autoMode); p["pumpEnabled"] = .bool(false)
+        p["moistureThreshold"] = .number(c.moistureThreshold)
         replaceState(state, properties: p, version: c.version)
         let cmd = record(id: commandID, deviceID: deviceID, action: "CONFIG_SYNC", params: ["changes": .object(changes), "expectedVersion": .number(Double(expectedVersion))])
         return ConfigReceipt(desiredConfigVersion: c.version, command: cmd)
     }
     public func history(deviceID: String, start: Date, end: Date, cursor: String?) async throws -> Page<HistoryPoint> {
         guard states[deviceID] != nil else { throw SmartHomeError.unavailable }
-        return Page(items: [], nextCursor: nil)
+        guard studioHistory, cursor == nil, end >= start else { return Page(items: [], nextCursor: nil) }
+        let span = end.timeIntervalSince(start)
+        let count = span > 86400 ? 42 : 24
+        let points = (0..<count).map { index -> HistoryPoint in
+            let fraction = Double(index) / Double(count - 1)
+            let value = max(0, min(100, 42 + 12 * sin(fraction * 8) - 9 * fraction))
+            return HistoryPoint(id: "sample-" + deviceID + "-" + String(index), deviceId: deviceID,
+                                metric: "soilMoisture", value: value, recordedAt: start.addingTimeInterval(span * fraction))
+        }
+        return Page(items: points, nextCursor: nil)
     }
 }
