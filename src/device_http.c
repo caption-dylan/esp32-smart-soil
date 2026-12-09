@@ -31,7 +31,8 @@ static bool contains_token(const char *s,const char *token)
 }
 static bool copy(char *to,size_t cap,const char *from)
 {
-    if(strlen(from)>=cap)return false;strcpy(to,from);return true;
+    if(strlen(from)>=cap)return false;
+    strcpy(to,from);return true;
 }
 static int exact(device_tls_t *t,void *buf,size_t n,bool idle)
 {
@@ -93,7 +94,8 @@ bool device_http_header(device_tls_t *t,device_http_header_t *h,bool response)
             unsigned n=0;for(;*p;p++){if(!isdigit((unsigned char)*p))return false;unsigned digit=(unsigned)(*p-'0');if(n>(HTTP_LIMIT-digit)/10U)return false;n=n*10U+digit;}
             h->length=(int)n;
         }else if(same(b,"Transfer-Encoding")){
-            if(!same(p,"chunked"))return header_fail("unsupported transfer encoding");h->chunked=true;
+            if(!same(p,"chunked"))return header_fail("unsupported transfer encoding");
+            h->chunked=true;
         }else if(same(b,"Authorization")){
             if(h->authorization[0]||!copy(h->authorization,sizeof h->authorization,p))return header_fail("authorization duplicate or too long");
         }else if(same(b,"Sec-WebSocket-Accept")){
@@ -114,7 +116,8 @@ bool device_http_body(device_tls_t *t,const device_http_header_t *h,char *body,s
             char *end=NULL;unsigned long n=strtoul(b,&end,16);
             if(end==b||(*end&&*end!=';')||n>=cap-total)return false;
             if(!n){for(unsigned j=0;j<16;j++){if(!line(t,b,sizeof b))return false;if(!b[0]){body[total]=0;return memchr(body,0,total)==NULL;}}return false;}
-            if(exact(t,body+total,(size_t)n,false)!=1)return false;total+=(size_t)n;
+            if(exact(t,body+total,(size_t)n,false)!=1)return false;
+            total+=(size_t)n;
             if(!line(t,b,sizeof b)||b[0])return false;
         }
     }else if(h->length>=0){
@@ -124,7 +127,8 @@ bool device_http_body(device_tls_t *t,const device_http_header_t *h,char *body,s
         while(total+1<cap){
             int n=device_tls_read(t,body+total,cap-total-1);
             if(n==0||n==MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)break;
-            if(n<=0)return false;total+=(size_t)n;
+            if(n<=0)return false;
+            total+=(size_t)n;
         }
         if(total+1==cap)return false;
     }
@@ -154,8 +158,9 @@ bool device_ws_upgrade(device_tls_t *t,const char *id,const char *token,int *sta
     char challenge[80];
     int k=snprintf(challenge,sizeof challenge,"%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11",key);
     if(k<=0||(size_t)k>=sizeof challenge)return false;
-    mbedtls_sha1((const unsigned char*)challenge,(size_t)k,hash);
-    if(mbedtls_base64_encode(expected,sizeof expected,&n,hash,sizeof hash)!=0)return false;expected[n]=0;
+    if(mbedtls_sha1_ret((const unsigned char*)challenge,(size_t)k,hash)!=0)return false;
+    if(mbedtls_base64_encode(expected,sizeof expected,&n,hash,sizeof hash)!=0)return false;
+    expected[n]=0;
     char h[768];k=snprintf(h,sizeof h,"GET " DEVICE_CLOUD_PATH "/api/v1/ws/device HTTP/1.1\r\nHost: %s:%s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\nAuthorization: Bearer %s\r\nX-Device-ID: %s\r\n\r\n",DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,key,token,id);
     device_http_header_t res;
     if(k<=0||(size_t)k>=sizeof h||!device_tls_write(t,h,(size_t)k)||!device_http_header(t,&res,true))return false;
@@ -174,7 +179,8 @@ static bool frame(device_tls_t *t,unsigned op,const unsigned char *p,size_t len)
     if(!device_tls_write(t,h,n))return false;
     for(size_t i=0;i<len;){size_t k=len-i<sizeof chunk?len-i:sizeof chunk;
         for(size_t j=0;j<k;j++)chunk[j]=p[i+j]^mask[(i+j)%4];
-        if(!device_tls_write(t,chunk,k))return false;i+=k;
+        if(!device_tls_write(t,chunk,k))return false;
+        i+=k;
     }
     return true;
 }
@@ -197,7 +203,8 @@ int device_ws_read(device_tls_t *t,char *buf,size_t cap)
             continue;
         }
         if((op==1&&fragmented)||(op==0&&!fragmented)||(op!=0&&op!=1)||n>=cap-total)return -1;
-        if(exact(t,buf+total,n,false)!=1)return -1;total+=n;
+        if(exact(t,buf+total,n,false)!=1)return -1;
+        total+=n;
         if(fin){buf[total]=0;return memchr(buf,0,total)==NULL?(int)total:-1;}
         fragmented=true;
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the generated header and QR contain matching RSA TLS material."""
+"""Verify the generated header and QR contain matching supported TLS material."""
 import hashlib
 import json
 from pathlib import Path
@@ -22,16 +22,20 @@ with tempfile.TemporaryDirectory() as tmp:
     cert.write_text(macro("DEVICE_LOCAL_CERT"))
     key.touch(mode=0o600)
     key.write_text(macro("DEVICE_LOCAL_KEY"))
-    assert key.read_text().startswith("-----BEGIN RSA PRIVATE KEY-----")
     def openssl(*args):
         return subprocess.check_output(["openssl", *args])
     details = openssl("x509", "-in", str(cert), "-noout", "-text")
-    assert b"sha256WithRSAEncryption" in details
-    assert b"Public-Key: (2048 bit)" in details
+    if key.read_text().startswith("-----BEGIN RSA PRIVATE KEY-----"):
+        assert b"sha256WithRSAEncryption" in details
+        assert b"Public-Key: (2048 bit)" in details
+    else:
+        assert key.read_text().startswith("-----BEGIN EC PRIVATE KEY-----")
+        assert b"ecdsa-with-SHA256" in details
+        assert b"prime256v1" in details
     assert openssl("x509", "-in", str(cert), "-pubkey", "-noout") == openssl("pkey", "-in", str(key), "-pubout")
     der = openssl("x509", "-in", str(cert), "-outform", "DER")
     assert hashlib.sha256(der).hexdigest() == qr["localCertificateSHA256"]
     assert macro("DEVICE_HARDWARE_ID") == qr["hardwareId"]
     assert macro("DEVICE_AP_PASSWORD") == qr["apPassword"]
     assert macro("DEVICE_OWNERSHIP_PROOF") == qr["ownershipProof"]
-print("Local RSA certificate and pairing pin verified")
+print("Local certificate and pairing pin verified")

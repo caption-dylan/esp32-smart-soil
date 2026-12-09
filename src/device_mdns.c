@@ -1,7 +1,9 @@
 #include "device_mdns.h"
 #ifdef SMART_SOIL_PROVISIONED
 #include "device_secrets.h"
-#include "esp_common.h"
+#include "esp_system.h"
+#include <unistd.h>
+#include <fcntl.h>
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
 #include <stdio.h>
@@ -50,7 +52,8 @@ static bool decode_name(const unsigned char *b,unsigned len,unsigned *off,char *
         if(l&0xc0||l>63||pos+l>len)return false;
         if(!l){if(!jumped)*off=pos;out[used]=0;return true;}
         if(used){if(used+1>=cap)return false;out[used++]='.';}
-        if(used+l>=cap)return false;memcpy(out+used,b+pos,l);used+=l;pos+=l;
+        if(used+l>=cap)return false;
+        memcpy(out+used,b+pos,l);used+=l;pos+=l;
     }
     return false;
 }
@@ -70,17 +73,20 @@ bool device_mdns_start(uint32_t station_ip)
     if(fd>=0&&ip==station_ip)return true;
     device_mdns_stop();
     /* Use chip ID for a bounded DNS label; no credentials are advertised. */
-    snprintf(host,sizeof host,"smartsoil-%06lx.local",(unsigned long)system_get_chip_id());
-    snprintf(instance,sizeof instance,"SmartSoil-%06lx.%s",(unsigned long)system_get_chip_id(),service);
+    uint8_t mac[6];
+    if(esp_read_mac(mac,ESP_MAC_WIFI_STA)!=ESP_OK)return false;
+    unsigned long chip=((unsigned long)mac[3]<<16)|((unsigned long)mac[4]<<8)|mac[5];
+    snprintf(host,sizeof host,"smartsoil-%06lx.local",chip);
+    snprintf(instance,sizeof instance,"SmartSoil-%06lx.%s",chip,service);
     fd=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);if(fd<0)return false;
-    unsigned char ttl=255;unsigned long nonblock=1;
+    unsigned char ttl=255;
     struct sockaddr_in addr;memset(&addr,0,sizeof addr);addr.sin_family=AF_INET;addr.sin_port=htons(DNS_PORT);addr.sin_addr.s_addr=INADDR_ANY;
     memset(&multicast,0,sizeof multicast);multicast.sin_family=AF_INET;multicast.sin_port=htons(DNS_PORT);multicast.sin_addr.s_addr=inet_addr("224.0.0.251");
     struct ip_mreq membership;memset(&membership,0,sizeof membership);membership.imr_multiaddr.s_addr=multicast.sin_addr.s_addr;membership.imr_interface.s_addr=station_ip;
     struct in_addr iface;iface.s_addr=station_ip;
     if(bind(fd,(struct sockaddr*)&addr,sizeof addr)<0||
        setsockopt(fd,IPPROTO_IP,IP_ADD_MEMBERSHIP,&membership,sizeof membership)<0||
-       ioctlsocket(fd,FIONBIO,&nonblock)<0){device_mdns_stop();return false;}
+       fcntl(fd,F_SETFL,O_NONBLOCK)<0){device_mdns_stop();return false;}
     (void)setsockopt(fd,IPPROTO_IP,IP_MULTICAST_IF,&iface,sizeof iface);
     (void)setsockopt(fd,IPPROTO_IP,IP_MULTICAST_TTL,&ttl,sizeof ttl);
     ip=station_ip;announce();return true;
@@ -99,5 +105,5 @@ void device_mdns_poll(void)
            (eq(q,instance)&&(type==33||type==16||type==255))||(eq(q,host)&&(type==1||type==255)))){announce();return;}
     }
 }
-void device_mdns_stop(void){if(fd>=0){closesocket(fd);fd=-1;}ip=0;}
+void device_mdns_stop(void){if(fd>=0){close(fd);fd=-1;}ip=0;}
 #endif

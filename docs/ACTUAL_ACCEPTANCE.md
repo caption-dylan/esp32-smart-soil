@@ -1,3 +1,5 @@
+> **SDK v3.4 migration:** Previous firmware CI/physical test evidence is historical. Repeat all firmware, TLS, storage and pump-disconnected acceptance gates using the new SDK before connecting a pump. See [SDK v3.4 instructions](ESP8266_SDK_34.md).
+
 # Actual acceptance — simulator and physical integration
 
 ## Evidence baseline

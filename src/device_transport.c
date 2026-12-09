@@ -2,21 +2,36 @@
 #ifdef SMART_SOIL_PROVISIONED
 #include "device_secrets.h"
 #include "device_runtime.h"
-#include "esp_common.h"
+#include "esp_system.h"
+#include "sdkconfig.h"
+#include "mbedtls/ssl_ciphersuites.h"
 #include "mbedtls/base64.h"
 #include "mbedtls/sha256.h"
 #include "monocypher-ed25519.h"
 #include <stdio.h>
 #include <string.h>
 
-/* Legacy SDK's own OpenSSL adapter (v1.5.0, third_party/openssl/mbedtls_ssl.c)
- * uses this global to set a 2048..8192 byte fragment size. A 16 KiB RX + TX
- * pair cannot fit in this board's measured 18 KiB free heap before setup.
- * Only the network task uses TLS, and the limit never changes at runtime. */
-#define DEVICE_TLS_FRAGMENT_BYTES 4096U
-unsigned int max_content_len = DEVICE_TLS_FRAGMENT_BYTES;
+/* SDK v3.4 compiles mbedTLS sources with dynamic asymmetric TLS records.
+ * Keep full 16 KiB input; write at most configured 2 KiB output. */
+#if !defined(MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED) || !defined(MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED) || !defined(MBEDTLS_GCM_C)
+#error "ESP8266 SDK v3.4 TLS requires ECDHE-RSA, ECDHE-ECDSA and AES-GCM in the actual SDK build"
+#endif
+#if !defined(CONFIG_MBEDTLS_DYNAMIC_BUFFER) || defined(CONFIG_MBEDTLS_DYNAMIC_FREE_PEER_CERT)
+#error "Dynamic TLS buffers required; peer certificate must survive for leaf pin verification"
+#endif
+#if CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN != 16384 || CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN != 2048
+#error "Unexpected TLS record buffer configuration"
+#endif
+#define DEVICE_TLS_FRAGMENT_BYTES CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN
+static const int cipher_suites[] = {
+    MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+    MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+    MBEDTLS_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+    MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+    0
+};
 
-bool device_random(unsigned char *buf, size_t n) { return os_get_random(buf,n)==0; }
+bool device_random(unsigned char *buf, size_t n) { if(!buf)return false;esp_fill_random(buf,n);return true; }
 static int rng(void *ctx, unsigned char *buf, size_t n) { (void)ctx; return device_random(buf,n)?0:-1; }
 
 bool device_equal(const char *a,const char *b)
@@ -88,7 +103,7 @@ static bool tls_result(const char *stage,int rc)
 {
     if(rc==0)return true;
     printf("TLS %s failed: rc=%d (-0x%04x), free_heap=%u\r\n",
-           stage,rc,(unsigned)(rc<0?-rc:rc),(unsigned)system_get_free_heap_size());
+           stage,rc,(unsigned)(rc<0?-rc:rc),(unsigned)esp_get_free_heap_size());
     return false;
 }
 static bool config_tls(device_tls_t *t,int endpoint)
@@ -97,10 +112,8 @@ static bool config_tls(device_tls_t *t,int endpoint)
     mbedtls_ssl_conf_rng(&t->config,rng,NULL);
     mbedtls_ssl_conf_min_version(&t->config,MBEDTLS_SSL_MAJOR_VERSION_3,MBEDTLS_SSL_MINOR_VERSION_3);
     mbedtls_ssl_conf_max_version(&t->config,MBEDTLS_SSL_MAJOR_VERSION_3,MBEDTLS_SSL_MINOR_VERSION_3);
-    mbedtls_ssl_conf_read_timeout(&t->config,3000);
-    /* The legacy SDK headers declare mbedtls_ssl_conf_max_frag_len(), but
-     * libmbedtls.a does not export it. Use the SDK's max_content_len setting
-     * only; do not claim that MFL negotiation is available. */
+    mbedtls_ssl_conf_ciphersuites(&t->config,cipher_suites);
+    mbedtls_ssl_conf_read_timeout(&t->config,10000);
     return true;
 }
 static bool handshake(device_tls_t *t)
@@ -110,8 +123,8 @@ static bool handshake(device_tls_t *t)
     int rc;
     do {
         rc=mbedtls_ssl_handshake(&t->ssl);
-        if((uint32_t)(device_now_ms()-start)>10000U){
-            printf("TLS handshake deadline: rc=%d, free_heap=%u\r\n",rc,(unsigned)system_get_free_heap_size());
+        if((uint32_t)(device_now_ms()-start)>20000U){
+            printf("TLS handshake deadline: rc=%d, free_heap=%u\r\n",rc,(unsigned)esp_get_free_heap_size());
             return false;
         }
     }while(rc==MBEDTLS_ERR_SSL_WANT_READ||rc==MBEDTLS_ERR_SSL_WANT_WRITE);
@@ -122,7 +135,7 @@ static bool pinned(const mbedtls_x509_crt *crt)
     if(!crt||!crt->raw.p||strlen(DEVICE_CLOUD_CERT_SHA256)!=64)return false;
     unsigned char hash[32]; char hex[65];
     static const char digits[]="0123456789abcdef";
-    mbedtls_sha256(crt->raw.p,crt->raw.len,hash,0);
+    if(mbedtls_sha256_ret(crt->raw.p,crt->raw.len,hash,0)!=0)return false;
     for(unsigned i=0;i<32;i++){hex[i*2]=digits[hash[i]>>4];hex[i*2+1]=digits[hash[i]&15];}
     hex[64]=0;
     return device_equal(hex,DEVICE_CLOUD_CERT_SHA256);
@@ -146,16 +159,16 @@ bool device_tls_local(device_tls_t *t,mbedtls_net_context *accepted)
 {
     t->net=*accepted;mbedtls_net_init(accepted);
     if(!config_tls(t,MBEDTLS_SSL_IS_SERVER))return false;
-    printf("TLS local begin: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());
+    printf("TLS local begin: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());
     if(!tls_result("local certificate parse",mbedtls_x509_crt_parse(&t->certificate,(const unsigned char*)DEVICE_LOCAL_CERT,strlen(DEVICE_LOCAL_CERT)+1))||
        !tls_result("local key parse",mbedtls_pk_parse_key(&t->key,(const unsigned char*)DEVICE_LOCAL_KEY,strlen(DEVICE_LOCAL_KEY)+1,NULL,0))||
        !tls_result("local own certificate",mbedtls_ssl_conf_own_cert(&t->config,&t->certificate,&t->key)))return false;
     mbedtls_ssl_conf_authmode(&t->config,MBEDTLS_SSL_VERIFY_NONE);
-    printf("TLS local before setup: free_heap=%u, fragment=%u\r\n",(unsigned)system_get_free_heap_size(),max_content_len);
+    printf("TLS local before setup: free_heap=%u, fragment=%u\r\n",(unsigned)esp_get_free_heap_size(),DEVICE_TLS_FRAGMENT_BYTES);
     if(!tls_result("local setup",mbedtls_ssl_setup(&t->ssl,&t->config)))return false;
-    printf("TLS local before handshake: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());
+    printf("TLS local before handshake: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());
     if(!handshake(t))return false;
-    printf("TLS local handshake OK: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());
+    printf("TLS local handshake OK: cipher=%s, free_heap=%u\r\n",mbedtls_ssl_get_ciphersuite(&t->ssl),(unsigned)esp_get_free_heap_size());
     return true;
 }
 void device_tls_timeout(device_tls_t *t,uint32_t ms) {mbedtls_ssl_conf_read_timeout(&t->config,ms);}

@@ -5,7 +5,7 @@
 #include <stdint.h>
 #ifdef SMART_SOIL_PROVISIONED
 #include "mbedtls/ssl.h"
-#include "mbedtls/net.h"
+#include "mbedtls/net_sockets.h"
 #include "mbedtls/x509_crt.h"
 #include "mbedtls/pk.h"
 

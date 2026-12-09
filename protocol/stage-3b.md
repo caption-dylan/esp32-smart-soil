@@ -1,5 +1,7 @@
 # ESP8266 stage 3B integration contract
 
+> **SDK v3.4 migration:** The legacy SDK-specific build, Flash and TLS implementation details below are historical. Follow [ESP8266 SDK 3.4](../docs/ESP8266_SDK_34.md) for current build/flash/TLS settings. Protocol and safety constraints remain unchanged.
+
 Extends [stage-3.md](stage-3.md). Target is legacy PlatformIO ESP8266 RTOS SDK / NodeMCU v2. Firmware implementation is a draft pending CI and real-device tests; no SwiftUI changes.
 
 ## Build and enrollment

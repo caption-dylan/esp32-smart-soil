@@ -1,3 +1,5 @@
+> **Current firmware target:** ESP8266 NodeMCU V2 using official RTOS SDK v3.4. See [migration instructions](ESP8266_SDK_34.md). Legacy PlatformIO builds are superseded. All real-device acceptance gates are pending.
+
 # esp32-smart-soil — Development handoff
 
 ## Rules for any continuation chat

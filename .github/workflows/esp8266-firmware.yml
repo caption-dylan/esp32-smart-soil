@@ -10,6 +10,9 @@ on:
       - 'ld/**'
       - 'test/**'
       - 'scripts/**'
+      - 'CMakeLists.txt'
+      - 'main/**'
+      - 'sdkconfig.defaults'
       - 'platformio.ini'
       - '.github/workflows/esp8266-firmware.yml'
   pull_request:
@@ -20,6 +23,9 @@ on:
       - 'ld/**'
       - 'test/**'
       - 'scripts/**'
+      - 'CMakeLists.txt'
+      - 'main/**'
+      - 'sdkconfig.defaults'
       - 'platformio.ini'
       - '.github/workflows/esp8266-firmware.yml'
   workflow_dispatch:
@@ -37,34 +43,40 @@ jobs:
         run: bash scripts/test-firmware-host.sh
   firmware:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        environment: [debug, release]
+        include:
+          - environment: debug
+            key: rsa
+          - environment: release
+            key: p256
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.10'
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23.x'
           cache: false
-      - name: PlatformIO
-        run: pip install platformio==6.1.18
+      - name: SDK v3.4 host dependencies
+        run: sudo apt-get update && sudo apt-get install -y flex bison gperf libncurses-dev
+      - name: Install pinned ESP8266 SDK and GCC 8.4
+        run: bash scripts/sdk-install.sh
       - name: Generate ephemeral CI enrollment and certificates
         run: |
           tmp="$(mktemp -d)"
           (cd server && go run ./cmd/enroll -id ci-soil -out "$tmp/enrollment.json" -device "$tmp/device.json")
           openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/cloud.key"
           openssl req -new -x509 -key "$tmp/cloud.key" -out "$tmp/cloud.crt" -days 1 -subj /CN=example.invalid
-          python scripts/create-device-header.py --device "$tmp/device.json" --host example.invalid --cloud-path /soil --cloud-cert "$tmp/cloud.crt"
+          python scripts/create-device-header.py --device "$tmp/device.json" --host example.invalid --cloud-path /soil --cloud-cert "$tmp/cloud.crt" --local-key-algorithm ${{ matrix.key }}
           rm -rf "$tmp"
-      - name: Verify generated local RSA certificate and pairing pin
+      - name: Verify generated local certificate and pairing pin
         run: python scripts/test-local-cert.py
-      - name: Build configured firmware
-        run: pio run -e ${{ matrix.environment }}
+      - name: Build configured firmware and verify actual linked TLS algorithms
+        run: bash scripts/sdk-build.sh ${{ matrix.environment }}
       - name: Remove ephemeral credentials
         if: always()
         run: rm -f include/device_secrets.h device-qr.json

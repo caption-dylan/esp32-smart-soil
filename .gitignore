@@ -7,3 +7,11 @@
 /include/device_secrets.h
 /device-qr.json
 /*-private.json
+
+/build/
+/.sdk-build/
+/sdkconfig
+/sdkconfig.old
+/.sdkconfig.*
+
+/.sdkconfig.*.old
