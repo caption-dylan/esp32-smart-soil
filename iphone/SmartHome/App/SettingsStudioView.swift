@@ -49,7 +49,7 @@ struct SettingsMenu: View {
                     Image(systemName: selected == category ? "checkmark" : "chevron.right")
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
                 }.frame(minHeight: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityAddTraits(selected == category ? .isSelected : [])
+            }.buttonStyle(.plain).accessibilityIdentifier("settings.category." + category.rawValue).accessibilityAddTraits(selected == category ? .isSelected : [])
         }
     }
 }
