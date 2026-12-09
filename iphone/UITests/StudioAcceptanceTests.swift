@@ -32,7 +32,11 @@ final class StudioAcceptanceTests: XCTestCase {
                 element.tap()
                 return
             }
-            if scroll { app.swipeUp() }
+            if scroll && (!element.exists || !element.isHittable) {
+                let scrollView = app.scrollViews.firstMatch
+                if scrollView.exists && scrollView.isHittable { scrollView.swipeUp() }
+                else { app.swipeUp() }
+            }
         }
         XCTFail("Control not reachable: \(element.debugDescription)", file: file, line: line)
     }
@@ -71,8 +75,9 @@ final class StudioAcceptanceTests: XCTestCase {
         capture("05-setup-identify")
         tap(app.buttons["使用演示设备"].firstMatch)
         tap(app.buttons["连接设备热点"].firstMatch)
-        tap(app.buttons["setup.network.Guest"].firstMatch)
+        XCTAssertTrue(app.buttons["setup.network.Guest"].firstMatch.waitForExistence(timeout: 15))
         capture("06-setup-network")
+        tap(app.buttons["setup.network.Guest"].firstMatch)
         tap(app.buttons["连接 Wi-Fi"].firstMatch)
         tap(app.buttons["返回家庭 Wi-Fi"].firstMatch)
         tap(app.buttons["已返回，检查注册结果"].firstMatch)
@@ -89,6 +94,8 @@ final class StudioAcceptanceTests: XCTestCase {
         tap(app.buttons["settings.category.connection"].firstMatch)
         assertText("连接与诊断")
         capture("09-settings-connection")
-        XCTAssertFalse(app.buttons["保存服务地址"].firstMatch.isEnabled)
+        let save = app.buttons["保存服务地址"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        XCTAssertFalse(save.isEnabled)
     }
 }
