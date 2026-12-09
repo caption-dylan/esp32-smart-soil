@@ -372,7 +372,7 @@ struct DeviceLocationEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("设备信息") {
+                Section {
                     TextField("设备名称", text: $name).frame(minHeight: 44)
                     Picker("所属家庭", selection: $homeID) {
                         ForEach(model.homes) { Text($0.name).tag($0.id) }
@@ -383,7 +383,7 @@ struct DeviceLocationEditor: View {
                         ForEach(availableRooms) { Text($0.name).tag(Optional($0.id)) }
                     }.frame(minHeight: 44).accessibilityIdentifier("deviceLocation.room")
                     if availableRooms.isEmpty { Text("该家庭暂无房间，可暂不分配。").font(.caption).foregroundStyle(.secondary) }
-                } footer: {
+                } header: { Text("设备信息") } footer: {
                     Text("仅调整设备名称与所属位置，保留原绑定、历史数据和养护配置。")
                 }
                 if let result { Text(settingsResultText(result)).foregroundStyle(.secondary) }
