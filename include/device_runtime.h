@@ -1,0 +1,37 @@
+#ifndef DEVICE_RUNTIME_H
+#define DEVICE_RUNTIME_H
+#include "soil_control.h"
+#include <stddef.h>
+
+#define DEVICE_ID_CAP 129
+#define DEVICE_TOKEN_CAP 129
+#define DEVICE_SESSION_CAP 129
+#define DEVICE_RECENT 8
+
+typedef struct {
+    char ssid[33], password[65];
+    char session_id[DEVICE_SESSION_CAP], claim_token[DEVICE_TOKEN_CAP];
+    char device_id[DEVICE_ID_CAP], device_token[DEVICE_TOKEN_CAP], local_token[DEVICE_TOKEN_CAP];
+    bool revoked;
+} device_binding_t;
+
+typedef enum {
+    DEVICE_OK, DEVICE_CONFLICT, DEVICE_SAFETY, DEVICE_STORAGE, DEVICE_INVALID
+} device_result_t;
+
+bool device_runtime_init(void);
+uint32_t device_now_ms(void);
+void device_runtime_sample(void);
+void device_runtime_tick(void);
+void device_runtime_snapshot(soil_control_t *out);
+bool device_runtime_binding(device_binding_t *out);
+bool device_runtime_provision(const device_binding_t *next);
+bool device_runtime_register(const char *id, const char *token);
+bool device_runtime_cancel(void);
+void device_runtime_revoke(void);
+bool device_runtime_reset(void);
+device_result_t device_runtime_pump(const char *id, bool enabled, uint32_t seconds);
+device_result_t device_runtime_config(const char *id, const soil_config_t *cfg);
+bool device_runtime_command_status(const char *id, device_result_t *out);
+void device_runtime_stop(void);
+#endif
