@@ -2,14 +2,14 @@
 #ifdef SMART_SOIL_PROVISIONED
 #include "device_secrets.h"
 #include "config.h"
-#include "device_wifi.h"
+#include "esp_common.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <time.h>
 
-#define FW_VERSION "2.0.0-esp32c3"
+#define FW_VERSION "1.0.0-3b"
 static char boot_id[32];
 static uint32_t sequence, clock_tick;
 static uint64_t clock_epoch_ms;
@@ -72,8 +72,7 @@ static bool parse_time(const char *p,uint64_t *out)
        !ch(&p,'T')||!digits(&p,2,&h)||!ch(&p,':')||!digits(&p,2,&min)||!ch(&p,':')||!digits(&p,2,&s))return false;
     if(*p=='.'){
         p++;while(*p>='0'&&*p<='9'){if(places<3)ms=ms*10U+(unsigned)(*p-'0');places++;p++;if(places>9)return false;}
-        if(!places)return false;
-        while(places<3){ms*=10;places++;}
+        if(!places)return false;while(places<3){ms*=10;places++;}
     }
     if(*p!='Z'||p[1]||y<2024||y>2099||m<1||m>12||h>23||min>59||s>59)return false;
     const unsigned dm[]={31,28,31,30,31,30,31,31,30,31,30,31};
@@ -119,7 +118,7 @@ cJSON *device_state_json(const char *id,bool online)
     cJSON_AddNumberToObject(o,"sequence",++sequence);
     cJSON_AddNumberToObject(o,"configVersion",s.config.version);
     cJSON_AddNumberToObject(o,"uptimeSeconds",device_now_ms()/1000U);
-    if(device_wifi_status()==DEVICE_STA_GOT_IP)cJSON_AddNumberToObject(o,"wifiRssi",device_wifi_rssi());
+    if(wifi_station_get_connect_status()==STATION_GOT_IP)cJSON_AddNumberToObject(o,"wifiRssi",wifi_station_get_rssi());
     if(s.healthy)cJSON_AddNullToObject(o,"errorCode");else cJSON_AddStringToObject(o,"errorCode","SENSOR_ERROR");
     if(device_clock_fresh()){char utc[32];timestamp(utc);cJSON_AddStringToObject(o,"reportedAt",utc);}else cJSON_AddNullToObject(o,"reportedAt");
     if(s.healthy){cJSON_AddNumberToObject(p,"soilRaw",s.raw);cJSON_AddNumberToObject(p,"soilMoisture",s.moisture);}

@@ -8,16 +8,7 @@
 - At every meaningful checkpoint and before the conversation context becomes too long, update this file with actual branch/PR, code and test state, blockers and the next executable task. No secrets here. Do not pretend to have monitored work between chats.
 - For design work read .design-rules/SKILL.md and relevant HIG references at project-pinned submodule commit f3379aca87f2c25ce934a121aefc7c1d2e8b0cdb; list actual files read, cite HIG page titles. Chinese replies, English new code identifiers/comments. No network requests in SwiftUI Views.
 
-## Current hardware target (supersedes legacy baseline)
-
-User explicitly approved ESP32-C3 migration. Default main now targets
-ESP32-C3-DevKitM-1 with PlatformIO espressif32 6.10.0 / ESP-IDF 5.4.
-Read [ESP32-C3 migration](ESP32_C3_MIGRATION.md) before continuing firmware work.
-Legacy ESP8266 implementation is preserved in commit a933f9d963ddaa9d6d355b9c627c7a78d0e7a37a.
-The following earlier hardware decision is historical, not the current build.
-Firmware acceptance is pending actual C3 CI and disconnected-pump hardware tests.
-
-## Confirmed decisions (historical baseline)
+## Confirmed decisions
 
 ESP8266 NodeMCU v2, 4 MB flash, PlatformIO esp8266-rtos-sdk legacy APIs. SoftAP Wi-Fi provisioning + LAN + remote, smart irrigation first with extensible capability model, single-user installation identity without traditional login. Go + SQLite + REST/WSS. iPhone and iPad SwiftUI minimum iOS/iPadOS 17. Independent device safety when disconnected. No firmware change to ADC, GPIO or pump drivers themselves.
 

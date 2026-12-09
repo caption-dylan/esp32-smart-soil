@@ -1,11 +1,6 @@
 #ifndef APP_CONFIG_H
 #define APP_CONFIG_H
 
-/* ESP32-C3 DevKitM-1: ADC1_CH0 (GPIO0), BOOT GPIO9.
- * Preserve protocol's 0..1023 scale by normalizing 12-bit samples. */
-#define SOIL_ADC_PIN            0U
-#define RESET_BUTTON_PIN        9U
-
 /* ADC 配置 */
 #define SOIL_SAMPLE_COUNT       8U
 #define SOIL_ADC_MAX         1023U

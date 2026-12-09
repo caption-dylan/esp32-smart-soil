@@ -1,20 +1,23 @@
 #include <stdio.h>
-#include "esp_system.h"
+#include "esp_common.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "driver/gpio.h"
+#include "esp8266/eagle_soc.h"
+#include "esp8266/gpio_register.h"
+#include "esp8266/pin_mux_register.h"
 
 #include "config.h"
 #include "device_runtime.h"
 #include "device_network.h"
 
-/* BOOT/GPIO9 is a strapping pin; press only after normal startup. */
-static bool reset_button_init(void)
+uint32 user_rf_cal_sector_set(void) { return 1024U - 5U; }
+
+/* Only the running firmware interprets FLASH/GPIO0 as reset; never hold it at boot. */
+static void reset_button_init(void)
 {
-    gpio_config_t cfg = {.pin_bit_mask = 1ULL << RESET_BUTTON_PIN, .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_ENABLE, .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE};
-    return gpio_config(&cfg) == ESP_OK;
+    GPIO_REG_WRITE(GPIO_ENABLE_W1TC_ADDRESS, 1U);
+    PIN_FUNC_SELECT(PERIPHS_IO_MUX_GPIO0_U, FUNC_GPIO0);
+    PIN_PULLUP_EN(PERIPHS_IO_MUX_GPIO0_U);
 }
 
 static void soil_task(void *arg)
@@ -38,30 +41,30 @@ static void soil_task(void *arg)
                    s.requested ? "ON" : "OFF", s.running ? "ON" : "OFF",
                    s.healthy ? "YES" : "NO");
         }
-        bool down = gpio_get_level((gpio_num_t)RESET_BUTTON_PIN) == 0;
+        bool down = (GPIO_REG_READ(GPIO_IN_ADDRESS) & 1U) == 0;
         if (down && !pressed) { pressed = true; pressed_at = now; }
         if (down && pressed && !armed && (uint32_t)(now - pressed_at) >= 5000U) {
             device_runtime_stop();
             armed = true;
-            printf("Physical reset armed; release BOOT button\r\n");
+            printf("Physical reset armed; release FLASH button\r\n");
         }
         if (!down && pressed) {
             pressed = false;
             if (armed) {
-                if (device_runtime_reset()) { printf("Local credentials cleared\r\n"); esp_restart(); }
+                if (device_runtime_reset()) { printf("Local credentials cleared\r\n"); system_restart(); }
                 else { printf("Storage reset failed; outputs disabled\r\n"); }
                 armed = false;
             }
         }
-        vTaskDelay(pdMS_TO_TICKS(100));
+        vTaskDelay((100U / portTICK_RATE_MS) ? (100U / portTICK_RATE_MS) : 1U);
     }
 }
-void app_main(void)
+void user_init(void)
 {
     if (!device_runtime_init()) { printf("DEVICE INIT FAILED\r\n"); return; }
-    if (!reset_button_init()) { device_runtime_stop(); printf("RESET GPIO INIT FAILED\r\n"); return; }
-    printf("BOOT: ESP32-C3 SMART SOIL; pump starts off\r\n");
-    if (xTaskCreate(soil_task, "soil_task", 4096, NULL, 3, NULL) != pdPASS) {
+    reset_button_init();
+    printf("BOOT: ESP8266 SMART SOIL 3B; pump starts off\r\n");
+    if (xTaskCreate(soil_task, "soil_task", 768, NULL, 3, NULL) != pdPASS) {
         device_runtime_stop();
         printf("CONTROL TASK FAILED; networking disabled\r\n");
         return;

@@ -3,7 +3,7 @@
 #include "device_http.h"
 #include "device_runtime.h"
 #ifdef SMART_SOIL_PROVISIONED
-#include "cJSON.h"
+#include "json/cJSON.h"
 cJSON *device_json_parse(const char *text);
 const char *device_json_string(cJSON *obj,const char *key);
 bool device_json_uint(cJSON *obj,const char *key,uint32_t max,uint32_t *out);

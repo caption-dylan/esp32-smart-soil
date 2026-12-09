@@ -1,14 +1,6 @@
 # Actual acceptance — simulator and physical integration
 
-## ESP32-C3 migration acceptance
-
-The current hardware target is ESP32-C3. See [migration and acceptance
-checklist](ESP32_C3_MIGRATION.md). The earlier ESP8266 build results below
-do not establish C3 build or hardware success. Do not mark physical TLS,
-provisioning, Wi-Fi, GPIO, ADC, WSS or NVS gates passed without measured
-evidence. Keep the pump disconnected until physical acceptance.
-
-## Evidence baseline (historical)
+## Evidence baseline
 
 PR #10 source CI passed all 33 Swift tests, generic iOS Debug/Release builds, Go race/vet/Linux build, and ESP8266 host tests and configured Debug/Release. The previously pending PR-specific runs for f8fefedf1d56577bc9e1d2d25626b5afbd009905 also finished successfully: iOS 48204533957, Go 48204534127, firmware 48204534058. These are build/test results, not a rendered-device certificate.
 
