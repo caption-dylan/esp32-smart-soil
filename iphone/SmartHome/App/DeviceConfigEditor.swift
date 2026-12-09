@@ -40,12 +40,12 @@ struct DeviceConfigEditor: View {
         NavigationStack {
             Form {
                 if calibration {
-                    Section("实测 ADC") {
+                    Section {
                         TextField("干燥值 (0–1023)", text: $dryText).keyboardType(.numberPad).frame(minHeight: 44)
                             .accessibilityLabel("干燥 ADC")
                         TextField("湿润值 (0–1023)", text: $wetText).keyboardType(.numberPad).frame(minHeight: 44)
                             .accessibilityLabel("湿润 ADC")
-                    } footer: {
+                    } header: { Text("实测 ADC") } footer: {
                         Text("干燥值须比湿润值至少大 20。请先停泵，分别测量干燥与湿润环境，不要使用估计值。")
                     }
                 } else {
@@ -57,7 +57,7 @@ struct DeviceConfigEditor: View {
                         }
                     }
                     if allowThreshold {
-                        Section("湿度阈值") {
+                        Section {
                             Text("启动阈值 \(draft.threshold.formatted(.number.precision(.fractionLength(0...1))))%")
                             Slider(value: $draft.threshold, in: 0...95, step: 1)
                                 .accessibilityLabel("浇水启动湿度").accessibilityValue("\(draft.threshold.formatted())%")
@@ -67,12 +67,12 @@ struct DeviceConfigEditor: View {
                                 .accessibilityLabel("湿度回差").accessibilityValue("\(draft.hysteresis.formatted())%")
                                 .frame(minHeight: 44)
                             Text("停止阈值 \((draft.threshold + draft.hysteresis).formatted())%")
-                        } footer: { Text("启动阈值与回差之和不能超过 100%。") }
+                        } header: { Text("湿度阈值") } footer: { Text("启动阈值与回差之和不能超过 100%。") }
                     }
                     if allowDuration {
-                        Section("水泵保护") {
+                        Section {
                             Stepper("最长运行 \(draft.maxSeconds) 秒", value: $draft.maxSeconds, in: 1...30).frame(minHeight: 44)
-                        } footer: { Text("设备硬性上限为 30 秒；保存配置会停止当前浇水。") }
+                        } header: { Text("水泵保护") } footer: { Text("设备硬性上限为 30 秒；保存配置会停止当前浇水。") }
                     }
                 }
                 if !candidate.valid || !calibrationInputValid {
