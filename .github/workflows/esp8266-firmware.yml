@@ -59,7 +59,7 @@ jobs:
           (cd server && go run ./cmd/enroll -id ci-soil -out "$tmp/enrollment.json" -device "$tmp/device.json")
           openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/cloud.key"
           openssl req -new -x509 -key "$tmp/cloud.key" -out "$tmp/cloud.crt" -days 1 -subj /CN=example.invalid
-          python scripts/create-device-header.py --device "$tmp/device.json" --host example.invalid --cloud-cert "$tmp/cloud.crt"
+          python scripts/create-device-header.py --device "$tmp/device.json" --host example.invalid --cloud-path /soil --cloud-cert "$tmp/cloud.crt"
           rm -rf "$tmp"
       - name: Build configured firmware
         run: pio run -e ${{ matrix.environment }}

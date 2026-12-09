@@ -14,6 +14,17 @@ final class FoundationTests: XCTestCase {
         XCTAssertNil(state.receivedAt)
         XCTAssertNotNil(state.reportedAt)
     }
+    func testServicePrefixForRESTAndWebSocket() throws {
+        let client = try HTTPClient(origin: XCTUnwrap(URL(string: "https://192.0.2.1/soil/")))
+        XCTAssertEqual(try client.url(path: "/healthz").absoluteString, "https://192.0.2.1/soil/healthz")
+        XCTAssertEqual(try client.url(path: "/api/v1/homes").absoluteString, "https://192.0.2.1/soil/api/v1/homes")
+        let socket = try client.webSocket(token: "test")
+        XCTAssertEqual(socket.originalRequest?.url?.absoluteString, "wss://192.0.2.1/soil/api/v1/ws/client")
+        socket.cancel()
+        let root = try HTTPClient(origin: XCTUnwrap(URL(string: "https://example.com")))
+        XCTAssertEqual(try root.url(path: "/healthz").absoluteString, "https://example.com/healthz")
+        XCTAssertThrowsError(try HTTPClient(origin: XCTUnwrap(URL(string: "https://example.com/soil")), trust: .leafSHA256(String(repeating: "a", count: 64))))
+    }
     func testUnsafeOriginsAndIDsRejected() throws {
         XCTAssertThrowsError(try HTTPClient(origin: XCTUnwrap(URL(string: "http://192.168.4.1:8443"))))
         XCTAssertThrowsError(try HTTPClient(origin: XCTUnwrap(URL(string: "https://example.com")), trust: .leafSHA256("bad")))

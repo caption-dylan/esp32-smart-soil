@@ -49,10 +49,11 @@ public final class HTTPClient: @unchecked Sendable {
               components.scheme?.lowercased() == "https",
               let host = components.host, !host.isEmpty,
               components.user == nil, components.password == nil, components.query == nil,
-              components.fragment == nil, components.path.isEmpty || components.path == "/",
+              components.fragment == nil, ServerConfiguration.validServicePath(components.percentEncodedPath),
               components.port.map({ (1...65535).contains($0) }) ?? true else { throw SmartHomeError.invalidEndpoint }
         if case .leafSHA256(let pin) = trust {
-            guard pin.utf8.count == 64, pin.utf8.allSatisfy({
+            guard components.path.isEmpty || components.path == "/",
+                  pin.utf8.count == 64, pin.utf8.allSatisfy({
                 (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
             }) else { throw SmartHomeError.invalidEndpoint }
         }
@@ -72,7 +73,8 @@ public final class HTTPClient: @unchecked Sendable {
         guard path.hasPrefix("/"), !path.hasPrefix("//"),
               !path.contains(".."), !path.contains("?"), !path.contains("#"),
               var parts = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { throw SmartHomeError.invalidEndpoint }
-        parts.path = path
+        let base = parts.path == "/soil" || parts.path == "/soil/" ? "/soil" : ""
+        parts.path = base + path
         parts.queryItems = query.isEmpty ? nil : query
         guard let url = parts.url else { throw SmartHomeError.invalidEndpoint }
         return url

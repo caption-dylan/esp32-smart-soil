@@ -1,11 +1,20 @@
-# Add only this site to an existing Caddyfile; preserve global options.
-# Replace PUBLIC_IPV4 with the public IPv4. Open TCP 8443 as well as ACME challenge ports.
-https://PUBLIC_IPV4:8443 {
+# Existing public IP site, preserving its TLS configuration and fallback.
+https://PUBLIC_IPV4 {
     tls {
         issuer acme {
             dir https://acme-v02.api.letsencrypt.org/directory
             profile shortlived
         }
     }
-    reverse_proxy 127.0.0.1:8767
+
+    # BEGIN SMART-HOME MANAGED PATH
+    redir /soil /soil/ 308
+    handle_path /soil/* {
+        reverse_proxy 127.0.0.1:8767
+    }
+    # END SMART-HOME MANAGED PATH
+
+    handle {
+        reverse_proxy 127.0.0.1:8766
+    }
 }

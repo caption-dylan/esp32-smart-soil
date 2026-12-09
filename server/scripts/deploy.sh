@@ -71,7 +71,7 @@ Usage: bash server/scripts/deploy.sh [options] user@host
   --arch amd64|arm64    Target architecture (default: detect on server)
   --health-url URL      Loopback health URL (overrides default backend port)
   --caddy-ip IP         Configure Caddy with a public IPv4 HTTPS certificate
-  --caddy-port PORT     Public HTTPS port (default: 8443)
+  --caddy-port PORT     Shared HTTPS port (443 only)
   --backend-port PORT   Smart Home loopback port (default with Caddy: 8767)
   --no-restart          Install files without restarting a running service
   -h, --help            Show help
@@ -111,10 +111,10 @@ if [[ -n "$health_url" ]]; then
     valid_port "$health_port" || fail 'Invalid health URL port.'
 fi
 if [[ -n "$caddy_ip" ]]; then
-    caddy_port="${caddy_port:-8443}"
+    caddy_port="${caddy_port:-443}"
     backend_port="${backend_port:-8767}"
     valid_port "$caddy_port" && valid_port "$backend_port" || fail 'Invalid HTTPS/backend port.'
-    [[ "$caddy_port" != "$backend_port" && "$caddy_port" != 80 ]] || fail 'HTTPS port must differ from backend port and port 80.'
+    [[ "$caddy_port" == 443 && "$backend_port" != 443 && "$backend_port" != 80 ]] || fail 'Shared IP routing requires HTTPS port 443 and a separate backend port.'
     health_url="http://127.0.0.1:$backend_port/healthz"
     source "$ROOT/scripts/configure-caddy.sh"
     valid_ipv4 "$caddy_ip" || fail 'Use a public IPv4 address for --caddy-ip.'
@@ -125,8 +125,7 @@ else
 fi
 public_origin=""
 if [[ -n "$caddy_ip" ]]; then
-    public_origin="https://$caddy_ip"
-    if [[ "$caddy_port" != 443 ]]; then public_origin="$public_origin:$caddy_port"; fi
+    public_origin="https://$caddy_ip/soil"
 fi
 for cmd in go ssh scp tar mktemp; do command -v "$cmd" >/dev/null || fail "Missing $cmd"; done
 ssh_opts=(); scp_opts=()
@@ -161,7 +160,7 @@ cleanup() {
 }
 trap cleanup EXIT
 COPYFILE_DISABLE=1 tar -czf "$work/smart-home.tar.gz" -C "$ROOT" \
-    bin/smart-home scripts/install.sh scripts/deploy.sh scripts/configure-caddy.sh deploy/smart-home.service configs/server.env.example
+    bin/smart-home scripts/install.sh scripts/deploy.sh scripts/configure-caddy.sh scripts/merge-caddy.py deploy/smart-home.service configs/server.env.example
 remote_dir="$(ssh ${ssh_opts[@]+"${ssh_opts[@]}"} "$target" 'umask 077; mktemp -d /tmp/smart-home-deploy.XXXXXXXX')"
 if [[ ! "$remote_dir" =~ ^/tmp/smart-home-deploy\.[A-Za-z0-9]{8}$ ]]; then
     remote_dir=""

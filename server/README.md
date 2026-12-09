@@ -57,37 +57,34 @@ From the repository root (requires local Go, SSH, SCP and tar; target Linux with
 
 The script detects Linux amd64/arm64 on the target over SSH, cross-compiles using build.sh, packages only the binary and installation files, uploads the archive using SCP, then runs install.sh remotely. Existing server.env, enrollment.json and SQLite data are not copied or overwritten. First installation (or an inactive service) is left stopped for configuration. A running service is restarted and checked at http://127.0.0.1:8766/healthz; failure returns a nonzero exit and prints recent service logs. Use --health-url for a different loopback port and --no-restart to install without restarting. Without --caddy-ip, existing Caddy configuration is not modified. Temporary archives are cleaned up. SSH host verification is not bypassed. Interactive sudo is supported; noninteractive deployment requires root or configured passwordless sudo. IPv4, DNS names and SSH aliases are accepted (use an SSH alias for IPv6). No automatic rollback is performed; back up the database before upgrades.
 
-### Caddy: shared server with public IPv4 HTTPS
+### Caddy: share the existing public IP and HTTPS port 443
 
-Use the existing Caddy instance (2.11+). No second Caddy instance or domain
-is required. Smart Home defaults to separate public HTTPS port 8443 and
-loopback backend port 8767, leaving an existing 443 -> 8766 service alone.
+With an existing simple https://IP site, run from the repository root:
 
     bash server/scripts/deploy.sh --caddy-ip YOUR_PUBLIC_IPV4 root@YOUR_PUBLIC_IPV4
-    bash server/scripts/deploy.sh --caddy-ip YOUR_PUBLIC_IPV4 --caddy-port 9443 --backend-port 8768 my-ssh-alias
 
-The deployment only replaces its own marked site in /etc/caddy/Caddyfile,
-preserves global settings and other sites, validates the entire candidate,
-backs up the old file under /var/backups/smart-home-caddy and reloads Caddy.
-An occupied backend port belonging to another process is rejected before
-installation. A conflicting Caddy site or listener must be resolved manually;
-no existing service is stopped. The script synchronizes SMART_HOME_ADDR
-and SMART_HOME_PUBLIC_URL in the Smart Home environment file. The database,
-enrollment and unrelated settings are retained. Existing installations that
-change origin may need to reconnect/re-enroll: iPhone identities are scoped
-to the origin. Keep TCP 80/443 available for ACME and open the chosen public
-HTTPS port in the firewall/security group. Caddy's Let's Encrypt shortlived
-public IP certificate is renewed automatically. TLS verification stays enabled.
+The default internal Smart Home port is 8767 (--backend-port overrides it).
+The installer uses Python 3 to merge a marked handle_path /soil/* into the
+existing IP site, wraps the original simple reverse_proxy in a fallback
+handle, and validates and backs up the full Caddyfile before reload.
+Global options, TLS and other sites are retained. Complex/imported routes
+or duplicate sites are rejected; configure such sites manually.
+The previous installer-owned standalone HTTPS site is migrated away.
+No additional public port or domain is needed. SMART_HOME_PUBLIC_URL
+becomes https://YOUR_PUBLIC_IPV4/soil; SMART_HOME_ADDR is 127.0.0.1:8767.
+Use that exact URL in iPhone settings. Existing origin-scoped identities
+are not automatically migrated. Configure enrollment and start the service
+on first installation; check:
 
-    curl -fsS https://YOUR_PUBLIC_IPV4:8443/healthz
+    curl -fsS https://YOUR_PUBLIC_IPV4/soil/healthz
 
-First install remains stopped until enrollment is configured; start the
-service manually before checking HTTPS. Running-service updates restart
-the service and check the backend and external HTTPS. Global default_sni
-is deliberately never modified; if it names a different IP, clients
-without SNI may fail certificate selection. Review it manually with the
-administrator and verify both existing and new sites. Actual firmware TLS
-trust and IP SAN support must be tested on the board.
+Generate ESP credentials using create-device-header.py --host YOUR_PUBLIC_IPV4
+--port 443 --cloud-path /soil, with the required device JSON and cloud
+certificate. Existing credential headers retain root routing until their
+DEVICE_CLOUD_PATH is explicitly set to "/soil" and firmware is rebuilt.
+ESP still pins the leaf certificate, so Caddy certificate renewals require
+a trusted pin update; path support does not solve automatic TLS trust
+rotation. Never bypass certificate verification.
 
 ### Manual installation
 

@@ -29,8 +29,9 @@ def decode(value, size):
 
 p = argparse.ArgumentParser()
 p.add_argument("--device", required=True, help="Private JSON from server/cmd/enroll")
-p.add_argument("--host", required=True, help="Cloud DNS hostname")
+p.add_argument("--host", required=True, help="Cloud DNS hostname or public IP")
 p.add_argument("--port", type=int, default=443)
+p.add_argument("--cloud-path", choices=["", "/soil"], default="", help="Cloud service path; use /soil for shared HTTPS port")
 p.add_argument("--cloud-cert", required=True, help="Trusted cloud leaf certificate PEM (obtain out of band)")
 p.add_argument("--out", default="include/device_secrets.h")
 p.add_argument("--qr", default="device-qr.json")
@@ -64,6 +65,7 @@ values = {
     "DEVICE_AP_SSID": ap_ssid,
     "DEVICE_CLOUD_HOST": args.host,
     "DEVICE_CLOUD_PORT": str(args.port),
+    "DEVICE_CLOUD_PATH": args.cloud_path,
     "DEVICE_CLOUD_CERT_SHA256": hashlib.sha256(cloud).hexdigest(),
     "DEVICE_LOCAL_CERT": local_pem,
     "DEVICE_LOCAL_KEY": local_key,

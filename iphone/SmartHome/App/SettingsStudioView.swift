@@ -227,7 +227,7 @@ struct SettingsDetail: View {
         }
         Section {
             Text("HTTPS 服务地址").font(.subheadline)
-            TextField("https://home.example.com", text: $server.draft)
+            TextField("https://公网IP/soil", text: $server.draft)
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().frame(minHeight: 44)
                 .accessibilityLabel("HTTPS 服务地址")
                 .disabled(server.checking)
@@ -243,7 +243,7 @@ struct SettingsDetail: View {
             if activeOrigin != nil || !savedOrigin.isEmpty {
                 Button("清除服务地址") { confirmDisconnect = true }.frame(minHeight: 44).disabled(server.checking)
             }
-        } header: { Text("远端服务配置") } footer: { Text("只支持 HTTPS 根地址。保存后下次启动生效，仍需主动连接。") }
+        } header: { Text("远端服务配置") } footer: { Text("支持 HTTPS 根地址及 /soil 服务地址。保存后下次启动生效，仍需主动连接。") }
         Section("局域网") {
             Button("权限检查与连接模式", action: onHelp).frame(minHeight: 44)
             if diagnostics != nil && started {

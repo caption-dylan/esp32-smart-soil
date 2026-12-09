@@ -21,9 +21,8 @@ ip="$1"; port="$2"; https_port="$3"
 valid_ipv4 "$ip" || fail 'Use a public IPv4 address for a publicly trusted IP certificate.'
 [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || fail 'Invalid backend port.'
 [[ "$https_port" =~ ^[1-9][0-9]{0,4}$ ]] && (( https_port <= 65535 )) || fail 'Invalid HTTPS port.'
-[[ "$https_port" != "$port" && "$https_port" != 80 ]] || fail 'HTTPS port must differ from backend port and port 80.'
-origin="https://$ip"
-if [[ "$https_port" != 443 ]]; then origin="$origin:$https_port"; fi
+[[ "$https_port" == 443 && "$port" != 443 && "$port" != 80 ]] || fail 'Shared IP routing requires HTTPS port 443 and a separate backend port.'
+origin="https://$ip/soil"
 [[ "$(uname -s)" == Linux && "$(id -u)" == 0 ]] || fail 'Run on Linux as root.'
 command -v caddy >/dev/null || fail 'Install Caddy 2.11+ from https://caddyserver.com/docs/install before deploying.'
 version="$(caddy version)"
@@ -42,28 +41,8 @@ candidate="$(mktemp /etc/caddy/.smart-home.XXXXXXXX)"
 env_candidate="$(mktemp /etc/smart-home/.server.env.XXXXXXXX)"
 cleanup() { rm -f -- "$candidate" "$env_candidate"; }
 trap cleanup EXIT
-awk '
-  $0 == "# BEGIN SMART-HOME MANAGED IP" { if (inside || seen++) exit 2; inside=1; next }
-  $0 == "# END SMART-HOME MANAGED IP" { if (!inside) exit 2; inside=0; next }
-  !inside { print }
-  END { if (inside) exit 2 }
-' "$config" > "$candidate" || fail 'Invalid managed Caddy section; original configuration preserved.'
-# Never change global default_sni or unrelated sites in a shared instance.
-# Verify the existing TLS configuration using the public HTTPS health check.
-cat >> "$candidate" <<EOF
-
-# BEGIN SMART-HOME MANAGED IP
-$origin {
-    tls {
-        issuer acme {
-            dir https://acme-v02.api.letsencrypt.org/directory
-            profile shortlived
-        }
-    }
-    reverse_proxy 127.0.0.1:$port
-}
-# END SMART-HOME MANAGED IP
-EOF
+command -v python3 >/dev/null || fail 'Python 3 is required to merge the existing Caddy site.'
+python3 "$(dirname "$0")/merge-caddy.py" "$config" "$ip" "$port" > "$candidate" || fail 'Cannot safely merge /soil; original Caddyfile preserved.'
 # Preserve the original Caddyfile mode and ownership. Validate the entire config
 # (including imports relative to /etc/caddy) before replacing it.
 chmod --reference="$config" "$candidate"

@@ -6,7 +6,8 @@ final class SettingsStudioTests: XCTestCase {
     func testServerOriginRejectsSecretsAndPaths() throws {
         XCTAssertEqual(ServerConfiguration.origin(" HTTPS://Example.COM/ ")?.absoluteString, "https://example.com")
         XCTAssertEqual(ServerConfiguration.origin("https://example.com:8443")?.absoluteString, "https://example.com:8443")
-        for value in ["http://example.com", "https://user:pass@example.com", "https://example.com/api", "https://example.com?token=secret", "https://example.com#fragment", "https://example.com:0", ""] {
+        XCTAssertEqual(ServerConfiguration.origin("https://192.0.2.1/soil/")?.absoluteString, "https://192.0.2.1/soil")
+        for value in ["https://example.com/soil/../api", "https://example.com/%73oil", "https://example.com/soil//", "http://example.com", "https://user:pass@example.com", "https://example.com/api", "https://example.com?token=secret", "https://example.com#fragment", "https://example.com:0", ""] {
             XCTAssertNil(ServerConfiguration.origin(value), value)
         }
     }

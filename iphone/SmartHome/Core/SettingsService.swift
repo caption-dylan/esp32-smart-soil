@@ -18,14 +18,18 @@ public enum SettingsResult: Equatable, Sendable {
     case saved, invalid, conflict, unavailable, uncertain
 }
 public struct ServerConfiguration {
+    static func validServicePath(_ path: String) -> Bool {
+        ["", "/", "/soil", "/soil/"].contains(path)
+    }
     public static func origin(_ input: String) -> URL? {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value.utf8.count <= 512, !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
               !value.contains(" "), var parts = URLComponents(string: value),
               parts.scheme?.lowercased() == "https", let host = parts.host, !host.isEmpty,
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
-              parts.path.isEmpty || parts.path == "/", parts.port.map({ (1...65535).contains($0) }) ?? true else { return nil }
-        parts.scheme = "https"; parts.host = host.lowercased(); parts.path = ""
+              validServicePath(parts.percentEncodedPath), parts.port.map({ (1...65535).contains($0) }) ?? true else { return nil }
+        parts.scheme = "https"; parts.host = host.lowercased()
+        parts.path = parts.path == "/soil" || parts.path == "/soil/" ? "/soil" : ""
         return parts.url
     }
 }

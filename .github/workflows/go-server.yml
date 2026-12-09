@@ -41,5 +41,6 @@ jobs:
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
           bash scripts/deploy.sh --help
+          python3 scripts/test-merge-caddy.py
       - name: Cross compile Linux
         run: bash scripts/build.sh

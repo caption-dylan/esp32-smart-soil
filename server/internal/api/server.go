@@ -68,7 +68,7 @@ func ok(v any)result{return result{200,v}}
 func created(v any)result{return result{201,v}}
 func accepted(v any)result{return result{202,v}}
 func New(store *db.Store,enrollmentPath,publicURL string)(*Server,error){
-	if publicURL!=""{u,e:=url.Parse(publicURL);if e!=nil||u.Scheme!="https"||u.Host==""||u.User!=nil||u.RawQuery!=""||u.Fragment!=""||strings.Trim(u.Path,"/")!=""{return nil,errors.New("SMART_HOME_PUBLIC_URL must be an HTTPS origin")}}
+	if publicURL!=""{u,e:=url.Parse(publicURL);if e!=nil||u.Scheme!="https"||u.Host==""||u.User!=nil||u.RawQuery!=""||u.Fragment!=""||u.ForceQuery||strings.Contains(publicURL,"#")||(u.EscapedPath()!=""&&u.EscapedPath()!="/"&&u.EscapedPath()!="/soil"&&u.EscapedPath()!="/soil/"){return nil,errors.New("SMART_HOME_PUBLIC_URL must be an HTTPS origin or /soil base URL")}}
 	ctx,cancel:=context.WithCancel(context.Background())
 	s:=&Server{store:store,mux:http.NewServeMux(),enrollment:map[string]model.Enrollment{},publicURL:strings.TrimRight(publicURL,"/"),devices:map[string]*peer{},clients:map[*peer]string{},limits:map[string]rate{},ctx:ctx,cancel:cancel}
 	if enrollmentPath!=""{b,e:=os.ReadFile(enrollmentPath);if e!=nil{cancel();return nil,e};var entries []model.Enrollment;if e=json.Unmarshal(b,&entries);e!=nil{cancel();return nil,e};for _,v:=range entries{_,e:=key(v.PublicKey);h,he:=hex.DecodeString(v.OwnershipHash);if !validID(v.HardwareID)||e!=nil||he!=nil||len(h)!=32||s.enrollment[v.HardwareID].HardwareID!=""{cancel();return nil,errors.New("invalid or duplicate device enrollment")};s.enrollment[v.HardwareID]=v}}

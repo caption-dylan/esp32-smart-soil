@@ -22,12 +22,15 @@ import (
 )
 
 type testAPI struct{t *testing.T; s *Server; url string}
-func fixture(t *testing.T)*testAPI{
+func fixture(t *testing.T)*testAPI{return fixtureAt(t,"https://example.test","")}
+func fixtureAt(t *testing.T,publicURL,basePath string)*testAPI{
 	store,e:=db.Open(filepath.Join(t.TempDir(),"test.sqlite3"));if e!=nil{t.Fatal(e)}
-	s,e:=New(store,"","https://example.test");if e!=nil{t.Fatal(e)}
-	h:=httptest.NewServer(s)
+	s,e:=New(store,"",publicURL);if e!=nil{t.Fatal(e)}
+	var handler http.Handler=s
+	if basePath!=""{handler=http.StripPrefix(basePath,s)}
+	h:=httptest.NewServer(handler)
 	t.Cleanup(func(){s.Close();h.Close();store.DB.Close()})
-	return &testAPI{t,s,h.URL}
+	return &testAPI{t,s,h.URL+basePath}
 }
 func(a *testAPI)call(method,path,token string,body any,status int)map[string]any{
 	a.t.Helper()
@@ -89,7 +92,7 @@ func TestAuthAndHomes(t *testing.T){
 	a.call("GET",prefix+"/homes",str(re,"accessToken"),nil,401)
 }
 func TestProvisionAndDeviceLifecycle(t *testing.T){
-	a:=fixture(t);token:=str(a.login("owner"),"accessToken");other:=str(a.login("other"),"accessToken")
+	a:=fixtureAt(t,"https://example.test/soil/","/soil");token:=str(a.login("owner"),"accessToken");other:=str(a.login("other"),"accessToken")
 	h:=str(a.call("POST",prefix+"/homes",token,map[string]string{"name":"Home"},201),"id")
 	rid:=str(a.call("POST",prefix+"/homes/"+h+"/rooms",token,map[string]string{"name":"Balcony"},201),"id")
 	pk,priv:=keys(t);ownership:=secret()
@@ -106,6 +109,7 @@ func TestProvisionAndDeviceLifecycle(t *testing.T){
 	a.call("POST",prefix+"/devices/register","",reg,403)
 	reg["registrationProof"]=sign(priv,"smart-home/device/v1\nsoil-01\n"+sid+"\n"+claim)
 	d:=a.call("POST",prefix+"/devices/register","",reg,201);id:=str(d,"deviceId");base:=prefix+"/devices/"+id
+	if str(d,"wsUrl")!="wss://example.test/soil/api/v1/ws/device"{t.Fatal("incorrect device websocket URL",d["wsUrl"])}
 	a.call("POST",prefix+"/devices/register","",reg,410)
 	a.call("GET",prefix+"/devices",token,nil,200)
 	a.call("GET",base,token,nil,200);a.call("GET",base,other,nil,403)

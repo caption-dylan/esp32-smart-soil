@@ -1,6 +1,9 @@
 #include "device_http.h"
 #ifdef SMART_SOIL_PROVISIONED
 #include "device_secrets.h"
+#ifndef DEVICE_CLOUD_PATH
+#define DEVICE_CLOUD_PATH "" /* Existing provisioned headers retain root routing. */
+#endif
 #include "device_runtime.h"
 #include "mbedtls/base64.h"
 #include "mbedtls/sha1.h"
@@ -128,7 +131,7 @@ bool device_http_reply(device_tls_t *t,int status,const char *json)
 bool device_http_register(device_tls_t *t,const char *json,char *reply,size_t cap,int *status)
 {
     char h[420];
-    int n=snprintf(h,sizeof h,"POST /api/v1/devices/register HTTP/1.1\r\nHost: %s:%s\r\nContent-Type: application/json\r\nContent-Length: %u\r\nConnection: close\r\n\r\n",DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,(unsigned)strlen(json));
+    int n=snprintf(h,sizeof h,"POST " DEVICE_CLOUD_PATH "/api/v1/devices/register HTTP/1.1\r\nHost: %s:%s\r\nContent-Type: application/json\r\nContent-Length: %u\r\nConnection: close\r\n\r\n",DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,(unsigned)strlen(json));
     device_http_header_t res;
     if(n<=0||(size_t)n>=sizeof h||!device_tls_write(t,h,(size_t)n)||!device_tls_write(t,json,strlen(json))||!device_http_header(t,&res,true))return false;
     *status=res.status;return device_http_body(t,&res,reply,cap,true);
@@ -143,7 +146,7 @@ bool device_ws_upgrade(device_tls_t *t,const char *id,const char *token,int *sta
     if(k<=0||(size_t)k>=sizeof challenge)return false;
     mbedtls_sha1((const unsigned char*)challenge,(size_t)k,hash);
     if(mbedtls_base64_encode(expected,sizeof expected,&n,hash,sizeof hash)!=0)return false;expected[n]=0;
-    char h[768];k=snprintf(h,sizeof h,"GET /api/v1/ws/device HTTP/1.1\r\nHost: %s:%s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\nAuthorization: Bearer %s\r\nX-Device-ID: %s\r\n\r\n",DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,key,token,id);
+    char h[768];k=snprintf(h,sizeof h,"GET " DEVICE_CLOUD_PATH "/api/v1/ws/device HTTP/1.1\r\nHost: %s:%s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\nAuthorization: Bearer %s\r\nX-Device-ID: %s\r\n\r\n",DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,key,token,id);
     device_http_header_t res;
     if(k<=0||(size_t)k>=sizeof h||!device_tls_write(t,h,(size_t)k)||!device_http_header(t,&res,true))return false;
     *status=res.status;

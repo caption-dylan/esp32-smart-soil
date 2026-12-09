@@ -9,6 +9,7 @@
 #define DEVICE_AP_SSID ""
 #define DEVICE_CLOUD_HOST ""
 #define DEVICE_CLOUD_PORT "443"
+#define DEVICE_CLOUD_PATH "/soil"
 #define DEVICE_CLOUD_CERT_SHA256 ""
 #define DEVICE_LOCAL_CERT ""
 #define DEVICE_LOCAL_KEY ""
