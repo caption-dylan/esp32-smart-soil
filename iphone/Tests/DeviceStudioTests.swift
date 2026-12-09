@@ -1,0 +1,71 @@
+import XCTest
+@testable import SmartHomeCore
+
+final class DeviceStudioTests: XCTestCase {
+    @MainActor
+    func testDraftBoundsAndCalibration() async throws {
+        let model = HomeStudioModel(repository: MockRepository(), isDemo: true)
+        await model.load()
+        let config = try XCTUnwrap(model.card("mock-soil")?.config)
+        var draft = DeviceConfigDraft(config: config)
+        XCTAssertTrue(draft.valid)
+        XCTAssertEqual(draft.changes(from: config), [:])
+        draft.threshold = 95
+        draft.hysteresis = 10
+        XCTAssertFalse(draft.valid)
+        draft.threshold = 30
+        draft.maxSeconds = 31
+        XCTAssertFalse(draft.valid)
+        draft.maxSeconds = 10
+        draft.autoMode = true
+        draft.dryRaw = 300
+        draft.wetRaw = 294
+        XCTAssertFalse(draft.valid)
+        draft.dryRaw = 720
+        XCTAssertTrue(draft.valid)
+        XCTAssertEqual(draft.changes(from: config)?["dryRaw"], .number(720))
+    }
+    @MainActor
+    func testSaveReconcilesAppliedVersionAndSharedState() async throws {
+        let model = HomeStudioModel(repository: MockRepository(), isDemo: true)
+        await model.load()
+        let config = try XCTUnwrap(model.card("mock-soil")?.config)
+        var draft = DeviceConfigDraft(config: config)
+        draft.threshold = 35
+        draft.maxSeconds = 8
+        draft.autoMode = true
+        let result = await model.saveConfig(deviceID: "mock-soil", draft: draft)
+        XCTAssertEqual(result, .applied)
+        XCTAssertEqual(model.card("mock-soil")?.appliedConfig?.version, 2)
+        XCTAssertEqual(model.card("mock-soil")?.appliedConfig?.moistureThreshold, 35)
+        XCTAssertEqual(model.card("mock-soil")?.appliedConfig?.maxPumpDurationSeconds, 8)
+        XCTAssertEqual(model.card("mock-soil")?.reading?.state.autoMode, true)
+        let stale = await model.saveConfig(deviceID: "mock-soil", draft: draft)
+        XCTAssertEqual(stale, .conflict)
+    }
+    @MainActor
+    func testOfflineCannotEdit() async throws {
+        let model = HomeStudioModel(repository: MockRepository(studio: true), isDemo: true)
+        await model.load()
+        XCTAssertFalse(model.canEditConfig("mock-offline"))
+        var draft = DeviceConfigDraft(config: try XCTUnwrap(model.card("mock-offline")?.config))
+        draft.threshold = 35
+        let result = await model.saveConfig(deviceID: "mock-offline", draft: draft)
+        XCTAssertEqual(result, .unavailable)
+    }
+    @MainActor
+    func testMockHistoryRangeAndEmpty() async throws {
+        let now = Date()
+        let model = HomeStudioModel(repository: MockRepository(studio: true), isDemo: true)
+        await model.load()
+        let day = try await model.moistureHistory(deviceID: "mock-soil", hours: 24, now: now)
+        let week = try await model.moistureHistory(deviceID: "mock-soil", hours: 168, now: now)
+        XCTAssertEqual(day.count, 24)
+        XCTAssertEqual(week.count, 42)
+        XCTAssertTrue(day.allSatisfy { (0...100).contains($0.value) && $0.recordedAt <= now && $0.deviceId == "mock-soil" })
+        let empty = HomeStudioModel(repository: MockRepository(), isDemo: true)
+        await empty.load()
+        let points = try await empty.moistureHistory(deviceID: "mock-soil", hours: 24)
+        XCTAssertTrue(points.isEmpty)
+    }
+}
