@@ -200,8 +200,8 @@ struct DeviceStudioView: View {
                         PointMark(x: .value("时间", point.recordedAt), y: .value("湿度", point.value))
                             .foregroundStyle(palette.accent).symbolSize(10)
                     }
-                    .chartYScale(domain: 0...100)
-                    .chartYAxis { AxisMarks(values: [0, 25, 50, 75, 100]) { AxisGridLine(); AxisValueLabel() } }
+                    .chartYScale(domain: 0.0...100.0)
+                    .chartYAxis { AxisMarks(values: [0.0, 25.0, 50.0, 75.0, 100.0]) { AxisGridLine(); AxisValueLabel() } }
                     .frame(height: 175)
                     .accessibilityLabel("湿度百分比历史")
                     if let latest = history.last {
