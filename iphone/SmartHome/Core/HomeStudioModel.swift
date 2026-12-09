@@ -60,6 +60,9 @@ public final class HomeStudioModel {
     public private(set) var feedback: [String: HomeActionFeedback] = [:]
     public private(set) var refreshFailed = false
     public private(set) var refreshing = false
+    public private(set) var managing = false
+    public private(set) var managementResult: SettingsResult?
+    private var blockedDevices: Set<String> = []
     public private(set) var configFeedback: [String: ConfigSaveResult] = [:]
     private var pendingConfigVersions: [String: Int] = [:]
     private var pendingConfigCommands: [String: String] = [:]
@@ -90,7 +93,7 @@ public final class HomeStudioModel {
         selectedHomeID = id
     }
     public func card(_ id: String) -> HomeDeviceCard? { cards.first { $0.id == id } }
-    public func isBusy(_ id: String) -> Bool { actionIDs.contains(id) }
+    public func isBusy(_ id: String) -> Bool { managing || blockedDevices.contains(id) || actionIDs.contains(id) }
     public func startAllowed(_ id: String) -> Bool {
         guard !isBusy(id), let card = card(id), card.canWater, pendingConfigVersions[id] == nil else { return false }
         if let until = configBlockedUntil[id], (card.reading?.observedAt ?? .distantPast) < until { return false }
@@ -101,7 +104,7 @@ public final class HomeStudioModel {
         return true
     }
     public func load() async {
-        guard !refreshing else { return }
+        guard !refreshing, !managing else { return }
         refreshing = true
         if phase != .ready { phase = .loading }
         defer { refreshing = false }
@@ -148,7 +151,7 @@ public final class HomeStudioModel {
         await createHome(name: name)
     }
     public func createHome(name: String) async {
-        guard !refreshing, SetupInput.validName(name) else { return }
+        guard !refreshing, !managing, SetupInput.validName(name) else { return }
         do {
             let home = try await repository.createHome(name: name)
             await load()
@@ -284,5 +287,68 @@ public final class HomeStudioModel {
             cursor = next
         }
         throw SmartHomeError.invalidResponse
+    }
+
+    public func manage(_ mutation: SettingsMutation) async -> SettingsResult {
+        guard phase == .ready, !refreshFailed, !refreshing, !managing, actionIDs.isEmpty,
+              let management = repository as? any ManagementRepository else { return .unavailable }
+        managing = true
+        managementResult = nil
+        var result: SettingsResult = .saved
+        var unbinding: String?
+        func validName(_ text: String) throws -> String {
+            let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard SetupInput.validName(name) else { throw SmartHomeError.invalidInput }
+            return name
+        }
+        do {
+            switch mutation {
+            case .createHome(let name):
+                _ = try await repository.createHome(name: validName(name))
+            case .renameHome(let id, let name):
+                guard homes.contains(where: { $0.id == id }) else { throw SmartHomeError.invalidInput }
+                let value = try await management.renameHome(id: id, name: validName(name))
+                guard value.id == id else { throw SmartHomeError.invalidResponse }
+            case .deleteHome(let id):
+                guard homes.contains(where: { $0.id == id }),
+                      !rooms.contains(where: { $0.homeId == id }),
+                      !cards.contains(where: { $0.device.homeId == id }) else { throw SmartHomeError.rejected(status: 409, code: "RESOURCE_CONFLICT") }
+                try await management.deleteHome(id: id)
+            case .createRoom(let homeID, let name):
+                guard homes.contains(where: { $0.id == homeID }) else { throw SmartHomeError.invalidInput }
+                _ = try await repository.createRoom(homeID: homeID, name: validName(name))
+            case .renameRoom(let id, let name):
+                guard rooms.contains(where: { $0.id == id }) else { throw SmartHomeError.invalidInput }
+                let value = try await management.renameRoom(id: id, name: validName(name))
+                guard value.id == id else { throw SmartHomeError.invalidResponse }
+            case .deleteRoom(let id):
+                guard rooms.contains(where: { $0.id == id }), !cards.contains(where: { $0.device.roomId == id }) else {
+                    throw SmartHomeError.rejected(status: 409, code: "RESOURCE_CONFLICT")
+                }
+                try await management.deleteRoom(id: id)
+            case .editDevice(let id, let name, let roomID):
+                guard let device = card(id)?.device, roomID == nil || rooms.contains(where: { $0.id == roomID && $0.homeId == device.homeId }) else {
+                    throw SmartHomeError.invalidInput
+                }
+                let value = try await management.renameDevice(deviceID: id, name: validName(name), roomID: roomID)
+                guard value.id == id, value.homeId == device.homeId, value.roomId == roomID else { throw SmartHomeError.invalidResponse }
+            case .unbind(let id, let disconnected):
+                guard disconnected, card(id) != nil else { throw SmartHomeError.invalidInput }
+                unbinding = id
+                blockedDevices.insert(id)
+                try await management.unbindDevice(id: id)
+                cards.removeAll { $0.id == id }
+            }
+        } catch SmartHomeError.invalidInput { result = .invalid }
+        catch SmartHomeError.rejected(let status, _) where (400..<500).contains(status) {
+            result = status == 409 ? .conflict : .invalid
+        } catch { result = .uncertain }
+        managing = false
+        await load()
+        if let id = unbinding, result != .uncertain || (!refreshFailed && card(id) == nil) {
+            blockedDevices.remove(id)
+        }
+        managementResult = result
+        return result
     }
 }
