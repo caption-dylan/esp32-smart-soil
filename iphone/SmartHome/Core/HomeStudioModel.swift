@@ -62,6 +62,7 @@ public final class HomeStudioModel {
     public private(set) var refreshing = false
     public private(set) var configFeedback: [String: ConfigSaveResult] = [:]
     private var pendingConfigVersions: [String: Int] = [:]
+    private var pendingConfigCommands: [String: String] = [:]
     private var configBlockedUntil: [String: Date] = [:]
     private var actionIDs: Set<String> = []
     private var uncertainUntil: [String: Date] = [:]
@@ -123,6 +124,7 @@ public final class HomeStudioModel {
                 if let version = pendingConfigVersions[card.id], card.reading?.isLive == true,
                    card.appliedConfig?.version == version {
                     pendingConfigVersions.removeValue(forKey: card.id)
+                    pendingConfigCommands.removeValue(forKey: card.id)
                     configFeedback[card.id] = .applied
                 }
             }
@@ -186,6 +188,7 @@ public final class HomeStudioModel {
         guard let card = card(id), card.reading?.isLive == true, card.config != nil,
               !isBusy(id), pendingConfigVersions[id] == nil else { return false }
         if let until = configBlockedUntil[id], (card.reading?.observedAt ?? .distantPast) < until { return false }
+        if let until = uncertainUntil[id], (card.reading?.observedAt ?? .distantPast) < until { return false }
         return card.reading?.route != .cached
     }
 
@@ -218,6 +221,7 @@ public final class HomeStudioModel {
                 result = .uncertain
             default:
                 pendingConfigVersions[deviceID] = receipt.desiredConfigVersion
+                pendingConfigCommands[deviceID] = id
                 result = .pending
             }
         } catch SmartHomeError.rejected(let status, _) where status == 409 {
@@ -241,7 +245,17 @@ public final class HomeStudioModel {
               desired.version >= expected else { return }
         if card.appliedConfig?.version == desired.version {
             pendingConfigVersions.removeValue(forKey: deviceID)
-            configFeedback[deviceID] = .applied
+            pendingConfigCommands.removeValue(forKey: deviceID)
+            configFeedback[deviceID] = desired.version == expected ? .applied : .conflict
+        } else if let id = pendingConfigCommands[deviceID],
+                  let receipt = try? await repository.commandStatus(deviceID: deviceID, commandID: id, route: isDemo ? .mock : .remote),
+                  pendingConfigCommands[deviceID] == id {
+            if receipt.status == "FAILED" || receipt.status == "TIMEOUT" {
+                pendingConfigVersions.removeValue(forKey: deviceID)
+                pendingConfigCommands.removeValue(forKey: deviceID)
+                configBlockedUntil[deviceID] = Date().addingTimeInterval(90)
+                configFeedback[deviceID] = receipt.status == "FAILED" ? .rejected : .uncertain
+            }
         }
     }
 
