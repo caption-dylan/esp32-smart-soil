@@ -8,7 +8,15 @@ public actor HybridRepository: HomeRepository {
     public init(remote: any HomeRepository, local: any DeviceLocalProvider) {
         self.remote = remote; self.local = local
     }
-    public func snapshot() async throws -> HomeSnapshot { try await remote.snapshot() }
+    public func snapshot() async throws -> HomeSnapshot {
+        let snapshot = try await remote.snapshot()
+        var devices: [Device] = []
+        // Stage 3 lists registered devices even before completion. Hide known local in-progress setup.
+        for device in snapshot.devices {
+            if try await local.isPendingSetup(hardwareID: device.hardwareId) == false { devices.append(device) }
+        }
+        return HomeSnapshot(homes: snapshot.homes, rooms: snapshot.rooms, devices: devices)
+    }
     public func createHome(name: String) async throws -> Home { try await remote.createHome(name: name) }
     public func createRoom(homeID: String, name: String) async throws -> Room { try await remote.createRoom(homeID: homeID, name: name) }
     public func reading(deviceID: String) async throws -> DeviceReading {
