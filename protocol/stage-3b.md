@@ -35,6 +35,14 @@ on the board. Peers that send oversized records may fail to connect; never
 disable certificate checks to work around this. This is a compatibility
 trade-off, not full 16 KiB TLS record support.
 
+After successful RSA TLS handshake the board reported 5416 bytes free. Local
+HTTP now allocates only Content-Length+1 for nonempty bodies, wipes and frees
+the raw buffer immediately after parsing, and reuses the network task's
+existing binding snapshot. Empty GET/POST requests allocate no body buffer.
+Serial diagnostics report fixed request stage, body length, response status
+and available heap, never credentials. Confirm info/challenge/verify/scan
+on physical hardware; this is not proof of full provisioning or WSS success.
+
 ## Provisioning (AP HTTPS)
 
 Unbound device opens unique WPA2 SoftAP for five minutes at boot; connect using QR credentials, https://192.168.4.1:8443. AP listener binds only AP address. Bound device disables AP. If window expires reboot unbound device. App creates Go provisioning session before joining AP.

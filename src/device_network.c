@@ -146,7 +146,7 @@ static bool cloud_step(const device_binding_t *b,char *rx)
     }
     return true;
 }
-static bool serve_local(bool *reconfigure)
+static bool serve_local(device_binding_t *binding,bool *reconfigure)
 {
     if(!listener_open)return false;
     mbedtls_net_context accepted;mbedtls_net_init(&accepted);size_t peer_len=0;
@@ -158,7 +158,10 @@ static bool serve_local(bool *reconfigure)
     device_tls_t *tls=calloc(1,sizeof *tls);
     if(tls){
         device_tls_init(tls);
-        if(device_tls_local(tls,&accepted))device_local_handle(tls,ap_mode,registration_error,reconfigure);
+        if(device_tls_local(tls,&accepted)){
+            bool ok=device_local_handle(tls,ap_mode,registration_error,binding,reconfigure);
+            printf("Local HTTP %s: free_heap=%u\r\n",ok?"complete":"failed",(unsigned)system_get_free_heap_size());
+        }
         device_tls_close(tls);free(tls);
     }else printf("Local TLS context allocation failed: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());
     mbedtls_net_free(&accepted);return true;
@@ -199,7 +202,7 @@ static void network_task(void *arg)
         }
         if(ap_mode||(bound&&online)){
             (void)listener_start();bool reconfigure=false;
-            if(serve_local(&reconfigure)&&reconfigure){
+            if(serve_local(b,&reconfigure)&&reconfigure){
                 if(device_runtime_binding(b)){
                     registration_error=NULL;configure_station(b);last_register=device_now_ms()-5000U;
                     delay_ms(100);continue;

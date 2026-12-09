@@ -34,10 +34,11 @@ static bool verified(void){return pair_verified&&fresh(verified_at,120000U);}
 static bool method(const device_http_header_t *h,const char *m,const char *p){return !strcmp(h->method,m)&&!strcmp(h->path,p);}
 static bool reply(device_tls_t *tls,int status,const char *code,cJSON *data)
 {
-    cJSON *o=cJSON_CreateObject();if(!o){cJSON_Delete(data);return false;}
+    printf("Local HTTP reply: status=%d, code=%s, free_heap=%u\r\n",status,code,(unsigned)system_get_free_heap_size());
+    cJSON *o=cJSON_CreateObject();if(!o){cJSON_Delete(data);printf("Local HTTP envelope allocation failed\r\n");return false;}
     cJSON_AddStringToObject(o,"code",code);cJSON_AddStringToObject(o,"message","");
     cJSON_AddItemToObject(o,"data",data?data:cJSON_CreateNull());
-    char *s=cJSON_PrintUnformatted(o);cJSON_Delete(o);if(!s)return false;
+    char *s=cJSON_PrintUnformatted(o);cJSON_Delete(o);if(!s){printf("Local HTTP JSON serialization failed\r\n");return false;}
     bool ok=device_http_reply(tls,status,s);free(s);return ok;
 }
 static bool error(device_tls_t *tls,int status,const char *code){return reply(tls,status,code,NULL);}
@@ -158,16 +159,34 @@ static bool local_command(device_tls_t *tls,cJSON *body)
     if(r!=DEVICE_OK)cJSON_AddStringToObject(o,"errorCode",device_result_code(r));
     return reply(tls,200,"OK",o);
 }
-bool device_local_handle(device_tls_t *tls,bool ap,const char *registration_error,bool *reconfigure)
+bool device_local_handle(device_tls_t *tls,bool ap,const char *registration_error,device_binding_t *b,bool *reconfigure)
 {
     device_http_header_t h;*reconfigure=false;
-    if(!device_http_header(tls,&h,false)||h.chunked)return false;
-    char *raw=malloc(HTTP_LIMIT+1);device_binding_t *b=malloc(sizeof *b);
-    if(!raw||!b){free(raw);free(b);return error(tls,503,"STORAGE_ERROR");}
+    if(!device_http_header(tls,&h,false)||h.chunked){
+        printf("Local HTTP header rejected or read failed: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());
+        return false;
+    }
+    const char *stage=method(&h,"GET","/local/v1/info")?"info":
+        method(&h,"POST","/local/v1/pair/challenge")?"challenge":
+        method(&h,"POST","/local/v1/pair/verify")?"verify":
+        !strcmp(h.path,"/local/v1/wifi/scan")?"scan":
+        !strcmp(h.path,"/local/v1/wifi/configure")?"configure":"other";
+    printf("Local HTTP request: stage=%s, content_length=%d, free_heap=%u\r\n",stage,h.length,(unsigned)system_get_free_heap_size());
     bool ok=false;cJSON *body=NULL;
-    if(!device_http_body(tls,&h,raw,HTTP_LIMIT+1,false)){ok=error(tls,400,"INVALID_ARGUMENT");goto done;}
-    if(raw[0]){body=device_json_parse(raw);if(!body){ok=error(tls,400,"INVALID_ARGUMENT");goto done;}}
-    if(!device_runtime_binding(b)||b->revoked){ok=error(tls,503,"STORAGE_ERROR");goto done;}
+    /* GET and empty POST requests need no body allocation. The parser already
+     * rejects oversized Content-Length and chunked requests. */
+    if(h.length>0){
+        size_t cap=(size_t)h.length+1;
+        char *raw=malloc(cap);
+        if(!raw){printf("Local HTTP body allocation failed: bytes=%u\r\n",(unsigned)cap);return error(tls,503,"STORAGE_ERROR");}
+        bool received=device_http_body(tls,&h,raw,cap,false);
+        if(received)body=device_json_parse(raw);
+        memset(raw,0,cap);free(raw);
+        if(!received||!body){printf("Local HTTP body read or JSON parse failed\r\n");return error(tls,400,"INVALID_ARGUMENT");}
+    }
+    /* Reuse the network task's existing binding snapshot rather than allocating
+     * another credential-bearing buffer after the TLS handshake. */
+    if(!b||!device_runtime_binding(b)||b->revoked){ok=error(tls,503,"STORAGE_ERROR");goto done;}
     bool bound=b->device_id[0]!=0;
     if(method(&h,"GET","/local/v1/info")){
         cJSON *o=cJSON_CreateObject();if(!o){ok=false;goto done;}
@@ -224,6 +243,6 @@ bool device_local_handle(device_tls_t *tls,bool ap,const char *registration_erro
     }else if(method(&h,"PATCH","/local/v1/config"))ok=error(tls,409,"CONFIG_SYNC_REQUIRED");
     else ok=error(tls,404,"NOT_FOUND");
 done:
-    cJSON_Delete(body);memset(raw,0,HTTP_LIMIT+1);memset(b,0,sizeof *b);free(raw);free(b);return ok;
+    cJSON_Delete(body);return ok;
 }
 #endif
