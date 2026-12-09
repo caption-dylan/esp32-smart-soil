@@ -155,7 +155,7 @@ struct HomeStudioRoot: View {
             })) {
                 Section("智能家居") {
                     ForEach(StudioSection.allCases) { item in
-                        Label(item.title, systemImage: item.symbol).frame(minHeight: 44).tag(item)
+                        Label(item.title, systemImage: item.symbol).frame(minHeight: 44).accessibilityIdentifier("studioSection." + item.rawValue).tag(item)
                     }
                 }
                 if !model.homes.isEmpty {
