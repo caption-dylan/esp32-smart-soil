@@ -48,6 +48,15 @@ final class StudioAcceptanceTests: XCTestCase {
         if tab.exists { tap(tab, scroll: false) }
         else { tap(app.descendants(matching: .any).matching(identifier: "studioSection.settings").firstMatch, scroll: false) }
     }
+    func testConfiguredServiceLoadsWithoutManualConnect() throws {
+        app.terminate()
+        app.launchEnvironment["SMART_HOME_UI_TEST_DEMO"] = "0"
+        app.launchEnvironment["SMART_HOME_UI_TEST_CONFIGURED"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["deviceCard.mock-soil"].firstMatch.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["连接服务"].exists)
+        XCTAssertFalse(app.buttons["配置服务"].exists)
+    }
     func testHomeAndDevice() throws {
         capture("01-home")
         let card = app.buttons["deviceCard.mock-soil"].firstMatch

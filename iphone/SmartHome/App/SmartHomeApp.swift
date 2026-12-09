@@ -15,13 +15,15 @@ struct SmartHomeApp: App {
         let defaults = UserDefaults.standard
         var value = defaults.bool(forKey: "serverOriginConfigured.v1") ? defaults.string(forKey: "serverOrigin.v1") ?? "" : ""
         #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.environment["SMART_HOME_UI_TEST_DEMO"] == "1" {
+        let uiTestConfigured = ProcessInfo.processInfo.environment["SMART_HOME_UI_TEST_CONFIGURED"] == "1"
+        if ProcessInfo.processInfo.environment["SMART_HOME_UI_TEST_DEMO"] == "1" || uiTestConfigured {
+            // Simulator-only fixture exercises the configured-service UI without any network or real credentials.
             let mock = MockRepository(studio: true)
-            _model = State(initialValue: HomeStudioModel(repository: mock, isDemo: true))
+            _model = State(initialValue: HomeStudioModel(repository: mock, isDemo: !uiTestConfigured))
             setupFactory = { MockSetupService(repository: mock) }
             localAccess = LocalAccessGate()
             diagnostics = nil
-            activeOrigin = nil
+            activeOrigin = uiTestConfigured ? "https://example.invalid/soil" : nil
             invalidServer = false
             return
         }

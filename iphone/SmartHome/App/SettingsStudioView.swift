@@ -152,7 +152,7 @@ struct SettingsDetail: View {
             Button("保存，下次启动生效") {
                 guard server.canSave, let url = server.verified else { return }
                 savedOrigin = url.absoluteString; configured = true
-                status = "已保存。关闭并重新打开 App 后，主动连接新服务。旧服务身份和设备不会被删除。"
+                status = "已保存。重新打开 App 后自动连接新服务，无需手动连接。旧服务身份和设备不会被删除。"
             }
             Button("取消", role: .cancel) {}
         } message: { Text("不同服务使用独立身份。不会把现有 Token、设备或家庭迁移至新服务。") }
@@ -164,7 +164,7 @@ struct SettingsDetail: View {
         } message: { Text("不会删除远端家庭、设备或身份。") }
     }
     @ViewBuilder private var loadNotice: some View {
-        if !started { Section { Text(activeOrigin == nil ? "请先在连接与诊断中配置服务地址。" : "请先在家庭页面连接当前服务。").foregroundStyle(.secondary) } }
+        if !started { Section { Text("请先在连接与诊断中配置服务地址。").foregroundStyle(.secondary) } }
         else if model.phase != .ready || model.refreshFailed {
             Section { Button("刷新家庭数据") { Task { await model.load() } }.frame(minHeight: 44).disabled(model.refreshing) }
         }
@@ -259,7 +259,7 @@ struct SettingsDetail: View {
             if activeOrigin != nil || !savedOrigin.isEmpty {
                 Button("清除服务地址") { confirmDisconnect = true }.frame(minHeight: 44).disabled(server.checking)
             }
-        } header: { Text("远端服务配置") } footer: { Text("可手动输入或扫描包含 HTTPS 地址的二维码，支持根地址及 /soil。测试连接并保存后，下次启动生效。") }
+        } header: { Text("远端服务配置") } footer: { Text("可手动输入或扫描包含 HTTPS 地址的二维码，支持根地址及 /soil。测试连接并保存后，下次启动自动连接。") }
         Section("局域网") {
             Button("权限检查与连接模式", action: onHelp).frame(minHeight: 44)
             if diagnostics != nil && started {

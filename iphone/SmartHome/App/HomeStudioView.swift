@@ -23,7 +23,6 @@ struct HomeStudioRoot: View {
     @State private var settingsPath: [SettingsCategory] = []
     @State private var permissionModel: LANPermissionModel?
     @State private var showingHelp = false
-    @State private var liveStarted = false
     @AppStorage("welcomeGuideDismissed.v1") private var welcomeDismissed = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.colorScheme) private var scheme
@@ -43,10 +42,8 @@ struct HomeStudioRoot: View {
     @State private var showingCreateHome = false
     @State private var newHomeName = ""
 
-    private struct RefreshKey: Equatable {
-        let phase: ScenePhase
-        let started: Bool
-    }
+    // A previously confirmed service configuration is sufficient to connect.
+    private var hasService: Bool { model.isDemo || activeOrigin != nil }
     private var palette: HomePalette { HomePalette(scheme: scheme, contrast: contrast) }
     private var regular: Bool { sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad }
     private var selectedCard: HomeDeviceCard? {
@@ -59,8 +56,8 @@ struct HomeStudioRoot: View {
             else { phone }
         }
         .tint(palette.accent)
-        .task(id: RefreshKey(phase: scenePhase, started: liveStarted)) {
-            guard scenePhase == .active, model.isDemo || (activeOrigin != nil && liveStarted) else { return }
+        .task(id: scenePhase) {
+            guard scenePhase == .active, hasService else { return }
             await model.load()
             // Read-only foreground polling keeps pump feedback current without
             // disabling controls through repeated full snapshot loads.
@@ -73,7 +70,7 @@ struct HomeStudioRoot: View {
         .sheet(isPresented: $showingHelp) {
             if let permissionModel {
                 WelcomePermissionView(model: permissionModel, isDemo: model.isDemo) {
-                    if model.isDemo || liveStarted { Task { await model.load() } }
+                    if hasService { Task { await model.load() } }
                 }.presentationDetents([.large])
             }
         }
@@ -200,15 +197,13 @@ struct HomeStudioRoot: View {
                          }
                      }, onAdd: { showingAdd = true },
                      onCreate: { newHomeName = ""; showingCreateHome = true },
-                     started: model.isDemo || liveStarted,
-                     hasService: model.isDemo || activeOrigin != nil,
+                     hasService: hasService,
                      onConfigure: {
                          section = .settings
                          settingsCategory = .connection
                          settingsPath = [.connection]
                      },
                      showWelcome: grouped && !welcomeDismissed,
-                     onStart: { liveStarted = true },
                      onDismissWelcome: { welcomeDismissed = true },
                      onHelp: showHelp)
             .navigationTitle(grouped ? (model.selectedHome?.name ?? "家庭") : "设备")
@@ -240,7 +235,7 @@ struct HomeStudioRoot: View {
                     Button { showingAdd = true } label: {
                         Label("添加设备", systemImage: "plus").labelStyle(.iconOnly)
                             .frame(minWidth: 44, minHeight: 44)
-                    }.accessibilityLabel("添加设备").disabled((!model.isDemo && !liveStarted) || model.selectedHome == nil || model.managing)
+                    }.accessibilityLabel("添加设备").disabled(!hasService || model.selectedHome == nil || model.managing)
                 }
             }
     }
@@ -253,7 +248,7 @@ struct HomeStudioRoot: View {
     }
     private func settingsDetail(_ category: SettingsCategory) -> some View {
         SettingsDetail(category: category, model: model, diagnostics: diagnostics, activeOrigin: activeOrigin,
-                       started: model.isDemo || liveStarted, onHelp: showHelp, onAdd: { showingAdd = true })
+                       started: hasService, onHelp: showHelp, onAdd: { showingAdd = true })
     }
 }
 
@@ -266,11 +261,9 @@ private struct HomeOverview: View {
     let onWater: (String) -> Void
     let onAdd: () -> Void
     let onCreate: () -> Void
-    let started: Bool
     let hasService: Bool
     let onConfigure: () -> Void
     let showWelcome: Bool
-    let onStart: () -> Void
     let onDismissWelcome: () -> Void
     let onHelp: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicType
@@ -291,13 +284,13 @@ private struct HomeOverview: View {
                 if showWelcome {
                     WelcomeGuideCard(palette: palette, isDemo: model.isDemo, onDismiss: onDismissWelcome, onHelp: onHelp)
                 }
-                if !started {
+                if !hasService {
                     ContentUnavailableView {
-                        Label(hasService ? "连接你的家庭" : "尚未配置服务", systemImage: "house")
+                        Label("尚未配置服务", systemImage: "house")
                     } description: {
-                        Text(hasService ? "已配置远端服务。选择连接后才访问服务；如果服务位于局域网，系统可能请求局域网访问权限。" : "请先配置真实服务地址，连接后即可查看家庭和设备。")
+                        Text("请先配置真实服务地址，保存后下次启动自动连接家庭和设备。")
                     } actions: {
-                        Button(hasService ? "连接服务" : "配置服务", action: hasService ? onStart : onConfigure)
+                        Button("配置服务", action: onConfigure)
                             .buttonStyle(.borderedProminent).frame(minHeight: 44)
                     }
                 } else {
@@ -316,7 +309,7 @@ private struct HomeOverview: View {
                 }
                 switch model.phase {
                 case .idle, .loading:
-                    ProgressView("正在加载家庭").frame(maxWidth: .infinity, minHeight: 120)
+                    ProgressView("正在连接服务并加载家庭").frame(maxWidth: .infinity, minHeight: 120)
                 case .failed:
                     ContentUnavailableView {
                         Label("无法加载家庭", systemImage: "exclamationmark.triangle")
@@ -364,7 +357,7 @@ private struct HomeOverview: View {
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(palette.background)
-        .refreshable { if started { await model.load() } }
+        .refreshable { if hasService { await model.load() } }
     }
     private var summary: some View {
         VStack(alignment: .leading, spacing: 12) {
