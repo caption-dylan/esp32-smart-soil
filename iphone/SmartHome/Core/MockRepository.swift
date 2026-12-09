@@ -1,6 +1,6 @@
 import Foundation
 
-public actor MockRepository: HomeRepository {
+public actor MockRepository: HomeRepository, ManagementRepository {
     private var homes: [Home]
     private var rooms: [Room]
     private var devices: [Device]
@@ -70,6 +70,33 @@ public actor MockRepository: HomeRepository {
         guard homes.contains(where: { $0.id == homeID }) else { throw SmartHomeError.invalidInput }
         let room = Room(id: UUID().uuidString, homeId: homeID, name: name, icon: "", sortOrder: rooms.count, createdAt: Date(), updatedAt: Date())
         rooms.append(room); return room
+    }
+    public func renameHome(id: String, name: String) async throws -> Home {
+        guard SetupInput.validName(name), let i = homes.firstIndex(where: { $0.id == id }) else { throw SmartHomeError.invalidInput }
+        homes[i].name = name; return homes[i]
+    }
+    public func renameRoom(id: String, name: String) async throws -> Room {
+        guard SetupInput.validName(name), let i = rooms.firstIndex(where: { $0.id == id }) else { throw SmartHomeError.invalidInput }
+        rooms[i].name = name; return rooms[i]
+    }
+    public func renameDevice(deviceID: String, name: String, roomID: String?) async throws -> Device {
+        guard SetupInput.validName(name), let i = devices.firstIndex(where: { $0.id == deviceID }) else { throw SmartHomeError.invalidInput }
+        guard roomID == nil || rooms.contains(where: { $0.id == roomID && $0.homeId == devices[i].homeId }) else { throw SmartHomeError.invalidInput }
+        devices[i].name = name; devices[i].roomId = roomID; return devices[i]
+    }
+    public func deleteHome(id: String) async throws {
+        guard !rooms.contains(where: { $0.homeId == id }), !devices.contains(where: { $0.homeId == id }) else { throw SmartHomeError.rejected(status: 409, code: "RESOURCE_CONFLICT") }
+        homes.removeAll { $0.id == id }
+    }
+    public func deleteRoom(id: String) async throws {
+        guard !devices.contains(where: { $0.roomId == id }) else { throw SmartHomeError.rejected(status: 409, code: "RESOURCE_CONFLICT") }
+        rooms.removeAll { $0.id == id }
+    }
+    public func unbindDevice(id: String) async throws {
+        stopTasks.removeValue(forKey: id)?.cancel()
+        devices.removeAll { $0.id == id }
+        states.removeValue(forKey: id); configs.removeValue(forKey: id)
+        commands = commands.filter { $0.value.deviceId != id }
     }
     public func reading(deviceID: String) async throws -> DeviceReading {
         guard let state = states[deviceID] else { throw SmartHomeError.unavailable }

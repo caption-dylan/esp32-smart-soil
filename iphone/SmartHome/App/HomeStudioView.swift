@@ -17,6 +17,10 @@ struct HomeStudioRoot: View {
     let model: HomeStudioModel
     let setupFactory: @MainActor () -> any SetupService
     let localAccess: LocalAccessGate
+    let diagnostics: (any SettingsDiagnostics)?
+    let activeOrigin: String?
+    @State private var settingsCategory: SettingsCategory = .homes
+    @State private var settingsPath: [SettingsCategory] = []
     @State private var permissionModel: LANPermissionModel?
     @State private var showingHelp = false
     @State private var liveStarted = false
@@ -116,7 +120,10 @@ struct HomeStudioRoot: View {
             }
             .tabItem { Label(StudioSection.devices.title, systemImage: StudioSection.devices.symbol) }
             .tag(StudioSection.devices)
-            NavigationStack { settingsPlaceholder }
+            NavigationStack(path: $settingsPath) {
+                SettingsMenu(selected: nil, onSelect: { settingsPath.append($0) })
+                    .navigationDestination(for: SettingsCategory.self) { category in settingsDetail(category) }
+            }
                 .tabItem { Label(StudioSection.settings.title, systemImage: StudioSection.settings.symbol) }
                 .tag(StudioSection.settings)
         }
@@ -148,10 +155,11 @@ struct HomeStudioRoot: View {
             .navigationTitle("Smart Home")
             .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 300)
         } content: {
-            if section == .settings { settingsPlaceholder }
+            if section == .settings { SettingsMenu(selected: settingsCategory, onSelect: { settingsCategory = $0 }) }
             else { overview(grouped: section == .home) }
         } detail: {
-            if section != .settings, let card = selectedCard { previewDetail(card.id) }
+            if section == .settings { settingsDetail(settingsCategory).id(settingsCategory) }
+            else if let card = selectedCard { previewDetail(card.id) }
             else {
                 ContentUnavailableView("选择设备", systemImage: "leaf", description: Text("从家庭或设备列表选择一个设备查看概览。"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -216,11 +224,9 @@ struct HomeStudioRoot: View {
     private func previewDetail(_ id: String) -> some View {
         DeviceStudioView(model: model, deviceID: id, palette: palette).id(id)
     }
-    private var settingsPlaceholder: some View {
-        ContentUnavailableView("设置", systemImage: "gearshape", description: Text("连接、身份及外观设置将在阶段 4F 实现。"))
-            .navigationTitle("设置")
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(palette.background)
+    private func settingsDetail(_ category: SettingsCategory) -> some View {
+        SettingsDetail(category: category, model: model, diagnostics: diagnostics, activeOrigin: activeOrigin,
+                       started: model.isDemo || liveStarted, onHelp: showHelp, onAdd: { showingAdd = true })
     }
 }
 

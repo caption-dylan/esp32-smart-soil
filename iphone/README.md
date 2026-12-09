@@ -42,3 +42,7 @@ The Add Device sheet now implements the full six-step flow using MockSetupServic
 ## Welcome Studio (4E)
 
 First use opens the home UI directly, with an optional dismissible guide. The explicit Debug live server connection requires tapping Connect Service once per app launch; no automatic local traffic on startup. Help opens the contextual permissions guide. A session-only LAN routing gate enables LAN-first control after an explicit successful Bonjour browse check. Camera is requested only by the Scan button; manual pairing remains available. See WELCOME_STUDIO.md for status semantics, recovery and verification.
+
+## Settings Studio (4F)
+
+Settings now contains home/room/device management, connection and identity diagnostics, permissions and about. A tested HTTPS server origin can be saved from the app and becomes active after cold restart and explicit Connect Service; stored selection overrides the earlier Debug environment variable. See SETTINGS_STUDIO.md for origin scoping, physical disconnect before unbind and remaining integration gates.

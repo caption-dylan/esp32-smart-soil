@@ -6,6 +6,7 @@ public struct LiveEnvironment: Sendable {
     public let remote: RemoteRepository
     public let local: KeychainLocalProvider
     public let localAccess: LocalAccessGate
+    public let auth: InstallationAuth
     private let store: any SecretStore
     private let scope: String
     public init(server: URL, store: any SecretStore = KeychainStore()) throws {
@@ -17,6 +18,7 @@ public struct LiveEnvironment: Sendable {
         let local = KeychainLocalProvider(scope: scope, store: store)
         self.store = store
         self.scope = scope
+        self.auth = auth
         self.remote = remote
         self.local = local
         let gate = LocalAccessGate()

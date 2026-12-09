@@ -1,6 +1,6 @@
 import Foundation
 
-public actor HybridRepository: HomeRepository {
+public actor HybridRepository: HomeRepository, ManagementRepository {
     private let remote: any HomeRepository
     private let local: any DeviceLocalProvider
     private let accessGate: LocalAccessGate?
@@ -21,6 +21,24 @@ public actor HybridRepository: HomeRepository {
             if try await local.isPendingSetup(hardwareID: device.hardwareId) == false { devices.append(device) }
         }
         return HomeSnapshot(homes: snapshot.homes, rooms: snapshot.rooms, devices: devices)
+    }
+    private func management() throws -> any ManagementRepository {
+        guard let value = remote as? any ManagementRepository else { throw SmartHomeError.unavailable }
+        return value
+    }
+    public func renameHome(id: String, name: String) async throws -> Home { try await management().renameHome(id: id, name: name) }
+    public func renameRoom(id: String, name: String) async throws -> Room { try await management().renameRoom(id: id, name: name) }
+    public func renameDevice(deviceID: String, name: String, roomID: String?) async throws -> Device {
+        try await management().renameDevice(deviceID: deviceID, name: name, roomID: roomID)
+    }
+    public func deleteHome(id: String) async throws { try await management().deleteHome(id: id) }
+    public func deleteRoom(id: String) async throws { try await management().deleteRoom(id: id) }
+    public func unbindDevice(id: String) async throws {
+        // Prevent stale LAN credentials from being used during or after revocation.
+        if let accessGate { await accessGate.setEnabled(false) }
+        try await management().unbindDevice(id: id)
+        cached.removeValue(forKey: id)
+        if let provider = local as? KeychainLocalProvider { try await provider.remove(deviceID: id) }
     }
     public func createHome(name: String) async throws -> Home { try await remote.createHome(name: name) }
     public func createRoom(homeID: String, name: String) async throws -> Room { try await remote.createRoom(homeID: homeID, name: name) }
