@@ -8,7 +8,7 @@ public actor MockRepository: HomeRepository {
     private var configs: [String: DeviceConfig]
     private var commands: [String: Command] = [:]
     private var stopTasks: [String: Task<Void, Never>] = [:]
-    public init(empty: Bool = false) {
+    public init(empty: Bool = false, studio: Bool = false) {
         let now = Date()
         let home = Home(id: "mock-home", name: "My Home", ownerId: "mock-owner", createdAt: now, updatedAt: now)
         let room = Room(id: "mock-balcony", homeId: home.id, name: "Balcony", icon: "leaf", sortOrder: 0, createdAt: now, updatedAt: now)
@@ -21,6 +21,20 @@ public actor MockRepository: HomeRepository {
         devices = empty ? [] : [device]
         states = empty ? [:] : [device.id: DeviceState(deviceId: device.id, online: true, bootId: "mock-boot", sequence: 1, configVersion: 1, wifiRssi: -48, uptimeSeconds: 100, errorCode: nil, reportedAt: now, receivedAt: now, properties: ["soilMoisture": .number(46), "soilRaw": .number(520), "pumpEnabled": .bool(false), "autoMode": .bool(false), "sensorHealthy": .bool(true), "safetyLocked": .bool(false)])]
         configs = empty ? [:] : [device.id: DeviceConfig(deviceId: device.id, autoMode: false, moistureThreshold: 30, moistureHysteresis: 10, maxPumpDurationSeconds: 10, pumpCooldownSeconds: 60, reportIntervalSeconds: 5, dryRaw: 712, wetRaw: 294, version: 1, updatedAt: now)]
+        if studio && !empty {
+            let garden = Room(id: "mock-garden", homeId: home.id, name: "花园", icon: "leaf", sortOrder: 1, createdAt: now, updatedAt: now)
+            rooms[0].name = "阳台"; homes[0].name = "我的家"; devices[0].name = "阳台绿植"
+            rooms.append(garden)
+            for (id, name, roomID, moisture, online, healthy) in [
+                ("mock-dry", "香草盆栽", room.id, 24.0, true, true),
+                ("mock-offline", "花园花盆", garden.id, 52.0, false, true),
+                ("mock-error", "幼苗监测", garden.id, 0.0, true, false)
+            ] {
+                devices.append(Device(id: id, hardwareId: id, homeId: home.id, roomId: roomID, name: name, type: device.type, model: device.model, firmwareVersion: "mock", protocolVersion: 1, capabilities: caps, sortOrder: devices.count, createdAt: now, updatedAt: now))
+                states[id] = DeviceState(deviceId: id, online: online, bootId: "mock-boot-" + id, sequence: 1, configVersion: 1, wifiRssi: online ? -52 : nil, uptimeSeconds: 100, errorCode: healthy ? nil : "SENSOR_ERROR", reportedAt: now, receivedAt: now, properties: ["soilMoisture": .number(moisture), "sensorHealthy": .bool(healthy), "pumpEnabled": .bool(false), "autoMode": .bool(false), "safetyLocked": .bool(!healthy)])
+                configs[id] = DeviceConfig(deviceId: id, autoMode: false, moistureThreshold: 30, moistureHysteresis: 10, maxPumpDurationSeconds: 10, pumpCooldownSeconds: 60, reportIntervalSeconds: 5, dryRaw: 712, wetRaw: 294, version: 1, updatedAt: now)
+            }
+        }
     }
     public func snapshot() async throws -> HomeSnapshot { HomeSnapshot(homes: homes, rooms: rooms, devices: devices) }
     public func createHome(name: String) async throws -> Home {
