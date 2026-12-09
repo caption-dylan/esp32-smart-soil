@@ -131,6 +131,7 @@ public final class HomeStudioModel {
                     configFeedback[card.id] = .applied
                 }
             }
+            blockedDevices.formIntersection(Set(next.map(\.id)))
             if !homes.contains(where: { $0.id == selectedHomeID }) { selectedHomeID = homes.first?.id }
             refreshFailed = false; phase = .ready
         } catch is CancellationError {
@@ -151,7 +152,7 @@ public final class HomeStudioModel {
         await createHome(name: name)
     }
     public func createHome(name: String) async {
-        guard !refreshing, !managing, SetupInput.validName(name) else { return }
+        guard !refreshing, !managing, actionIDs.isEmpty, SetupInput.validName(name) else { return }
         do {
             let home = try await repository.createHome(name: name)
             await load()
