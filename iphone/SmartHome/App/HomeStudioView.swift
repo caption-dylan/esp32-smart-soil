@@ -317,8 +317,7 @@ private struct HomeOverview: View {
                             .buttonStyle(.borderedProminent).frame(minHeight: 44)
                     }
                 } else {
-                if model.managing { ProgressView("正在保存家庭或设备设置") }
-                if model.managementResult == .uncertain {
+                 if model.managementResult == .uncertain {
                     Label("上次操作结果尚未确认，请刷新核对，勿重复提交。", systemImage: "info.circle")
                         .font(.subheadline).foregroundStyle(palette.warning)
                 } else if model.managementResult == .invalid || model.managementResult == .conflict {
@@ -328,7 +327,9 @@ private struct HomeOverview: View {
                 if model.refreshFailed {
                     Label("刷新失败，显示上次记录", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
                         .font(.subheadline).foregroundStyle(palette.warning)
-                    Button("重新加载") { Task { await model.load() } }.frame(minHeight: 44)
+                    Button { Task { await model.load() } } label: {
+                        RequestActionLabel(title: "重新加载", busy: model.refreshing)
+                    }.buttonStyle(StableRequestButtonStyle(busy: model.refreshing)).disabled(model.refreshing)
                 }
                 switch model.phase {
                 case .idle, .loading:
@@ -380,6 +381,7 @@ private struct HomeOverview: View {
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(palette.background)
+        .transaction { $0.animation = nil }
         .refreshable { if hasService { await model.load() } }
     }
     private var summary: some View {

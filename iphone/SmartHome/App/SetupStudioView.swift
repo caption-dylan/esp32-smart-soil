@@ -61,10 +61,8 @@ struct SetupStudioView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    ZStack {
-                        Color.clear
-                        if model.busy { ProgressView().controlSize(.small).accessibilityLabel(busyText) }
-                    }.frame(width: 24, height: 24)
+                    DeferredRequestSpinner(busy: model.busy).frame(width: 24, height: 24)
+                        .accessibilityLabel(busyText)
                 }
                 ToolbarItem(placement: .cancellationAction) {
                     Button(model.step == .complete ? "完成" : "关闭") {

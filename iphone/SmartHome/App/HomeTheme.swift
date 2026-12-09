@@ -111,8 +111,7 @@ struct WateringActionLabel: View {
     var body: some View {
         HStack(spacing: 8) {
             ZStack {
-                Image(systemName: symbol).opacity(busy ? 0 : 1)
-                DeferredRequestSpinner(busy: busy)
+                DeferredRequestSpinner(busy: busy, placeholderSymbol: symbol)
             }
             .frame(width: 24, height: 24)
             .accessibilityHidden(true)
@@ -149,11 +148,13 @@ struct RequestActionLabel: View {
 // Suppress transient spinners on very fast requests without delaying completion.
 struct DeferredRequestSpinner: View {
     let busy: Bool
+    var placeholderSymbol: String? = nil
     @State private var visible = false
     var body: some View {
         ZStack {
             Color.clear
             if busy && visible { ProgressView().controlSize(.small) }
+            else if let placeholderSymbol { Image(systemName: placeholderSymbol) }
         }
         .task(id: busy) {
             visible = false
@@ -199,12 +200,9 @@ struct StableWaterButtonStyle: ButtonStyle {
 struct ToolbarSaveLabel: View {
     let busy: Bool
     var body: some View {
-        ZStack {
+        HStack(spacing: 4) {
+            DeferredRequestSpinner(busy: busy).frame(width: 16, height: 16)
             Text("保存")
-            // Overlay stays inside the same toolbar slot; title never changes width.
-            DeferredRequestSpinner(busy: busy)
-                .frame(width: 16, height: 16)
-                .offset(x: -32)
         }
         .accessibilityLabel("保存")
         .accessibilityValue(busy ? "正在保存" : "")

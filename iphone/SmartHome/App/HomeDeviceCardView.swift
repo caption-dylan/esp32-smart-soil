@@ -46,11 +46,10 @@ struct HomeDeviceCardView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(card.device.name).font(.headline).foregroundStyle(palette.primary)
                             HStack(spacing: 5) {
-                                if card.status == .watering {
-                                    WateringStatusIcon(running: true)
-                                } else {
-                                    Image(systemName: status.1).accessibilityHidden(true)
-                                }
+                                ZStack {
+                                    if card.status == .watering { WateringStatusIcon(running: true) }
+                                    else { Image(systemName: status.1) }
+                                }.frame(width: 25, height: 24).accessibilityHidden(true)
                                 Text(status.0)
                             }
                             .font(.subheadline).foregroundStyle(status.2)
@@ -73,8 +72,9 @@ struct HomeDeviceCardView: View {
                                       stopThreshold: card.appliedConfig?.stopThreshold,
                                       palette: palette)
                     }
-                    if card.device.supports("autoMode"), let auto = card.reading?.state.autoMode {
-                        Label((card.reading?.isLive == true ? "" : "上次记录：") + (auto ? "自动养护已开启" : "自动养护已关闭"), systemImage: auto ? "clock.arrow.circlepath" : "hand.raised")
+                    if card.device.supports("autoMode") {
+                        let auto = card.reading?.state.autoMode
+                        Label(auto.map { (card.reading?.isLive == true ? "" : "上次记录：") + ($0 ? "自动养护已开启" : "自动养护已关闭") } ?? "自动养护状态未知", systemImage: auto == true ? "clock.arrow.circlepath" : "hand.raised")
                             .font(.caption).foregroundStyle(palette.secondary)
                     }
                 }
@@ -94,24 +94,20 @@ struct HomeDeviceCardView: View {
                     WateringActionLabel(title: stopping ? "停止浇水" : "浇水",
                                         symbol: stopping ? "stop.circle" : "drop", busy: busy)
                 }
-                .buttonStyle(.bordered)
-                .tint(stopping ? palette.danger : palette.accent)
+                .buttonStyle(StableWaterButtonStyle(tint: stopping ? palette.danger : palette.accent, filled: false, waiting: busy || (refreshing && (stopping || card.canWater))))
                 .disabled(busy || refreshing || !(stopping || startAllowed))
                 .accessibilityLabel(stopping ? "停止 \(card.device.name) 浇水" : "为 \(card.device.name) 浇水")
                 .accessibilityIdentifier("water." + card.id)
-                if !stopping, let reason = wateringBlockedReason {
-                    Label(reason, systemImage: "lock.shield")
-                        .font(.caption).foregroundStyle(palette.warning)
-                        .accessibilityIdentifier("wateringBlocked." + card.id)
-                }
-                if let feedbackText {
-                    Text(feedbackText).font(.caption)
-                        .foregroundStyle(feedback == .uncertain || feedback == .rejected ? palette.warning : palette.secondary)
-                        .accessibilityIdentifier("commandFeedback")
-                }
+                StableFeedbackText(message: stopping ? nil : wateringBlockedReason,
+                                   color: palette.warning, lines: 2)
+                    .accessibilityIdentifier("wateringBlocked." + card.id)
+                StableFeedbackText(message: feedbackText,
+                                   color: feedback == .uncertain || feedback == .rejected ? palette.warning : palette.secondary, lines: 2)
+                    .accessibilityIdentifier("commandFeedback")
             }
         }
         .padding(16)
         .modifier(HomeCardSurface(palette: palette))
+        .transaction { $0.animation = nil }
     }
 }

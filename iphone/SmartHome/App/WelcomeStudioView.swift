@@ -75,7 +75,7 @@ struct WelcomePermissionView: View {
                                 Task { await model.check(); onRouteChanged() }
                             } label: {
                                 RequestActionLabel(title: "检查局域网访问", busy: model.observation == .checking)
-                            }.buttonStyle(.borderedProminent)
+                            }.buttonStyle(StableRequestButtonStyle(busy: model.observation == .checking, color: palette.accent))
                                 .disabled(model.observation == .checking)
                             Button("仅尝试远端连接") {
                                 Task { await model.useRemoteOnly(); onRouteChanged() }

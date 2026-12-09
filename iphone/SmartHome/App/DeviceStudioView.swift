@@ -7,6 +7,7 @@ struct DeviceStudioView: View {
     let deviceID: String
     let palette: HomePalette
     @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @ScaledMetric(relativeTo: .body) private var chartHeight = 175.0
     @State private var waterSeconds = 5
     @State private var confirmingWater = false
@@ -30,17 +31,12 @@ struct DeviceStudioView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     header(card)
                     if card.device.supports("soilMoisture") { moisture(card) }
-                    if dynamicType.isAccessibilitySize {
-                        controlStack(card)
-                    } else {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .top, spacing: 12) {
-                                if card.device.supports("pump", writable: true) { watering(card).frame(minWidth: 235, maxWidth: .infinity) }
-                                if card.device.supports("autoMode") || card.device.supports("moistureThreshold") { automation(card).frame(minWidth: 235, maxWidth: .infinity) }
-                            }
-                            controlStack(card)
+                    if sizeClass == .regular && !dynamicType.isAccessibilitySize {
+                        HStack(alignment: .top, spacing: 12) {
+                            if card.device.supports("pump", writable: true) { watering(card).frame(maxWidth: .infinity) }
+                            if card.device.supports("autoMode") || card.device.supports("moistureThreshold") { automation(card).frame(maxWidth: .infinity) }
                         }
-                    }
+                    } else { controlStack(card) }
                     if card.device.supports("soilMoisture") { historyPanel; calibration(card) }
                     diagnostics(card)
                 }
@@ -52,6 +48,7 @@ struct DeviceStudioView: View {
             }
         }
         .background(palette.background)
+        .transaction { $0.animation = nil }
         .navigationTitle("设备详情")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
@@ -142,11 +139,9 @@ struct DeviceStudioView: View {
                 Text(card.pumpStatusText)
             }
             .font(.headline).foregroundStyle(card.canStop ? palette.accent : palette.primary)
-            if card.reading?.state.pumpEnabled != true {
-                Stepper("浇水时长：\(seconds) 秒", value: Binding(get: { seconds }, set: { waterSeconds = $0 }), in: 1...maximum)
-                    .frame(minHeight: 44)
-                    .disabled(card.appliedConfig == nil || model.isBusy(deviceID))
-            }
+            Stepper("浇水时长：\(seconds) 秒", value: Binding(get: { seconds }, set: { waterSeconds = $0 }), in: 1...maximum)
+                .frame(minHeight: 44)
+                .disabled(card.appliedConfig == nil || model.isBusy(deviceID) || card.reading?.state.pumpEnabled == true)
             let stopping = card.canStop
             Button {
                 if stopping {
@@ -158,18 +153,13 @@ struct DeviceStudioView: View {
                 WateringActionLabel(title: stopping ? "停止浇水" : "开始浇水",
                                     symbol: stopping ? "stop.circle" : "drop", busy: model.isBusy(deviceID))
             }
-            .buttonStyle(.borderedProminent)
-            .tint(stopping ? palette.danger : palette.accent)
+            .buttonStyle(StableWaterButtonStyle(tint: stopping ? palette.danger : palette.accent, filled: true,
+                                                waiting: model.isBusy(deviceID) || (model.refreshing && (stopping || card.canWater))))
             .disabled(model.isBusy(deviceID) || model.refreshing || !(stopping || model.startAllowed(deviceID)))
             .accessibilityIdentifier("detailWater." + deviceID)
-            if let feedback = model.feedback[deviceID] {
-                Label(actionText(feedback), systemImage: feedback == .confirmed ? "checkmark.circle" : "info.circle")
-                    .font(.caption).foregroundStyle(palette.secondary)
-            }
-            if !stopping, let reason = model.wateringStartBlockedReason(deviceID) {
-                Label(reason, systemImage: "lock.shield").font(.caption).foregroundStyle(palette.warning)
-                    .accessibilityIdentifier("detailWateringBlocked." + deviceID)
-            }
+            StableFeedbackText(message: model.feedback[deviceID].map(actionText), color: palette.secondary, lines: 2)
+            StableFeedbackText(message: stopping ? nil : model.wateringStartBlockedReason(deviceID), color: palette.warning, lines: 2)
+                .accessibilityIdentifier("detailWateringBlocked." + deviceID)
             Text("手动浇水不受湿度阈值限制；设备执行安全保护与限时停止。").font(.caption).foregroundStyle(palette.secondary)
         }
     }
@@ -197,8 +187,10 @@ struct DeviceStudioView: View {
             if let feedback = model.configFeedback[deviceID] {
                 Text(configText(feedback)).font(.caption).foregroundStyle(feedback == .applied ? palette.accent : palette.warning)
                 if feedback == .pending || feedback == .uncertain {
-                    Button("重新查询应用状态") { Task { await model.reconcileConfig(deviceID: deviceID) } }
-                        .frame(minHeight: 44)
+                    Button { Task { await model.reconcileConfig(deviceID: deviceID) } } label: {
+                        RequestActionLabel(title: "重新查询应用状态", busy: model.isRefreshingDevice(deviceID))
+                    }.buttonStyle(StableRequestButtonStyle(busy: model.isRefreshingDevice(deviceID)))
+                        .disabled(model.isRefreshingDevice(deviceID) || model.refreshing || model.isBusy(deviceID))
                 }
             }
             if !model.isDemo { Text("配置修改需要远端服务，离线局域网暂不支持。").font(.caption).foregroundStyle(palette.secondary) }
@@ -220,7 +212,7 @@ struct DeviceStudioView: View {
             if model.isDemo { Text("演示样本 · 非真实测量").font(.caption).foregroundStyle(palette.secondary) }
             Button { historyRetry += 1 } label: {
                 RequestActionLabel(title: "刷新历史", busy: historyPhase == .loading)
-            }.disabled(historyPhase == .loading)
+            }.buttonStyle(StableRequestButtonStyle(busy: historyPhase == .loading)).disabled(historyPhase == .loading)
             if let displayedHistoryHours {
                 Text("图表范围：\(displayedHistoryHours == 24 ? "24 小时" : "7 天")" +
                      (historyPhase == .failed ? " · 刷新失败，保留上次数据" : historyPhase == .loading ? " · 正在刷新" : ""))
@@ -284,8 +276,10 @@ struct DeviceStudioView: View {
             row("设备配置版本", card.reading.map { String($0.state.configVersion) } ?? "未知")
             row("运行时间", card.reading.map { "\($0.state.uptimeSeconds) 秒" } ?? "未知")
             if let error = card.reading?.state.errorCode { row("异常代码", error) }
-            Button("刷新设备状态") { Task { await model.reconcileConfig(deviceID: deviceID) } }
-                .frame(minHeight: 44).disabled(model.refreshing)
+            Button { Task { await model.reconcileConfig(deviceID: deviceID) } } label: {
+                RequestActionLabel(title: "刷新设备状态", busy: model.isRefreshingDevice(deviceID))
+            }.buttonStyle(StableRequestButtonStyle(busy: model.isRefreshingDevice(deviceID)))
+                .disabled(model.refreshing || model.isRefreshingDevice(deviceID) || model.isBusy(deviceID))
         }
     }
     private func row(_ name: String, _ value: String) -> some View {

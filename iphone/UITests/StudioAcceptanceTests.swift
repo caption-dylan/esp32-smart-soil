@@ -65,6 +65,8 @@ final class StudioAcceptanceTests: XCTestCase {
         capture("02-device-detail")
         tap(app.buttons["编辑养护设置"].firstMatch)
         assertText("养护设置")
+        XCTAssertTrue(app.buttons["config.save"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["保存设置"].exists)
         capture("03-config")
         tap(app.buttons["取消"].firstMatch, scroll: false)
         assertText("设备详情")

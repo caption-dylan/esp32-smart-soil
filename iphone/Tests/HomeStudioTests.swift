@@ -82,6 +82,23 @@ final class HomeStudioTests: XCTestCase {
     }
 
     @MainActor
+    func testManualDeviceRefreshDoesNotReloadInventoryOrOtherDevices() async throws {
+        let repository = ScopedRefreshRepository()
+        let model = HomeStudioModel(repository: repository, isDemo: true)
+        await model.load()
+        let original = try XCTUnwrap(model.card("mock-dry"))
+        await repository.resetCounts()
+        await model.reconcileConfig(deviceID: "mock-soil")
+        let counts = await repository.counts()
+        XCTAssertEqual(counts.0, 0)
+        XCTAssertEqual(counts.1, ["mock-soil"])
+        XCTAssertEqual(counts.2, ["mock-soil"])
+        XCTAssertEqual(model.card("mock-dry"), original)
+        XCTAssertFalse(model.refreshing)
+        XCTAssertFalse(model.isRefreshingDevice("mock-soil"))
+        XCTAssertTrue(model.startAllowed("mock-dry"))
+    }
+    @MainActor
     func testUncertainWriteDoesNotReplay() async {
         let model = HomeStudioModel(repository: UncertainHomeRepository(), isDemo: true)
         await model.load()
@@ -104,6 +121,24 @@ private actor UncertainHomeRepository: HomeRepository {
         throw SmartHomeError.commandOutcomeUnknown(id: commandID)
     }
     func commandStatus(deviceID: String, commandID: String, route: DeviceRoute) async throws -> CommandReceipt { throw SmartHomeError.unavailable }
+    func updateConfig(deviceID: String, expectedVersion: Int, commandID: String, changes: [String: JSONValue]) async throws -> ConfigReceipt { try await mock.updateConfig(deviceID: deviceID, expectedVersion: expectedVersion, commandID: commandID, changes: changes) }
+    func history(deviceID: String, start: Date, end: Date, cursor: String?) async throws -> Page<HistoryPoint> { try await mock.history(deviceID: deviceID, start: start, end: end, cursor: cursor) }
+}
+
+private actor ScopedRefreshRepository: HomeRepository {
+    let mock = MockRepository(studio: true)
+    private var snapshots = 0
+    private var reads: [String] = []
+    private var configs: [String] = []
+    func resetCounts() { snapshots = 0; reads = []; configs = [] }
+    func counts() -> (Int, [String], [String]) { (snapshots, reads, configs) }
+    func snapshot() async throws -> HomeSnapshot { snapshots += 1; return try await mock.snapshot() }
+    func createHome(name: String) async throws -> Home { try await mock.createHome(name: name) }
+    func createRoom(homeID: String, name: String) async throws -> Room { try await mock.createRoom(homeID: homeID, name: name) }
+    func reading(deviceID: String) async throws -> DeviceReading { reads.append(deviceID); return try await mock.reading(deviceID: deviceID) }
+    func config(deviceID: String) async throws -> DeviceConfig { configs.append(deviceID); return try await mock.config(deviceID: deviceID) }
+    func command(deviceID: String, commandID: String, action: String, params: [String: JSONValue]) async throws -> CommandReceipt { try await mock.command(deviceID: deviceID, commandID: commandID, action: action, params: params) }
+    func commandStatus(deviceID: String, commandID: String, route: DeviceRoute) async throws -> CommandReceipt { try await mock.commandStatus(deviceID: deviceID, commandID: commandID, route: route) }
     func updateConfig(deviceID: String, expectedVersion: Int, commandID: String, changes: [String: JSONValue]) async throws -> ConfigReceipt { try await mock.updateConfig(deviceID: deviceID, expectedVersion: expectedVersion, commandID: commandID, changes: changes) }
     func history(deviceID: String, start: Date, end: Date, cursor: String?) async throws -> Page<HistoryPoint> { try await mock.history(deviceID: deviceID, start: start, end: end, cursor: cursor) }
 }
