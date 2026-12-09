@@ -7,6 +7,7 @@ struct WelcomeGuideCard: View {
     let isDemo: Bool
     let onDismiss: () -> Void
     let onHelp: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicType
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("开始你的智能家庭", systemImage: "leaf")
@@ -16,9 +17,13 @@ struct WelcomeGuideCard: View {
                 .foregroundStyle(palette.secondary)
             Text("扫码与局域网访问只在使用对应功能时申请权限。")
                 .font(.subheadline).foregroundStyle(palette.secondary)
-            ViewThatFits(in: .horizontal) {
-                HStack { actions }
+            if dynamicType.isAccessibilitySize {
                 VStack(alignment: .leading) { actions }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack { actions }
+                    VStack(alignment: .leading) { actions }
+                }
             }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .modifier(HomeCardSurface(palette: palette))
