@@ -98,7 +98,7 @@ struct DeviceConfigEditor: View {
                             if response == .applied || response == .pending || response == .uncertain { dismiss() }
                         }
                     } label: {
-                        HStack { if saving { ProgressView() }; Text(saving ? "保存中" : "保存设置") }.frame(minHeight: 44)
+                        RequestActionLabel(title: "保存设置", busy: saving)
                     }.disabled(!canSave)
                 }
             }

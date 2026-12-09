@@ -60,6 +60,12 @@ struct SetupStudioView: View {
             .navigationTitle("添加设备")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ZStack {
+                        Color.clear
+                        if model.busy { ProgressView().controlSize(.small).accessibilityLabel(busyText) }
+                    }.frame(width: 24, height: 24)
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button(model.step == .complete ? "完成" : "关闭") {
                         if model.step == .complete { onFinish(); dismiss() }
@@ -130,10 +136,7 @@ struct SetupStudioView: View {
                 }
                 if !model.isDemo && model.step != .connect && (issue == .pairing || issue == .scan || issue == .pending || issue == .wifiNetwork) { localRecovery }
             }
-            if model.busy {
-                ProgressView(busyText).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            VStack(alignment: .leading, spacing: 16) {
+             VStack(alignment: .leading, spacing: 16) {
                 switch model.step {
                 case .identify: identify
                 case .connect: connect

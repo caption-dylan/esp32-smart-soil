@@ -99,3 +99,27 @@ struct WateringActionLabel: View {
         .transaction { $0.animation = nil }
     }
 }
+
+// Reserve the same trailing space in idle and running states. Never insert a
+// separate progress row in a Form/List merely because a request is in flight.
+struct RequestActionLabel: View {
+    let title: String
+    let busy: Bool
+
+    var body: some View {
+        HStack {
+            Text(title)
+            Spacer(minLength: 8)
+            ZStack {
+                Color.clear
+                if busy { ProgressView().controlSize(.small) }
+            }
+            .frame(width: 22, height: 22)
+            .accessibilityHidden(true)
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityValue(busy ? "正在处理" : "")
+        .transaction { $0.animation = nil }
+    }
+}
