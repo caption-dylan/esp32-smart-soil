@@ -11,4 +11,4 @@ Device profiles define their own capabilities, state properties, metrics, config
 |---|---|
 | SMART_IRRIGATION | [Smart Soil / ESP8266](../smart-soil/protocol/stage-3b.md) |
 
-Add future profiles under `<device-directory>/protocol/`. Keep common routes, wire envelope and identity semantics in this directory. The current server and iOS models still implement the Smart Soil configuration and command rules; documentation separation alone does not enable other device types or change protocol v1.
+Add future profiles under `<device-directory>/protocol/`. Keep common routes, wire envelope and identity semantics in this directory. See [generic accessory profile](accessory-v1.md) for runtime device categories, capability-driven state, and supported property controls. Smart Soil retains its existing configuration and safety commands.

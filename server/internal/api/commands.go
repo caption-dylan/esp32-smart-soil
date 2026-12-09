@@ -26,6 +26,16 @@ func validateConfig(v model.DeviceConfig){
 	if v.AutoMode&&v.DryRaw==nil{fail(422,"SAFETY_LIMIT_REACHED","Calibrate the sensor before enabling automation")}
 }
 func validateCommand(d model.Device,c model.DeviceConfig,in commandInput){
+	if !d.IsSoil(){
+		switch in.Action{
+		case "SET_PROPERTY":
+			var v struct{Key string;Value json.RawMessage};parseParams(in.Params,&v)
+			for _,cap:=range d.Capabilities{if cap.Key==v.Key&&d.CanSetProperty(cap,v.Value){return}}
+			fail(422,"UNSUPPORTED_COMMAND","Unsupported property or value")
+		case "REQUEST_STATE","REBOOT":var v struct{};parseParams(in.Params,&v);return
+		default:fail(422,"UNSUPPORTED_COMMAND","Action not supported by device profile")
+		}
+	}
 	switch in.Action{
 	case "SET_PUMP":
 		requireCapability(d,"pump");var v struct{Enabled *bool;DurationSeconds *int64};parseParams(in.Params,&v)
@@ -71,7 +81,7 @@ func(s *Server)commandRoutes(){
 	s.route("POST "+prefix+"/devices/{id}/commands",true,func(q *request)result{
 		d:=q.device(q.id());var in commandInput;decode(q.r,&in);if len(in.Params)==0{in.Params=json.RawMessage("{}")}
 		if v,exists:=s.existing(q,d,in);exists{return accepted(v)}
-		c:=get[model.DeviceConfig](q.q,"device_configs",d.ID);validateCommand(d,c,in)
+		var c model.DeviceConfig;if d.IsSoil(){c=get[model.DeviceConfig](q.q,"device_configs",d.ID)};validateCommand(d,c,in)
 		// Device configuration is authoritative only after CONFIG_REPORT/STATE_REPORT.
 		// Configuration actions use the versioned configuration endpoint to prevent drift.
 		switch in.Action{
@@ -81,7 +91,7 @@ func(s *Server)commandRoutes(){
 		return accepted(s.enqueue(q,d,in))
 	})
 	s.route("PATCH "+prefix+"/devices/{id}/config",true,func(q *request)result{
-		d:=q.device(q.id());var in struct{ExpectedVersion int64;Changes map[string]json.RawMessage;CommandID string};decode(q.r,&in)
+		d:=q.device(q.id());if !d.IsSoil(){fail(422,"UNSUPPORTED_COMMAND","Device has no soil configuration")};var in struct{ExpectedVersion int64;Changes map[string]json.RawMessage;CommandID string};decode(q.r,&in)
 		if len(in.Changes)==0{invalid("No configuration changes")}
 		old,e:=db.Get[model.Command](q.q,"device_commands",in.CommandID)
 		if e==nil{

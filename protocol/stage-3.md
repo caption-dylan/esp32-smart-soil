@@ -85,7 +85,7 @@ See [server models](../server/internal/model/model.go). The device registration 
 
 `DeviceState` has common identity, online, bootId, sequence, configVersion, wifiRssi, uptimeSeconds, errorCode, reportedAt and receivedAt fields. Its `properties` object carries profile-specific values. History entries use metric, numeric value and recordedAt; metric meaning and range belong to the profile. Do not infer physical state from command acceptance.
 
-Versioned configuration uses common deviceId, version, updatedAt and reportIntervalSeconds fields and profile-specific settings. **Current implementation limitation:** the Go and Swift `DeviceConfig` structs, configuration validation, command dispatch and history handling still include Smart Soil-specific fields. This document separates contracts, not runtime implementations. New device types require explicit server/app profile support; arbitrary capabilities are not automatically executable.
+Versioned configuration uses common deviceId, version, updatedAt and reportIntervalSeconds fields and profile-specific settings. Smart Soil retains the versioned configuration endpoint. Generic accessories use [accessory-v1.md](accessory-v1.md) for state and property commands; additional writable features require explicit profile support.
 
 See [protocol index](README.md) for device profiles and [common local protocol](local-v1.md) for Wi-Fi provisioning and authenticated LAN access.
 

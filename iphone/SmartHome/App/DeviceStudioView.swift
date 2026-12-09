@@ -33,7 +33,9 @@ struct DeviceStudioView: View {
             if let card = model.card(deviceID) {
                 VStack(alignment: .leading, spacing: 16) {
                     header(card)
-                    if card.device.supports("soilMoisture") { moisture(card) }
+                    if !card.device.isSoil { accessoryProperties(card) }
+                    if card.device.isSoil && card.device.supports("soilMoisture") { moisture(card) }
+                    if card.device.isSoil {
                     if sizeClass == .regular && !dynamicType.isAccessibilitySize {
                         HStack(alignment: .top, spacing: 12) {
                             if card.device.supports("pump", writable: true) { watering(card).frame(maxWidth: .infinity) }
@@ -41,6 +43,7 @@ struct DeviceStudioView: View {
                         }
                     } else { controlStack(card) }
                     if card.device.supports("soilMoisture") { historyPanel; calibration(card) }
+                    }
                     diagnostics(card)
                 }
                 .padding(16)
@@ -80,6 +83,53 @@ struct DeviceStudioView: View {
                                    allowDuration: card.device.supports("pump", writable: true))
                     .presentationDetents([.large])
             }
+        }
+    }
+
+    private func accessoryProperties(_ card: HomeDeviceCard) -> some View {
+        panel(card.device.category.title) {
+            if card.device.readableProperties.isEmpty {
+                Text("设备尚未提供可读取的属性").foregroundStyle(palette.secondary)
+            }
+            ForEach(card.device.readableProperties, id: \.key) { capability in
+                let value = card.reading?.state.properties[capability.key]
+                HStack {
+                    Text(capability.title).foregroundStyle(palette.secondary)
+                    Spacer()
+                    Text(capability.display(value)).monospacedDigit().foregroundStyle(palette.primary)
+                    if let enabled = value?.bool, card.device.canSet(capability, value: .bool(!enabled)) {
+                        Button { Task { await model.setProperty(deviceID: deviceID, capability: capability, value: .bool(!enabled)) } } label: {
+                            Image(systemName: "power").frame(minWidth: 44, minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!model.canSetProperty(deviceID: deviceID, capability: capability, value: .bool(!enabled)))
+                        .accessibilityLabel(capability.title + (enabled ? "关闭" : "开启"))
+                    } else if let n = value?.double, let step = capability.step, step > 0,
+                              card.device.canSet(capability, value: .number(n)) {
+                        ForEach([-1.0, 1.0], id: \.self) { direction in
+                            let target = JSONValue.number(n + direction * step)
+                            Button { Task { await model.setProperty(deviceID: deviceID, capability: capability, value: target) } } label: {
+                                Image(systemName: direction < 0 ? "minus" : "plus").frame(minWidth: 44, minHeight: 44)
+                            }.buttonStyle(.bordered)
+                                .disabled(!model.canSetProperty(deviceID: deviceID, capability: capability, value: target))
+                                .accessibilityLabel((direction < 0 ? "降低" : "提高") + capability.title)
+                        }
+                    }
+                }.font(.subheadline)
+            }
+            if let feedback = model.feedback[deviceID] {
+                Text(propertyFeedback(feedback)).font(.caption).foregroundStyle(palette.secondary)
+            }
+            if card.reading?.isLive != true { Text("显示上次记录，设备离线或状态未更新时不可控制。").font(.caption).foregroundStyle(palette.secondary) }
+        }
+    }
+    private func propertyFeedback(_ feedback: HomeActionFeedback) -> String {
+        switch feedback {
+        case .sending: return "正在发送"
+        case .accepted: return "等待设备上报确认"
+        case .confirmed: return "设备状态已确认"
+        case .rejected: return "设备操作失败"
+        case .uncertain: return "结果未确认，请刷新设备状态"
         }
     }
 
@@ -277,7 +327,7 @@ struct DeviceStudioView: View {
             row("固件版本", card.device.firmwareVersion)
             row("协议版本", String(card.device.protocolVersion))
             row("Wi-Fi 信号", card.reading?.state.wifiRssi.map { "\($0) dBm" } ?? "未知")
-            row("设备配置版本", card.reading.map { String($0.state.configVersion) } ?? "未知")
+            if card.device.isSoil { row("设备配置版本", card.reading.map { String($0.state.configVersion) } ?? "未知") }
             row("运行时间", card.reading.map { "\($0.state.uptimeSeconds) 秒" } ?? "未知")
             if let error = card.reading?.state.errorCode { row("异常代码", error) }
             Button { Task { await refreshDeviceStatus() } } label: {
@@ -334,7 +384,7 @@ struct DeviceStudioView: View {
     private func loadHistory() async {
         let requestedHours = historyHours
         historyPhase = .loading
-        guard model.card(deviceID)?.device.supports("soilMoisture") == true else { historyPhase = .ready; return }
+        guard let device = model.card(deviceID)?.device, device.isSoil, device.supports("soilMoisture") else { historyPhase = .ready; return }
         do {
             let result = try await model.moistureHistory(deviceID: deviceID, hours: requestedHours)
             try Task.checkCancellation()

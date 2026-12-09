@@ -16,6 +16,7 @@ public struct HomeDeviceCard: Identifiable, Sendable, Equatable {
         if !reading.state.online { return .offline }
         if !reading.isLive { return .stale }
         if reading.state.errorCode != nil || reading.state.properties["sensorHealthy"]?.bool == false { return .error }
+        guard device.isSoil else { return .online }
         if reading.state.pumpEnabled == true { return .watering }
         if reading.state.safetyLocked == true { return .locked }
         if let moisture = reading.state.moisture, let config = appliedConfig, moisture <= config.moistureThreshold { return .dry }
@@ -38,6 +39,10 @@ public struct HomeDeviceCard: Identifiable, Sendable, Equatable {
         case .online: statusName = "在线"
         }
         var parts = [statusName]
+        if !device.isSoil {
+            parts += device.readableProperties.prefix(3).map { $0.title + " " + $0.display(reading?.state.properties[$0.key]) }
+            return parts.joined(separator: "，")
+        }
         if device.supports("soilMoisture") {
             let readingName = reading?.isLive == true ? "土壤湿度" : "上次记录的湿度"
             parts.append(reading?.state.moisture.map { readingName + " " + $0.formatted(.number.precision(.fractionLength(0...1))) + "%" } ?? "湿度未知")
@@ -54,7 +59,7 @@ public struct HomeDeviceCard: Identifiable, Sendable, Equatable {
     // Manual watering is independent of soil moisture and automatic-care thresholds.
     // Keep all previous fail-closed conditions; expose the same condition as a UI reason.
     public var wateringStartBlockedReason: String? {
-        guard device.supports("pump", writable: true) else { return "设备不支持手动浇水" }
+        guard device.isSoil, device.supports("pump", writable: true) else { return "设备不支持手动浇水" }
         guard let reading else { return "等待设备状态" }
         guard reading.route != .cached else { return "设备状态未更新，请刷新" }
         guard reading.state.online else { return "设备离线" }
@@ -95,7 +100,7 @@ public struct HomeDeviceCard: Identifiable, Sendable, Equatable {
     }
     public var canWater: Bool { wateringStartBlockedReason == nil }
     public var canStop: Bool {
-        device.supports("pump", writable: true) && reading?.isLive == true && reading?.state.pumpEnabled == true
+        device.isSoil && device.supports("pump", writable: true) && reading?.isLive == true && reading?.state.pumpEnabled == true
     }
 }
 
@@ -147,6 +152,14 @@ public final class HomeStudioModel {
         let route: DeviceRoute
     }
     private var pendingWatering: [String: PendingWatering] = [:]
+    private struct PendingProperty {
+        let key: String
+        let value: JSONValue
+        let boot: String
+        let sequence: Int64
+        let expires: Date
+    }
+    private var pendingProperties: [String: PendingProperty] = [:]
 
     // Only query the original command, never resend. Require a fresh device
     // report after a confirmed completion before allowing another start.
@@ -248,7 +261,7 @@ public final class HomeStudioModel {
             guard let reading = try? await repository.reading(deviceID: id) else { continue }
             guard reading.state.deviceId == id else { continue }
             var config = previous.config
-            if reading.isLive, config?.version != reading.state.configVersion {
+            if previous.device.isSoil, reading.isLive, config?.version != reading.state.configVersion {
                 config = (try? await repository.config(deviceID: id)) ?? config
             }
             guard !Task.isCancelled, epoch == readEpoch, !refreshing, !managing else { return }
@@ -260,6 +273,7 @@ public final class HomeStudioModel {
             if cards[index].reading != reading { cards[index].reading = reading }
             if cards[index].config != config { cards[index].config = config }
             clearResolvedWateringFeedback(id)
+            reconcileProperty(id)
             if let version = pendingConfigVersions[id], reading.isLive,
                cards[index].appliedConfig?.version == version {
                 pendingConfigVersions.removeValue(forKey: id)
@@ -287,7 +301,7 @@ public final class HomeStudioModel {
               (ownedWrite ? actionIDs.contains(id) : !isBusy(id)) else { return .unavailable }
         let epoch = readEpoch
         let reading = try? await repository.reading(deviceID: id)
-        let desired = try? await repository.config(deviceID: id)
+        let desired = previous.device.isSoil ? (try? await repository.config(deviceID: id)) : nil
         guard !Task.isCancelled, !refreshing, !managing, (ownedWrite || epoch == readEpoch),
               (ownedWrite ? actionIDs.contains(id) : !isBusy(id)),
               let index = cards.firstIndex(where: { $0.id == id }),
@@ -310,8 +324,9 @@ public final class HomeStudioModel {
             next.reading = DeviceReading(state: old.state, route: .cached, observedAt: old.observedAt)
         }
         if let desired, desired.deviceId == id { next.config = desired }
-        else if result == .updated { result = .partial }
+        else if previous.device.isSoil && result == .updated { result = .partial }
         if next != previous { cards[index] = next }
+        reconcileProperty(id)
         if let version = pendingConfigVersions[id], next.reading?.isLive == true,
            next.appliedConfig?.version == version {
             pendingConfigVersions.removeValue(forKey: id)
@@ -335,7 +350,7 @@ public final class HomeStudioModel {
             for device in snapshot.devices {
                 try Task.checkCancellation()
                 let reading = try? await repository.reading(deviceID: device.id)
-                let config = try? await repository.config(deviceID: device.id)
+                let config = device.isSoil ? (try? await repository.config(deviceID: device.id)) : nil
                 let prior = old[device.id]
                 let stale = prior?.reading.map { DeviceReading(state: $0.state, route: .cached, observedAt: $0.observedAt) }
                 next.append(HomeDeviceCard(device: device, reading: reading ?? stale, config: config ?? prior?.config))
@@ -346,6 +361,7 @@ public final class HomeStudioModel {
             if cards != next { cards = next }
             for card in next {
                 clearResolvedWateringFeedback(card.id)
+                reconcileProperty(card.id)
                 if let version = pendingConfigVersions[card.id], card.reading?.isLive == true,
                    card.appliedConfig?.version == version {
                     pendingConfigVersions.removeValue(forKey: card.id)
@@ -356,6 +372,7 @@ public final class HomeStudioModel {
             let remaining = Set(next.map(\.id))
             blockedDevices.formIntersection(remaining)
             pendingWatering = pendingWatering.filter { remaining.contains($0.key) }
+            pendingProperties = pendingProperties.filter { remaining.contains($0.key) }
             uncertainUntil = uncertainUntil.filter { remaining.contains($0.key) }
             if !homes.contains(where: { $0.id == selectedHomeID }) { selectedHomeID = homes.first?.id }
             refreshFailed = false; phase = .ready
@@ -433,8 +450,55 @@ public final class HomeStudioModel {
         await readbackDevice(deviceID, ownedWrite: true)
     }
 
+    public func canSetProperty(deviceID: String, capability: Capability, value: JSONValue) -> Bool {
+        guard !refreshing, !isBusy(deviceID), !isRefreshingDevice(deviceID), pendingProperties[deviceID] == nil,
+              let card = card(deviceID), card.status == .online,
+              card.device.canSet(capability, value: value),
+              let current = card.reading?.state.properties[capability.key], current != .null, current != value else { return false }
+        return true
+    }
+
+    private func reconcileProperty(_ id: String) {
+        guard let pending = pendingProperties[id], let reading = card(id)?.reading, reading.isLive else { return }
+        let newer = reading.state.bootId != pending.boot || reading.state.sequence > pending.sequence
+        if newer && reading.state.properties[pending.key] == pending.value {
+            pendingProperties.removeValue(forKey: id)
+            feedback[id] = .confirmed
+        } else if Date() >= pending.expires && newer {
+            pendingProperties.removeValue(forKey: id)
+            feedback[id] = .uncertain
+        }
+    }
+
+    public func setProperty(deviceID: String, capability: Capability, value: JSONValue) async {
+        guard canSetProperty(deviceID: deviceID, capability: capability, value: value),
+              let state = card(deviceID)?.reading?.state else { return }
+        readEpoch &+= 1
+        actionIDs.insert(deviceID)
+        defer { actionIDs.remove(deviceID) }
+        feedback[deviceID] = .sending
+        pendingProperties[deviceID] = PendingProperty(key: capability.key, value: value, boot: state.bootId, sequence: state.sequence, expires: Date().addingTimeInterval(60))
+        let id = UUID().uuidString
+        do {
+            let receipt = try await repository.command(deviceID: deviceID, commandID: id, action: "SET_PROPERTY", params: ["key": .string(capability.key), "value": value])
+            guard receipt.id == id else { throw SmartHomeError.invalidResponse }
+            if receipt.status == "FAILED" {
+                pendingProperties.removeValue(forKey: deviceID)
+                feedback[deviceID] = .rejected
+            } else {
+                feedback[deviceID] = receipt.status == "TIMEOUT" ? .uncertain : .accepted
+            }
+        } catch SmartHomeError.rejected(let status, _) where (400..<500).contains(status) {
+            pendingProperties.removeValue(forKey: deviceID)
+            feedback[deviceID] = .rejected
+        } catch {
+            feedback[deviceID] = .uncertain
+        }
+        await readbackDevice(deviceID, ownedWrite: true)
+    }
+
     public func canEditConfig(_ id: String) -> Bool {
-        guard let card = card(id), card.reading?.isLive == true, card.config != nil,
+        guard let card = card(id), card.device.isSoil, card.reading?.isLive == true, card.config != nil,
               !isBusy(id), pendingConfigVersions[id] == nil else { return false }
         if let until = configBlockedUntil[id], (card.reading?.observedAt ?? .distantPast) < until { return false }
         if let until = uncertainUntil[id], (card.reading?.observedAt ?? .distantPast) < until { return false }

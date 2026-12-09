@@ -197,7 +197,7 @@ struct HomeStudioRoot: View {
             if section == .settings { settingsDetail(settingsCategory).id(settingsCategory) }
             else if let card = selectedCard { previewDetail(card.id) }
             else {
-                ContentUnavailableView("选择设备", systemImage: "leaf", description: Text("从家庭或设备列表选择一个设备查看概览。"))
+                ContentUnavailableView("选择设备", systemImage: "square.grid.2x2", description: Text("从家庭或设备列表选择一个设备查看概览。"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(palette.background)
             }
@@ -291,6 +291,9 @@ private struct HomeOverview: View {
     let onHelp: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var category: AccessoryCategory?
+    private var categories: [AccessoryCategory] { AccessoryCategory.allCases.filter { kind in model.visibleCards.contains { $0.device.category == kind } } }
+    private var filteredCards: [HomeDeviceCard] { model.visibleCards.filter { category == nil || $0.device.category == category } }
 
     private var columns: [GridItem] {
         if dynamicType.isAccessibilitySize || sizeClass == .compact { return [GridItem(.flexible())] }
@@ -352,25 +355,26 @@ private struct HomeOverview: View {
                         }
                     } else {
                         summary
+                        if !model.visibleCards.isEmpty { categoryPicker }
                         if model.visibleCards.isEmpty {
                             ContentUnavailableView {
-                                Label("暂无设备", systemImage: "leaf")
-                            } description: { Text("添加第一个智能设备，开始养护你的植物。") } actions: {
+                                Label("暂无设备", systemImage: "square.grid.2x2")
+                            } description: { Text("添加智能设备，将它分配到对应的房间。") } actions: {
                                 Button("添加设备", action: onAdd).buttonStyle(.borderedProminent).frame(minHeight: 44)
                             }
                         } else if grouped {
-                            ForEach(model.groups) { group in
+                            ForEach(model.groups.filter { group in group.cards.contains { category == nil || $0.device.category == category } }) { group in
                                 VStack(alignment: .leading, spacing: 12) {
                                     Text(group.room?.name ?? "未分配房间")
                                         .font(.title2.weight(.semibold)).foregroundStyle(palette.primary)
                                         .accessibilityAddTraits(.isHeader)
-                                    grid(group.cards)
+                                    grid(group.cards.filter { category == nil || $0.device.category == category })
                                 }
                             }
                         } else {
                             Text("全部设备").font(.title2.weight(.semibold)).foregroundStyle(palette.primary)
                                 .accessibilityAddTraits(.isHeader)
-                            grid(model.visibleCards)
+                            grid(filteredCards)
                         }
                     }
                 }
@@ -383,6 +387,24 @@ private struct HomeOverview: View {
         .background(palette.background)
         .transaction { $0.animation = nil }
         .refreshable { if hasService { await model.load() } }
+        .onChange(of: model.selectedHomeID) { _, _ in category = nil }
+        .onChange(of: categories) { _, kinds in if let category, !kinds.contains(category) { self.category = nil } }
+    }
+    private var categoryPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                categoryButton(nil, title: "全部", symbol: "square.grid.2x2")
+                ForEach(categories) { kind in categoryButton(kind, title: kind.title, symbol: kind.symbol) }
+            }
+        }
+    }
+    private func categoryButton(_ kind: AccessoryCategory?, title: String, symbol: String) -> some View {
+        Button { category = kind } label: {
+            Label(title, systemImage: symbol).font(.subheadline.weight(.medium))
+                .padding(.horizontal, 10).frame(minHeight: 44)
+                .background(category == kind ? palette.accent.opacity(0.16) : Color.clear, in: Capsule())
+        }.buttonStyle(.plain).foregroundStyle(category == kind ? palette.accent : palette.secondary)
+            .accessibilityAddTraits(category == kind ? .isSelected : [])
     }
     private var summary: some View {
         VStack(alignment: .leading, spacing: 12) {

@@ -138,9 +138,11 @@ func(s *Server)provisionRoutes(){
 		if in.Model==""||in.FirmwareVersion==""||len(in.Capabilities)>64{invalid("Invalid device metadata")}
 		for _,d:=range list[model.Device](q.q,"devices",nil){if d.HardwareID==in.HardwareID{conflict("Device already registered")}}
 		if in.Type==""{in.Type="SMART_IRRIGATION"}
+		if !validID(in.Type){invalid("Invalid device type")}
+		if in.Type!="SMART_IRRIGATION"{seen:=map[string]bool{};for _,cap:=range in.Capabilities{if !validID(cap.Key)||seen[cap.Key]||(!cap.Readable&&!cap.Writable){invalid("Invalid or duplicate capability")};seen[cap.Key]=true;if cap.MinValue!=nil&&cap.MaxValue!=nil&&*cap.MinValue>*cap.MaxValue||cap.Step!=nil&&*cap.Step<=0{invalid("Invalid capability range")}}}
 		d:=model.Device{ID:secret(),HardwareID:in.HardwareID,HomeID:p.HomeID,RoomID:p.RoomID,Name:in.Model,Type:in.Type,Model:in.Model,FirmwareVersion:in.FirmwareVersion,ProtocolVersion:in.ProtocolVersion,Capabilities:in.Capabilities,CreatedAt:now(),UpdatedAt:now()}
 		token:=secret();save(q.q,"devices",d.ID,d.HomeID,d);save(q.q,"device_credentials",d.ID,d.ID,model.DeviceCredential{DeviceID:d.ID,TokenHash:digest(token),PublicKey:e.PublicKey})
-		save(q.q,"device_configs",d.ID,d.ID,model.DefaultConfig(d.ID))
+		if d.IsSoil(){save(q.q,"device_configs",d.ID,d.ID,model.DefaultConfig(d.ID))}
 		save(q.q,"device_states",d.ID,d.ID,model.DeviceState{DeviceID:d.ID,Properties:json.RawMessage("{}"),ReceivedAt:now()})
 		p.DeviceID=&d.ID;p.Status="REGISTERED";p.ClaimDigest="";save(q.q,"provisioning_sessions",p.ID,p.HomeID,p)
 		wsURL:=strings.Replace(s.publicURL,"https://","wss://",1)+prefix+"/ws/device"
@@ -189,7 +191,7 @@ func(s *Server)deviceRoutes(){
 	s.route("DELETE "+prefix+"/devices/{id}",true,func(q *request)result{s.removeDevice(q,q.device(q.id()));return ok(map[string]bool{"unbound":true})})
 	s.route("GET "+prefix+"/devices/{id}/state",true,func(q *request)result{d:=q.device(q.id());st:=get[model.DeviceState](q.q,"device_states",d.ID);st.Online=s.online(d.ID);return ok(st)})
 	s.route("GET "+prefix+"/devices/{id}/capabilities",true,func(q *request)result{return ok(map[string]any{"items":q.device(q.id()).Capabilities})})
-	s.route("GET "+prefix+"/devices/{id}/config",true,func(q *request)result{d:=q.device(q.id());return ok(get[model.DeviceConfig](q.q,"device_configs",d.ID))})
+	s.route("GET "+prefix+"/devices/{id}/config",true,func(q *request)result{d:=q.device(q.id());if !d.IsSoil(){fail(422,"UNSUPPORTED_COMMAND","Device has no soil configuration")};return ok(get[model.DeviceConfig](q.q,"device_configs",d.ID))})
 	s.route("GET "+prefix+"/commands/{id}",true,func(q *request)result{return ok(q.command(q.id()))})
 	s.route("GET "+prefix+"/devices/{id}/commands",true,func(q *request)result{
 		d:=q.device(q.id());limit,cursor:=page(q.r);items:=[]model.Command{}

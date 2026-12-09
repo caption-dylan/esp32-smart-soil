@@ -30,7 +30,7 @@ struct HomeDeviceCardView: View {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .top, spacing: 9) {
-                        Image(systemName: card.device.supports("soilMoisture") ? "leaf" : "sensor")
+                        Image(systemName: card.device.category.symbol)
                             .font(.title3.weight(.semibold)).foregroundStyle(palette.accent)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 4) {
@@ -49,7 +49,14 @@ struct HomeDeviceCardView: View {
                             .font(.caption.weight(.semibold)).foregroundStyle(palette.secondary)
                             .accessibilityHidden(true)
                     }
-                    if card.device.supports("soilMoisture") {
+                    if !card.device.isSoil {
+                        Text(card.device.category.title).font(.caption).foregroundStyle(palette.secondary)
+                        ForEach(card.device.readableProperties.prefix(2), id: \.key) { property in
+                            HStack { Text(property.title); Spacer(); Text(property.display(card.reading?.state.properties[property.key])).monospacedDigit() }
+                                .font(.subheadline).foregroundStyle(palette.primary)
+                        }
+                    }
+                    if card.device.isSoil && card.device.supports("soilMoisture") {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(card.reading?.state.moisture.map { ($0 / 100).formatted(.percent.precision(.fractionLength(0...1))) } ?? "—")
                                 .font(.system(.largeTitle, design: .rounded).weight(.semibold))
@@ -62,7 +69,7 @@ struct HomeDeviceCardView: View {
                                       stopThreshold: card.appliedConfig?.stopThreshold,
                                       palette: palette)
                     }
-                    if card.device.supports("autoMode") {
+                    if card.device.isSoil && card.device.supports("autoMode") {
                         let auto = card.reading?.state.autoMode
                         Label(auto.map { (card.reading?.isLive == true ? "" : "上次记录：") + ($0 ? "自动养护已开启" : "自动养护已关闭") } ?? "自动养护状态未知", systemImage: auto == true ? "clock.arrow.circlepath" : "hand.raised")
                             .font(.caption).foregroundStyle(palette.secondary)
@@ -77,7 +84,7 @@ struct HomeDeviceCardView: View {
             .accessibilityValue(card.accessibilitySummary)
             .accessibilityHint("打开设备详情")
             .accessibilityAddTraits(selected ? .isSelected : [])
-            if card.device.supports("pump", writable: true) {
+            if card.device.isSoil && card.device.supports("pump", writable: true) {
                 Divider()
                 let stopping = card.canStop
                 let reason = stopping ? nil : wateringBlockedReason

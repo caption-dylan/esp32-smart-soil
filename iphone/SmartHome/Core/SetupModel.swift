@@ -78,7 +78,7 @@ public extension PairingCode {
     var isValid: Bool {
         Wire.validID(hardwareId) && hardwareId.utf8.count <= 40 &&
         Self.token32(devicePublicKey) && Self.token32(ownershipProof) &&
-        ssid.hasPrefix("SmartSoil-") && (1...32).contains(ssid.utf8.count) &&
+        (ssid.hasPrefix("SmartSoil-") || ssid.hasPrefix("SmartHome-")) && (1...32).contains(ssid.utf8.count) &&
         ssid.utf8.allSatisfy { $0 >= 32 && $0 != 127 } &&
         (16...63).contains(apPassword.utf8.count) && apPassword.utf8.allSatisfy { (33...126).contains($0) } &&
         localPort == 8443 && localCertificateSHA256.utf8.count == 64 &&

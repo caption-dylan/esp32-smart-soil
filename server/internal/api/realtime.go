@@ -122,6 +122,7 @@ func(s *Server)deviceMessage(id string,p *peer,m model.Message)(keep bool){
 		if json.Unmarshal(m.Payload,&v)!=nil{invalid("Invalid command result")}
 		cmd:=s.commandResult(id,v.CommandID,m.Type,v.Status,v.ErrorCode);p.lastSeen=now();s.broadcast(id,"COMMAND_CHANGED",cmd)
 	case "CONFIG_REPORT":
+		if !get[model.Device](s.store.DB,"devices",id).IsSoil(){fail(422,"UNSUPPORTED_COMMAND","Device has no soil configuration")}
 		var v model.DeviceConfig
 		if json.Unmarshal(m.Payload,&v)!=nil||v.DeviceID!=id{invalid("Invalid configuration report")}
 		validateConfig(v)
@@ -138,8 +139,17 @@ func(s *Server)reportState(id string,p *peer,st model.DeviceState,hello bool)mod
 	if st.DeviceID!=id||st.BootID!=p.bootID||st.Sequence<0||st.UptimeSeconds<0||st.ConfigVersion<0{invalid("Invalid state identity")}
 	var props map[string]json.RawMessage
 	if json.Unmarshal(st.Properties,&props)!=nil||props==nil{invalid("Invalid properties")}
-	var moisture *float64
-	if b,ok:=props["soilMoisture"];ok{var n *float64;if json.Unmarshal(b,&n)!=nil||n==nil||*n<0||*n>100{invalid("Invalid soil moisture")};moisture=n}
+	d:=get[model.Device](s.store.DB,"devices",id)
+	metrics:=map[string]float64{}
+	if d.IsSoil(){
+		if b,ok:=props["soilMoisture"];ok{var n *float64;if json.Unmarshal(b,&n)!=nil||n==nil||*n<0||*n>100{invalid("Invalid soil moisture")};metrics["soilMoisture"]=*n}
+	}else{
+		for _,cap:=range d.Capabilities{
+			b,ok:=props[cap.Key];if !ok||!cap.Readable||string(b)=="null"{continue}
+			if !cap.Accepts(b){invalid("Invalid capability value")}
+			if cap.Numeric(){var n float64;check(json.Unmarshal(b,&n));metrics[cap.Key]=n}
+		}
+	}
 	tx,e:=s.store.DB.Begin();check(e);defer tx.Rollback()
 	prev:=get[model.DeviceState](tx,"device_states",id)
 	if prev.BootID==st.BootID&&st.Sequence<=prev.Sequence{
@@ -148,9 +158,9 @@ func(s *Server)reportState(id string,p *peer,st model.DeviceState,hello bool)mod
 	}
 	st.Online=true;st.ReceivedAt=now()
 	save(tx,"device_states",id,id,st)
-	if moisture!=nil{
+	for metric,value:=range metrics{
 		bucket:=st.ReceivedAt.Truncate(time.Minute)
-		h:=model.History{ID:fmt.Sprintf("%020d-%s-soilMoisture",bucket.Unix(),id),DeviceID:id,Metric:"soilMoisture",Value:*moisture,RecordedAt:bucket}
+		h:=model.History{ID:fmt.Sprintf("%020d-%s-%s",bucket.Unix(),id,metric),DeviceID:id,Metric:metric,Value:value,RecordedAt:bucket}
 		var n int;check(tx.QueryRow("SELECT count(*) FROM device_history WHERE id=?",h.ID).Scan(&n));if n==0{save(tx,"device_history",h.ID,id,h)}
 	}
 	check(tx.Commit());return st
