@@ -1,0 +1,108 @@
+import XCTest
+@testable import SmartHomeCore
+
+final class SetupStudioTests: XCTestCase {
+    func testPairingCodeAndWiFiValidation() throws {
+        let json = try JSONEncoder().encode(PairingCode.demo)
+        let parsed = try PairingCode.parse(String(decoding: json, as: UTF8.self))
+        XCTAssertEqual(parsed.hardwareId, "demo-setup")
+        XCTAssertThrowsError(try PairingCode.parse("https://example.com"))
+        let wrongPort = String(decoding: json, as: UTF8.self).replacingOccurrences(of: "8443", with: "80")
+        XCTAssertThrowsError(try PairingCode.parse(wrongPort))
+        XCTAssertTrue(SetupInput.validWiFi(ssid: "家庭", password: "password123", secured: true))
+        XCTAssertFalse(SetupInput.validWiFi(ssid: "Home", password: "short", secured: true))
+        XCTAssertFalse(SetupInput.validWiFi(ssid: "Guest", password: "not-empty", secured: false))
+        XCTAssertTrue(SetupInput.validWiFi(ssid: "Guest", password: "", secured: false))
+        XCTAssertTrue(SetupInput.validWiFi(ssid: "Home", password: String(repeating: "a", count: 64), secured: true))
+        XCTAssertFalse(SetupInput.validWiFi(ssid: "Home", password: String(repeating: "z", count: 64), secured: true))
+    }
+    @MainActor
+    func testDemoFullSetupUpdatesHome() async throws {
+        let repository = MockRepository(studio: true)
+        let model = SetupModel(service: MockSetupService(repository: repository), homeID: "mock-home", isDemo: true)
+        await model.demoCode()
+        XCTAssertEqual(model.step, .connect)
+        await model.connect()
+        XCTAssertEqual(model.step, .network)
+        XCTAssertEqual(model.networks.count, 3)
+        model.select("Home-2.4G", secured: true)
+        XCTAssertEqual(model.step, .password)
+        await model.sendWiFi(password: "password123")
+        XCTAssertEqual(model.step, .registering)
+        await model.returnToHomeWiFi()
+        await model.checkRegistration()
+        XCTAssertEqual(model.step, .finish)
+        model.name = "New irrigation device"
+        model.roomID = "mock-garden"
+        await model.finish()
+        XCTAssertEqual(model.step, .complete)
+        let device = try XCTUnwrap(model.device)
+        let snapshot = try await repository.snapshot()
+        XCTAssertEqual(snapshot.devices.count, 5)
+        XCTAssertTrue(snapshot.devices.contains { $0.id == device.id && $0.roomId == "mock-garden" })
+        XCTAssertTrue(model.hotspotPassword.isEmpty)
+    }
+    @MainActor
+    func testWrongPasswordReturnsToSameStep() async {
+        let model = SetupModel(service: MockSetupService(repository: MockRepository()), homeID: "mock-home", isDemo: true)
+        await model.demoCode()
+        await model.connect()
+        model.select("Home-2.4G", secured: true)
+        await model.sendWiFi(password: "wrong-password")
+        XCTAssertEqual(model.step, .password)
+        XCTAssertEqual(model.issue, .wifiPassword)
+        XCTAssertFalse(model.submitted)
+        await model.sendWiFi(password: "password123")
+        XCTAssertEqual(model.step, .registering)
+        XCTAssertTrue(model.submitted)
+    }
+    @MainActor
+    func testUncertainSubmitRequiresReadbackNotReplay() async {
+        let service = UncertainSetupService()
+        let model = SetupModel(service: service, homeID: "mock-home", isDemo: true)
+        await model.demoCode()
+        await model.connect()
+        model.select("Home-2.4G", secured: true)
+        await model.sendWiFi(password: "password123")
+        XCTAssertEqual(model.issue, .pending)
+        XCTAssertEqual(model.step, .registering)
+        await model.sendWiFi(password: "password123")
+        let count = await service.writeCount
+        XCTAssertEqual(count, 1)
+        await model.returnToHomeWiFi()
+        await model.checkRegistration()
+        XCTAssertEqual(model.step, .finish)
+    }
+    @MainActor
+    func testInvalidCodeAndCancel() async {
+        let model = SetupModel(service: MockSetupService(repository: MockRepository()), homeID: "mock-home", isDemo: true)
+        await model.identify("{}")
+        XCTAssertEqual(model.step, .identify)
+        XCTAssertEqual(model.issue, .invalidCode)
+        await model.demoCode()
+        let cancelled = await model.cancelSetup()
+        XCTAssertTrue(cancelled)
+        XCTAssertTrue(model.hotspotPassword.isEmpty)
+    }
+}
+private actor UncertainSetupService: SetupService {
+    private let mock = MockSetupService(repository: MockRepository())
+    private(set) var writeCount = 0
+    func prepare(pairing: PairingCode, homeID: String) async throws -> SetupPreparation {
+        try await mock.prepare(pairing: pairing, homeID: homeID)
+    }
+    func join() async throws { try await mock.join() }
+    func verify() async throws { try await mock.verify() }
+    func scan(force: Bool) async throws -> WiFiScan { try await mock.scan(force: force) }
+    func submit(ssid: String, password: String) async throws {
+        writeCount += 1
+        try await mock.submit(ssid: ssid, password: password)
+        throw SetupIssue.pending
+    }
+    func localStatus() async throws -> WiFiStatus { try await mock.localStatus() }
+    func leave() async { await mock.leave() }
+    func registration() async throws -> SetupRegistration { try await mock.registration() }
+    func finish(name: String, roomID: String?) async throws -> Device { try await mock.finish(name: name, roomID: roomID) }
+    func renew() async throws { try await mock.renew() }
+    func cancel() async throws { try await mock.cancel() }
+}
