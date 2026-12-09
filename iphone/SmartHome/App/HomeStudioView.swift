@@ -34,7 +34,12 @@ struct HomeStudioRoot: View {
     @State private var phonePath: [String] = []
     @State private var devicePath: [String] = []
     @State private var showingAdd = false
-    @State private var pendingWater: String?
+    @State private var pendingWater: WaterConfirmation?
+    private struct WaterConfirmation {
+        let id: String
+        let name: String
+        let seconds: Int
+    }
     @State private var showingCreateHome = false
     @State private var newHomeName = ""
 
@@ -100,14 +105,13 @@ struct HomeStudioRoot: View {
             Button("创建") {
                 let name = newHomeName
                 Task { await model.createHome(name: name) }
-            }.disabled(newHomeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }.disabled(!SetupInput.validName(newHomeName))
         } message: { Text(model.isDemo ? "当前为演示模式，不会创建远端家庭。" : "将在远端服务中创建家庭。") }
         .confirmationDialog("开始浇水？", isPresented: Binding(get: { pendingWater != nil }, set: { if !$0 { pendingWater = nil } }), titleVisibility: .visible) {
-            if let id = pendingWater, let card = model.card(id), let config = card.appliedConfig {
-                let seconds = min(5, config.maxPumpDurationSeconds)
-                Button("浇水 \(seconds) 秒") {
+            if let confirmation = pendingWater {
+                Button("为 \(confirmation.name) 浇水 \(confirmation.seconds) 秒") {
                     pendingWater = nil
-                    Task { await model.water(deviceID: id, enabled: true, duration: seconds) }
+                    Task { await model.water(deviceID: confirmation.id, enabled: true, duration: confirmation.seconds) }
                 }
             }
             Button("取消", role: .cancel) { pendingWater = nil }
@@ -187,7 +191,9 @@ struct HomeStudioRoot: View {
                          else { devicePath.append(id) }
                      }, onWater: { id in
                          if model.card(id)?.canStop == true { Task { await model.water(deviceID: id, enabled: false) } }
-                         else { pendingWater = id }
+                         else if model.startAllowed(id), let card = model.card(id), let config = card.appliedConfig {
+                             pendingWater = WaterConfirmation(id: id, name: card.device.name, seconds: min(5, config.maxPumpDurationSeconds))
+                         }
                      }, onAdd: { showingAdd = true },
                      onCreate: { newHomeName = ""; showingCreateHome = true },
                      started: model.isDemo || liveStarted,
@@ -224,7 +230,7 @@ struct HomeStudioRoot: View {
                     Button { showingAdd = true } label: {
                         Label("添加设备", systemImage: "plus").labelStyle(.iconOnly)
                             .frame(minWidth: 44, minHeight: 44)
-                    }.accessibilityLabel("添加设备").disabled(!model.isDemo && !liveStarted)
+                    }.accessibilityLabel("添加设备").disabled((!model.isDemo && !liveStarted) || model.selectedHome == nil || model.managing)
                 }
             }
     }
@@ -277,7 +283,7 @@ private struct HomeOverview: View {
                     ContentUnavailableView {
                         Label("连接你的家庭", systemImage: "house")
                     } description: {
-                        Text("已配置开发服务。选择连接后才访问服务；如果服务位于局域网，系统可能请求局域网访问权限。")
+                        Text("已配置远端服务。选择连接后才访问服务；如果服务位于局域网，系统可能请求局域网访问权限。")
                     } actions: {
                         Button("连接服务", action: onStart).buttonStyle(.borderedProminent).frame(minHeight: 44)
                     }
