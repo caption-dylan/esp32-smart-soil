@@ -58,7 +58,7 @@ struct CareRangeView: View {
         .accessibilityValue(accessibleValue)
     }
     private var accessibleValue: String {
-        let current = moisture.map { "当前湿度 \($0.formatted(.number.precision(.fractionLength(0...1))))%" } ?? "当前湿度未知"
+        let current = moisture.map { "湿度读数 \($0.formatted(.number.precision(.fractionLength(0...1))))%" } ?? "湿度未知"
         guard let band else { return current + "，阈值尚未同步" }
         return current + "，启动阈值 \(band.lowerBound.formatted(.number.precision(.fractionLength(0...1))))%，停止阈值 \(band.upperBound.formatted(.number.precision(.fractionLength(0...1))))%"
     }
