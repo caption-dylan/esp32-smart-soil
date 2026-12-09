@@ -258,7 +258,7 @@ struct SetupStudioView: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .textFieldStyle(.roundedBorder).frame(minHeight: 44)
                     .accessibilityLabel("家庭 Wi-Fi 密码")
-                Text("请输入 8–63 字节的 WPA2 密码，或 64 位十六进制密钥。").font(.caption).foregroundStyle(palette.secondary)
+                Text("请输入 8–63 字节的 Wi-Fi 密码，或 64 位十六进制密钥。").font(.caption).foregroundStyle(palette.secondary)
             } else {
                 Text("开放网络不需要密码。请确认这是可信的网络。").foregroundStyle(palette.warning)
             }
@@ -351,7 +351,7 @@ struct SetupStudioView: View {
         case .network: return "正在扫描 Wi-Fi"
         case .password, .registering: return "正在查询联网和注册状态"
         case .finish: return "正在保存绑定"
-        case .complete: return "正在完成设置"
+        case .complete: return "正在验证局域网地址"
         }
     }
     private var localRecovery: some View {
