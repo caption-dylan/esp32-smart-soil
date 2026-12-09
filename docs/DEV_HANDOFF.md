@@ -5,7 +5,7 @@
 ## Rules for any continuation chat
 
 - Repository: caption-dylan/esp32-smart-soil. Default main; titles start with project name.
-- Read this file, [stage 3](../protocol/stage-3.md), [stage 3B](../protocol/stage-3b.md), current PR metadata, workflow logs and actual branch files before continuing.
+- Read this file, [stage 3](../protocol/stage-3.md), [stage 3B](../smart-soil/protocol/stage-3b.md), current PR metadata, workflow logs and actual branch files before continuing.
 - User approved stages 1, 2, 3 and explicitly instructed to continue stage 4 despite remaining 3B gaps. User explicitly approved stage 5 conditional on passing 4F CI; 4F latest PR CI passed. Stop at stage 5; no further implementation or merge without explicit approval. Preserve remaining 3B integration gates. Do not merge PRs automatically.
 - At every meaningful checkpoint and before the conversation context becomes too long, update this file with actual branch/PR, code and test state, blockers and the next executable task. No secrets here. Do not pretend to have monitored work between chats.
 - For design work read .design-rules/SKILL.md and relevant HIG references at project-pinned submodule commit f3379aca87f2c25ce934a121aefc7c1d2e8b0cdb; list actual files read, cite HIG page titles. Chinese replies, English new code identifiers/comments. No network requests in SwiftUI Views.
@@ -107,7 +107,7 @@ Outstanding:
 
 ## Next-chat copyable instruction
 
-Continue actual acceptance of esp32-smart-soil on feat/stage-5-hig-audit / PR #10. Read docs/DEV_HANDOFF.md, docs/ACTUAL_ACCEPTANCE.md, iphone/HIG_AUDIT.md and protocol/stage-3b.md. Baseline PR CI all passed. Check latest iOS simulator acceptance workflow and iOS foundation CI, inspect actual XCTest logs and xcresult screenshot artifacts, fix failures rather than treating queued tests as success. Run actual physical acceptance gates only with accessible hardware and test service, with pump disconnected at first. Keep implementation gaps separate; update evidence and handoff, no automatic merge.
+Continue actual acceptance of esp32-smart-soil on feat/stage-5-hig-audit / PR #10. Read docs/DEV_HANDOFF.md, docs/ACTUAL_ACCEPTANCE.md, iphone/HIG_AUDIT.md and smart-soil/protocol/stage-3b.md. Baseline PR CI all passed. Check latest iOS simulator acceptance workflow and iOS foundation CI, inspect actual XCTest logs and xcresult screenshot artifacts, fix failures rather than treating queued tests as success. Run actual physical acceptance gates only with accessible hardware and test service, with pump disconnected at first. Keep implementation gaps separate; update evidence and handoff, no automatic merge.
 
 ## Main integration (2026-12-09)
 

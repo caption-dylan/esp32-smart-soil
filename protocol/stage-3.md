@@ -1,4 +1,4 @@
-# Stage 3 protocol v1
+# Smart Home — common cloud protocol v1
 
 All REST paths below use /api/v1. JSON field names are camelCase, dates RFC3339 UTC. Response envelope: code, message, data, requestId, timestamp. Access and refresh tokens are opaque; access TTL 15 minutes, refresh TTL 30 days. Refresh rotates both. Send Authorization: Bearer TOKEN. IDs are opaque strings, not MAC addresses.
 
@@ -50,7 +50,7 @@ DevicePublicKey must match pre-enrollment. Both signatures and keys use unpadded
 
 - GET /devices?homeId=&roomId=&type= -> items
 - GET /devices/{id} -> Device
-- PATCH /devices/{id}: optional name, roomId (null clears it), sortOrder -> Device
+- PATCH /devices/{id}: optional name, homeId, roomId (null clears it), sortOrder -> Device
 - DELETE /devices/{id} -> unbound
 - GET /devices/{id}/state -> DeviceState (cloud online flag)
 - GET /devices/{id}/capabilities -> items
@@ -61,9 +61,9 @@ DevicePublicKey must match pre-enrollment. Both signatures and keys use unpadded
 - GET /devices/{id}/config -> desired DeviceConfig
 - PATCH /devices/{id}/config: expectedVersion, changes, commandId -> desiredConfigVersion, command
 
-SET_PUMP: params.enabled boolean; durationSeconds required for start, within configured max. REQUEST_STATE and REBOOT: empty params. FACTORY_RESET rejected until physical authorization exists. SET_AUTO_MODE, SET_MOISTURE_THRESHOLD, SET_REPORT_INTERVAL and CALIBRATE_SENSOR use versioned config PATCH instead of raw command. CONFIG_SYNC contains config, expectedVersion, changes. Device reports applied version in state or CONFIG_REPORT. Firmware must enforce all safety bounds, including on local requests.
+REQUEST_STATE and REBOOT use empty params; REBOOT is cloud-only in the current profile. FACTORY_RESET is rejected until physical authorization exists. SET_REPORT_INTERVAL uses versioned config PATCH instead of a raw command. CONFIG_SYNC contains config, expectedVersion and changes. Device reports applied version in state or CONFIG_REPORT. Device-specific commands, properties, configuration fields and physical safety bounds are defined in each device profile. Firmware must enforce its safety rules independently, including on local requests.
 
-Same commandId and same parameters returns original record; conflicting parameters -> 409. Do not queue starts for offline devices. Default expiry 10 seconds, maximum 60 seconds. SENT means accepted to live outbound path, not an ACK. ACKNOWLEDGED/EXECUTING/SUCCESS/FAILED/TIMEOUT are separately tracked. TIMEOUT is not proof that pump is stopped; query state.
+Same commandId and same parameters returns original record; conflicting parameters -> 409. Do not enqueue new commands for offline devices. Default expiry 10 seconds, maximum 60 seconds. SENT means accepted to live outbound path, not an ACK. ACKNOWLEDGED/EXECUTING/SUCCESS/FAILED/TIMEOUT are separately tracked. TIMEOUT is not proof of physical execution or termination; query state.
 
 ## WebSocket
 
@@ -79,7 +79,15 @@ Bounded queue overload disconnects the slow peer. Device must reconnect with ran
 
 400 INVALID_ARGUMENT; 401 UNAUTHORIZED; 403 FORBIDDEN / INVALID_DEVICE_PROOF; 404 NOT_FOUND; 409 RESOURCE_CONFLICT; 410 SESSION_EXPIRED; 422 UNSUPPORTED_COMMAND / SAFETY_LIMIT_REACHED / FIRMWARE_INCOMPATIBLE; 429 RATE_LIMITED; 503 DEVICE_OFFLINE; 500 STORAGE_ERROR. COMMAND_TIMEOUT and DEVICE_EXECUTION_FAILED are asynchronous command errors. Wi-Fi scan/auth/network errors belong to the later device-local provisioning protocol.
 
-Data structures: see server/internal/model/model.go. Typed device-specific properties are extensible JSON with validated soil moisture 0–100; no user-facing values should be inferred from the server's acceptance of a command.
+## Shared data model and device profiles
+
+See [server models](../server/internal/model/model.go). The device registration advertises a `type`, `model`, `protocolVersion` and `capabilities`. A capability describes key, type, readable, writable, optional unit, minValue, maxValue and step. These describe supported operations; they do not bypass server validation or firmware safety checks.
+
+`DeviceState` has common identity, online, bootId, sequence, configVersion, wifiRssi, uptimeSeconds, errorCode, reportedAt and receivedAt fields. Its `properties` object carries profile-specific values. History entries use metric, numeric value and recordedAt; metric meaning and range belong to the profile. Do not infer physical state from command acceptance.
+
+Versioned configuration uses common deviceId, version, updatedAt and reportIntervalSeconds fields and profile-specific settings. **Current implementation limitation:** the Go and Swift `DeviceConfig` structs, configuration validation, command dispatch and history handling still include Smart Soil-specific fields. This document separates contracts, not runtime implementations. New device types require explicit server/app profile support; arbitrary capabilities are not automatically executable.
+
+See [protocol index](README.md) for device profiles and [common local protocol](local-v1.md) for Wi-Fi provisioning and authenticated LAN access.
 
 ### Update device location
 

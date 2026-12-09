@@ -7,7 +7,8 @@ One repository for multiple device types, a shared Go service and an iPhone/iPad
 | [smart-soil/](smart-soil/) | ESP8266 smart-soil firmware, SDK scripts, credentials tooling and host tests |
 | [server/](server/) | Shared Go REST/WSS service, SQLite and deployment |
 | [iphone/](iphone/) | Shared SwiftUI application |
-| [docs/](docs/) and [protocol/](protocol/) | Cross-component documentation and protocol contracts |
+| [docs/](docs/) and [protocol/](protocol/) | Cross-component documentation and common protocol contracts |
+| [smart-soil/protocol/](smart-soil/protocol/) | Smart Soil capabilities, commands, state/configuration and hardware integration |
 
 Future device firmware gets its own sibling directory. Keep device-specific build outputs and private credentials in the device directory, not in shared server or app sources.
 

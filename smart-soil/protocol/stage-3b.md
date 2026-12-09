@@ -1,8 +1,61 @@
-# ESP8266 stage 3B integration contract
+# Smart Soil — device-specific protocol and ESP8266 integration
 
-> **SDK v3.4 migration:** The legacy SDK-specific build, Flash and TLS implementation details below are historical. Follow [ESP8266 SDK 3.4](../docs/ESP8266_SDK_34.md) for current build/flash/TLS settings. Protocol and safety constraints remain unchanged.
+> **SDK v3.4 migration:** The legacy SDK-specific build, Flash and TLS implementation details below are historical. Follow [ESP8266 SDK 3.4](../../docs/ESP8266_SDK_34.md) for current build/flash/TLS settings. Protocol and safety constraints remain unchanged.
 
-Extends [stage-3.md](stage-3.md). Target is legacy PlatformIO ESP8266 RTOS SDK / NodeMCU v2. Firmware implementation is a draft pending CI and real-device tests; no SwiftUI changes.
+Extends the [common cloud protocol](../../protocol/stage-3.md) and [common local protocol](../../protocol/local-v1.md). Current target is ESP8266 NodeMCU V2 with RTOS SDK v3.4. The legacy PlatformIO diagnostics below are historical; real-device acceptance remains separate from source CI.
+
+## Device identity and capabilities
+
+Registration type: `SMART_IRRIGATION`; model: `Smart Soil`; protocolVersion: 1.
+
+| Capability key | Type | Writable | Unit |
+|---|---|---|---|
+| soilMoisture | Percentage | No | % |
+| soilRaw | Integer | No | — |
+| pump | Boolean | Yes | — |
+| autoMode | Boolean | Yes | — |
+| moistureThreshold | Percentage | Yes | % |
+| wifiRssi | Integer | No | dBm |
+| maxPumpDuration | Integer | Yes | s |
+
+All advertised capabilities are readable. Capability `pump` maps to state property `pumpEnabled`; `maxPumpDuration` maps to configuration field `maxPumpDurationSeconds`.
+
+## Device state properties and history
+
+| Property | Type | Meaning |
+|---|---|---|
+| soilRaw | integer | ADC 0–1023, omitted when unhealthy |
+| soilMoisture | number | Relative calibrated moisture 0–100%, omitted when unhealthy; history metric soilMoisture |
+| pumpEnabled | boolean | Commanded pump output, not proof of physical water flow |
+| wateringRequested | boolean | Automatic watering demand with hysteresis |
+| autoMode | boolean | Applied automatic-care setting |
+| moistureThreshold | number | Applied start threshold (%) |
+| pumpRunningSeconds | integer | Elapsed pump runtime, 0 when stopped |
+| sensorHealthy | boolean | Valid sensor status |
+| safetyLocked | boolean | Pump disabled, sensor error or active cooldown |
+| cooldownRemainingSeconds | integer | Remaining cooldown at report time, rounded up |
+| pumpSafetyReason | string or null | PUMP_DISABLED, SENSOR_ERROR, COOLDOWN or null |
+
+An unhealthy sensor reports SENSOR_ERROR. The phone may estimate cooldown countdown from the report observation time for display only; zero does not unlock the pump until a fresh device state confirms safetyLocked=false. Older firmware may omit the two cooldown fields.
+
+## Device configuration and commands
+
+The common versioned config envelope carries the following Smart Soil fields. The server and firmware validate bounds independently.
+
+| Field | Type | Default | Constraints |
+|---|---|---|---|
+| autoMode | boolean | false | Requires valid calibration to enable |
+| moistureThreshold | number | 30 | 0–95 (%) |
+| moistureHysteresis | number | 10 | ≥1; threshold + hysteresis ≤100 |
+| maxPumpDurationSeconds | integer | 10 | 1–30 seconds |
+| pumpCooldownSeconds | integer | 60 | 30–86400 seconds |
+| reportIntervalSeconds | integer | 5 | 2–300 seconds |
+| dryRaw | integer or null | null | 0–1023; dryRaw ≥ wetRaw + 20 |
+| wetRaw | integer or null | null | 0–1023; both calibration values supplied together |
+
+Firmware uses reference ADC values 712/294 before calibration for display; it does not consider these calibrated. The displayed moisture is clamped to 0–100 using (dryRaw − raw) × 100 / (dryRaw − wetRaw). Automatic watering starts at or below the threshold and stops at or above threshold + hysteresis. Manual watering does not depend on moisture thresholds.
+
+`SET_PUMP`: params.enabled boolean; when true durationSeconds is required, within configured maximum. Stop uses enabled=false. `SET_AUTO_MODE`, `SET_MOISTURE_THRESHOLD`, `SET_REPORT_INTERVAL` and `CALIBRATE_SENSOR` must use versioned config PATCH instead of raw cloud commands. `CONFIG_SYNC` applies the full versioned configuration. `REQUEST_STATE` is read-only; `REBOOT` is cloud-only. No remote factory reset. A timeout does not prove the pump is stopped; query the reported state. See safety section for independent hardware limits.
 
 ## Build and enrollment
 
@@ -57,40 +110,9 @@ timeout is 20 seconds (30 seconds total) to accommodate RSA handshake latency.
 No security checks are bypassed. Confirm on physical hardware before claiming
 a fix.
 
-## Provisioning (AP HTTPS)
+## Local provisioning and LAN implementation
 
-Unbound device opens unique WPA2 SoftAP for five minutes at boot; connect using QR credentials, https://192.168.4.1:8443. AP listener binds only AP address. Bound device disables AP. If window expires reboot unbound device. App creates Go provisioning session before joining AP.
-
-All local responses: {code,message,data}, proper HTTP status. Body <=4096 bytes, Content-Length for body, one request per TLS connection. All provisioning endpoints except GET info require Authorization: Bearer OWNERSHIP_PROOF and certificate pin.
-
-| Method /local/v1 path | Input | data |
-|---|---|---|
-| GET /info | none | hardwareId, model, bootId, protocolVersion, bound |
-| POST /pair/challenge | empty | challenge, expiresIn=30 |
-| POST /pair/verify | challenge | verified |
-| GET /wifi/scan | none | status SCANNING/COMPLETED/FAILED, items(ssid,rssi,channel,secured,band) |
-| POST /wifi/scan | none | force rescan |
-| POST /wifi/configure | ssid,password,sessionId,claimToken,localToken | accepted |
-| GET /wifi/status | none | status,errorCode |
-| POST /wifi/cancel | none | cancelled |
-
-After pair verification, authenticated requests extend a 2-minute verification window. App generates 32 random bytes localToken, unpadded base64url, saves it and pin in Keychain; sends localToken in configure. SSID 1–32 valid UTF-8 bytes; empty password for open network, otherwise 8–63 bytes or 64 hex. Scan returns at most 12 valid SSIDs. Hidden SSIDs can be entered manually. Poll status; 202 not final success. Device persists pending credentials, joins station, signs exact stage-3 registration string with Ed25519 seed, registers over pinned HTTPS, persists deviceId/deviceToken, clears claim token, closes AP, opens WSS. App returns to home network and completes Go provisioning after HELLO. Wi-Fi password never sent to Go. If claim expired or registration response lost, cancel old Go session, start a new one, provision again.
-
-## LAN HTTPS
-
-Discover _smarthome._tcp.local:8443 (minimal multicast PTR/SRV/TXT/A responder); manual router-assigned IP fallback. Verify QR leaf pin and authenticate Authorization: Bearer LOCAL_TOKEN. Local online means reachable via LAN, not cloud online.
-
-| Method /local/v1 path | Input | data |
-|---|---|---|
-| GET /state | none | DeviceState |
-| GET /config | none | applied DeviceConfig |
-| GET /health | none | healthy |
-| GET /commands/challenge | none | one-time challenge, expiresIn=10 |
-| POST /commands | commandId,challenge,action,params | id,status,errorCode |
-| GET /commands/{id} | none | bounded recent result, 404 unknown |
-| PATCH /config | — | 409 CONFIG_SYNC_REQUIRED |
-
-SET_PUMP same params as Go. New authenticated command needs fresh challenge, consumed on acceptance. Known ID returns cached result and never restarts output. REQUEST_STATE is read-only. REBOOT cloud-only. Factory reset physical. **Offline local configuration writes intentionally blocked** because stage 3 lacks bidirectional desired-version reconciliation; use cloud PATCH config while online. This remains a gap in original LAN config scope. Local command history is not yet reconciled to cloud. After uncertain result query actual state. Do not claim these gaps are completed.
+The endpoint tables, QR identity fields, challenge/token flow and request limits are defined in the [common local protocol](../../protocol/local-v1.md). Smart Soil implements that Wi-Fi SoftAP profile, using the ESP8266 minimal multicast PTR/SRV/TXT/A responder. A single TLS session is supported; local requests interrupt cloud WSS temporarily. For local SET_PUMP use the parameters and safety rules above. REQUEST_STATE is read-only, REBOOT cloud-only, physical reset only. Offline configuration writes return 409 CONFIG_SYNC_REQUIRED. Local command history reconciliation remains unimplemented.
 
 ## WSS
 
@@ -100,7 +122,7 @@ Exact /api/v1/ws/device path; bearer deviceToken and X-Device-ID. Client masks f
 
 Original GPIO5 IA/GPIO4 IB, ADC/pump/GPIO drivers unchanged. Auto default OFF, uncalibrated (712/294 reference for display), start <=30%, stop >=40%, 10s default max, hard 30s, cooldown 60s. Config max duration 1–30s, cooldown 30–86400s. Manual/auto same controller, boot cooldown, ADC failure stops output. pumpEnabled is commanded GPIO state, not measured physical water flow. No water-level, dry-run sensor, hardware cutoff or electrical safety certification. 100ms control task tick, 500ms ADC sample; separate low priority network task. Persist recent start IDs before activation, bounded RAM result cache; after reboot stored start ID is uncertain/conflict. Flash wear, power loss, task watchdog, physical output timing require real testing.
 
-SDK protected 3-sector record at 0x3F0000–0x3F2FFF, 4MB non-OTA layout, CRC/schema version. Never overlap with filesystem/OTA. Verify flash layout before flashing. Hold FLASH/GPIO0 for 5s while running, release to reset local credentials and reboot; never hold at boot. Local reset doesn't remove Go binding: owner must unbind in server. Physical button and flash failure recovery must be verified on actual board.
+Historical legacy SDK storage used a protected 3-sector record at 0x3F0000–0x3F2FFF. Current SDK v3.4 uses NVS with CRC/schema validation; refer to the SDK guide for partition migration. Never overlap with filesystem/OTA. Verify flash layout before flashing. Hold FLASH/GPIO0 for 5s while running, release to reset local credentials and reboot; never hold at boot. Local reset doesn't remove Go binding: owner must unbind in server. Physical button and flash failure recovery must be verified on actual board.
 
 ## Acceptance gates
 
