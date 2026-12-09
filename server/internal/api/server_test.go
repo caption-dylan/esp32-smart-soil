@@ -102,7 +102,11 @@ func TestProvisionAndDeviceLifecycle(t *testing.T){
 	body:=map[string]any{"homeId":h,"roomId":rid,"hardwareId":"soil-01","ownershipProof":ownership}
 	p:=a.call("POST",prov,token,body,201);sid:=str(p,"sessionId");a.call("GET",prov+"/"+sid,token,nil,200)
 	a.call("GET",prov+"/"+sid,other,nil,403)
+	if items:=a.call("GET",prov,token,nil,200)["items"].([]any);len(items)!=1||items[0].(map[string]any)["id"]!=sid||items[0].(map[string]any)["ClaimDigest"]!=nil{t.Fatal("unexpected pending sessions",items)}
+	if items:=a.call("GET",prov,other,nil,200)["items"].([]any);len(items)!=0{t.Fatal("other owner sessions exposed")}
 	a.call("DELETE",prov+"/"+sid,token,nil,200)
+	a.call("DELETE",prov+"/"+sid,token,nil,200)
+	if items:=a.call("GET",prov,token,nil,200)["items"].([]any);len(items)!=0{t.Fatal("cancelled session listed")}
 	p=a.call("POST",prov,token,body,201);sid=str(p,"sessionId")
 	p=a.call("POST",prov+"/"+sid+"/retry",token,nil,200);claim:=str(p,"claimToken")
 	reg:=map[string]any{"hardwareId":"soil-01","model":"Smart Soil","type":"SMART_IRRIGATION","firmwareVersion":"1.0.0","protocolVersion":1,"sessionId":sid,"claimToken":claim,"devicePublicKey":pk,"registrationProof":"bad","capabilities":[]model.Capability{{Key:"pump",Type:"Boolean",Writable:true},{Key:"autoMode",Type:"Boolean",Writable:true},{Key:"moistureThreshold",Type:"Percentage",Writable:true}}}
@@ -126,6 +130,8 @@ func TestProvisionAndDeviceLifecycle(t *testing.T){
 	write(t,c,message("HELLO",id,map[string]any{"firmwareVersion":"1.0.0","state":state}))
 	readType(t,c,"HEARTBEAT_ACK");readType(t,client,"DEVICE_ONLINE")
 	a.call("POST",prov+"/"+sid+"/complete",token,map[string]string{"deviceId":id},200)
+	if items:=a.call("GET",prov,token,nil,200)["items"].([]any);len(items)!=0{t.Fatal("completed session listed")}
+	a.call("DELETE",prov+"/"+sid,token,nil,409)
 	a.call("GET",base+"/history",token,nil,200)
 	unsafe:=map[string]any{"commandId":"unsafe","action":"SET_PUMP","params":map[string]any{"enabled":true,"durationSeconds":99}}
 	a.call("POST",base+"/commands",token,unsafe,422)

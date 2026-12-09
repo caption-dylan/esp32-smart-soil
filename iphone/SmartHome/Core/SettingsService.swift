@@ -90,6 +90,12 @@ public protocol SettingsDiagnostics: Sendable {
     func verifyIdentity() async throws -> IdentitySummary
     func attachLAN(deviceID: String, host: String) async throws
     func checkRemote() async throws
+    func pendingSetups() async throws -> [PendingSetupRecord]
+    func removePendingSetup(_ record: PendingSetupRecord) async throws
+}
+public extension SettingsDiagnostics {
+    func pendingSetups() async throws -> [PendingSetupRecord] { throw SmartHomeError.unavailable }
+    func removePendingSetup(_ record: PendingSetupRecord) async throws { throw SmartHomeError.unavailable }
 }
 public struct LiveSettingsDiagnostics: SettingsDiagnostics {
     let environment: LiveEnvironment
@@ -107,4 +113,10 @@ public struct LiveSettingsDiagnostics: SettingsDiagnostics {
         await environment.localAccess.setEnabled(true)
     }
     public func checkRemote() async throws { try await environment.remote.verifySession() }
+    public func pendingSetups() async throws -> [PendingSetupRecord] {
+        try await environment.pendingSetupManager().records()
+    }
+    public func removePendingSetup(_ record: PendingSetupRecord) async throws {
+        try await environment.pendingSetupManager().remove(record)
+    }
 }

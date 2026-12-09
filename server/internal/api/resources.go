@@ -86,6 +86,18 @@ func(s *Server)homeRoutes(){
 type storedProvision struct{model.ProvisioningSession; ClaimDigest string}
 func(q *request)provision(id string)storedProvision{v:=get[storedProvision](q.q,"provisioning_sessions",id);q.home(v.HomeID);return v}
 func(s *Server)provisionRoutes(){
+	s.route("GET "+prefix+"/provisioning/sessions",true,func(q *request)result{
+		items:=[]model.ProvisioningSession{}
+		for _,h:=range list[model.Home](q.q,"homes",&q.owner){
+			for _,p:=range list[storedProvision](q.q,"provisioning_sessions",&h.ID){
+				if p.Status!="PENDING"&&p.Status!="REGISTERED"&&p.Status!="EXPIRED"{continue}
+				if p.Status=="PENDING"&&!now().Before(p.ExpiresAt){p.Status="EXPIRED"}
+				items=append(items,p.ProvisioningSession)
+			}
+		}
+		sort.Slice(items,func(i,j int)bool{return items[i].CreatedAt.After(items[j].CreatedAt)})
+		return ok(map[string]any{"items":items})
+	})
 	s.route("POST "+prefix+"/provisioning/sessions",true,func(q *request)result{
 		var in struct{HomeID,HardwareID,OwnershipProof string;RoomID *string};decode(q.r,&in)
 		q.home(in.HomeID);q.validateRoom(in.HomeID,in.RoomID)
@@ -111,7 +123,7 @@ func(s *Server)provisionRoutes(){
 		return ok(map[string]any{"device":d,"bindingStatus":p.Status})
 	})
 	s.route("DELETE "+prefix+"/provisioning/sessions/{id}",true,func(q *request)result{
-		p:=q.provision(q.id());if p.Status=="COMPLETED"{conflict("Completed session cannot be cancelled")}
+		p:=q.provision(q.id());if p.Status=="COMPLETED"{conflict("Completed session cannot be cancelled")};if p.Status=="CANCELLED"{return ok(map[string]bool{"cancelled":true})}
 		if p.DeviceID!=nil{s.removeDevice(q,q.device(*p.DeviceID))}
 		p.Status="CANCELLED";p.ClaimDigest="";save(q.q,"provisioning_sessions",p.ID,p.HomeID,p);return ok(map[string]bool{"cancelled":true})
 	})

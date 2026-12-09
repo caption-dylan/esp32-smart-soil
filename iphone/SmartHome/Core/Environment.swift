@@ -25,6 +25,9 @@ public struct LiveEnvironment: Sendable {
         self.localAccess = gate
         self.home = HybridRepository(remote: remote, local: local, accessGate: gate)
     }
+    public func pendingSetupManager() -> PendingSetupManager {
+        PendingSetupManager(remote: remote, store: store, scope: scope)
+    }
     public func setup(hotspot: any SetupHotspot) -> LiveSetupService {
         LiveSetupService(remote: remote, provider: local, store: store, scope: scope, hotspot: hotspot)
     }

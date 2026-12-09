@@ -6,6 +6,10 @@ public protocol SecretStore: Sendable {
     func read(_ account: String) throws -> Data?
     func write(_ data: Data, account: String) throws
     func remove(_ account: String) throws
+    func accounts(prefix: String) throws -> [String]
+}
+public extension SecretStore {
+    func accounts(prefix: String) throws -> [String] { [] }
 }
 
 public struct KeychainStore: SecretStore {
@@ -36,6 +40,19 @@ public struct KeychainStore: SecretStore {
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let inserted = SecItemAdd(add as CFDictionary, nil)
         guard inserted == errSecSuccess else { throw SmartHomeError.keychain(inserted) }
+    }
+    public func accounts(prefix: String) throws -> [String] {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll]
+        var value: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &value)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let rows = value as? [[String: Any]] else {
+            throw SmartHomeError.keychain(status)
+        }
+        return rows.compactMap { $0[kSecAttrAccount as String] as? String }
+            .filter { $0.hasPrefix(prefix) }
     }
     public func remove(_ account: String) throws {
         let status = SecItemDelete(query(account) as CFDictionary)

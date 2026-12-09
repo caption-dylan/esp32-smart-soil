@@ -205,6 +205,9 @@ struct SettingsDetail: View {
     }
     @ViewBuilder private var devices: some View {
         loadNotice
+        PendingSetupSection(diagnostics: diagnostics, started: started, homes: model.homes) {
+            await model.load()
+        }
         ForEach(model.homes) { home in
             Section(home.name) {
                 ForEach(model.cards.filter { $0.device.homeId == home.id }) { card in

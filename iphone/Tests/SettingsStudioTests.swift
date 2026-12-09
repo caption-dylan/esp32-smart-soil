@@ -88,6 +88,39 @@ final class SettingsStudioTests: XCTestCase {
         XCTAssertEqual(confirmed, .saved)
         XCTAssertNil(model.card("mock-soil"))
     }
+    func testPendingSetupRemovalClearsOnlyMatchingJournal() async throws {
+        let store = TestSettingsStore()
+        let old = SetupJournal(hardwareID: "soil-01", homeID: "home", pin: "old", localToken: "local",
+                               sessionID: "session", claimToken: "claim", expiresAt: Date(), submitted: false)
+        try store.write(Wire.encoder().encode(old), account: "setup.scope.soil-01")
+        try store.write(Data([1]), account: "installation.scope.key")
+        let remote = PendingTestRemote(status: "EXPIRED")
+        let manager = PendingSetupManager(remote: remote, store: store, scope: "scope")
+        let rows = try await manager.records()
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.status, "EXPIRED")
+        try await manager.remove(XCTUnwrap(rows.first))
+        XCTAssertNil(try store.read("setup.scope.soil-01"))
+        XCTAssertNotNil(try store.read("installation.scope.key"))
+        let remaining = try await manager.records()
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
+    func testPendingSetupRemovalRefusesCompletedSession() async throws {
+        let store = TestSettingsStore()
+        let remote = PendingTestRemote(status: "REGISTERED")
+        let manager = PendingSetupManager(remote: remote, store: store, scope: "scope")
+        let rows = try await manager.records()
+        let record = try XCTUnwrap(rows.first)
+        await remote.setStatus("COMPLETED")
+        do {
+            try await manager.remove(record)
+            XCTFail("completed session must not be removed")
+        } catch SetupIssue.conflict {}
+        let status = await remote.status
+        XCTAssertEqual(status, "COMPLETED")
+    }
+
     func testIdentitySummaryDoesNotCreateIdentityOrExposeSecret() async throws {
         let store = TestSettingsStore()
         let a = InstallationAuth(client: try HTTPClient(origin: XCTUnwrap(URL(string: "https://one.example"))), store: store)
@@ -120,4 +153,27 @@ private final class TestSettingsStore: SecretStore, @unchecked Sendable {
     func read(_ account: String) throws -> Data? { lock.lock(); defer { lock.unlock() }; return items[account] }
     func write(_ data: Data, account: String) throws { lock.lock(); defer { lock.unlock() }; items[account] = data }
     func remove(_ account: String) throws { lock.lock(); defer { lock.unlock() }; items.removeValue(forKey: account) }
+    func accounts(prefix: String) throws -> [String] { lock.lock(); defer { lock.unlock() }; return items.keys.filter { $0.hasPrefix(prefix) } }
+}
+
+private actor PendingTestRemote: PendingSetupRemote {
+    private(set) var status: String
+    init(status: String) { self.status = status }
+    func setStatus(_ status: String) { self.status = status }
+    private func session() -> ProvisioningSession {
+        ProvisioningSession(id: "session", hardwareId: "soil-01", homeId: "home", roomId: nil,
+                            deviceId: nil, status: status, errorCode: nil, createdAt: Date(),
+                            expiresAt: Date(), completedAt: nil)
+    }
+    func unfinishedProvisioning() async throws -> [ProvisioningSession] {
+        status == "CANCELLED" || status == "COMPLETED" ? [] : [session()]
+    }
+    func provisioning(sessionID: String) async throws -> ProvisioningSession {
+        guard sessionID == "session" else { throw SmartHomeError.rejected(status: 404, code: "NOT_FOUND") }
+        return session()
+    }
+    func cancel(sessionID: String) async throws {
+        guard status != "COMPLETED" else { throw SetupIssue.conflict }
+        status = "CANCELLED"
+    }
 }

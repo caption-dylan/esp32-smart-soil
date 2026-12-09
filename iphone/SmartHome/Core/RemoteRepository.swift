@@ -100,6 +100,10 @@ public actor RemoteRepository: HomeRepository, ProvisioningRepository, Managemen
         if let cursor { q.append(URLQueryItem(name: "cursor", value: cursor)) }
         return try await get("/devices/" + Wire.id(deviceID) + "/history", query: q)
     }
+    public func unfinishedProvisioning() async throws -> [ProvisioningSession] {
+        let result: Items<ProvisioningSession> = try await get("/provisioning/sessions")
+        return result.items ?? []
+    }
     public func createClaim(homeID: String, roomID: String?, pairing: PairingCode) async throws -> ProvisioningClaim {
         try await write("POST", "/provisioning/sessions", body: ["homeId": .string(homeID), "roomId": roomID.map(JSONValue.string) ?? .null, "hardwareId": .string(pairing.hardwareId), "ownershipProof": .string(pairing.ownershipProof)])
     }
@@ -113,7 +117,8 @@ public actor RemoteRepository: HomeRepository, ProvisioningRepository, Managemen
         try await write("POST", "/provisioning/sessions/" + Wire.id(sessionID) + "/complete", body: ["deviceId": .string(deviceID)])
     }
     public func cancel(sessionID: String) async throws {
-        let _: Acknowledgement = try await write("DELETE", "/provisioning/sessions/" + Wire.id(sessionID))
+        let result: Acknowledgement = try await write("DELETE", "/provisioning/sessions/" + Wire.id(sessionID))
+        guard result.cancelled == true else { throw SmartHomeError.invalidResponse }
     }
     // One connection lifetime. Caller cancels on background and reconnects with fresh snapshots.
     public func events() -> AsyncThrowingStream<DeviceEvent, Error> {

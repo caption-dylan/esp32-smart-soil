@@ -411,7 +411,7 @@ struct SetupStudioView: View {
         case .wifiNetwork: return "设备无法连接网络，请查询设备或返回家庭网络检查注册状态。"
         case .expired: return "配网会话已过期，请返回家庭网络后续期。"
         case .proof: return "设备身份验证失败，请核对配对码和预登记信息。"
-        case .conflict: return "设备或会话发生冲突，请确认既有绑定，不要重复注册。"
+        case .conflict: return "设备或会话发生冲突。若更换过配对二维码，请退出配网，前往设置 → 设备管理 → 未完成绑定，删除旧记录后再扫码。已绑定设备不可在此删除。"
         case .cloud: return "远端服务不可用，请检查网络后重试当前步骤。"
         case .pending: return "连接结果尚未确认，请查询状态，勿重复发送。"
         case .storage: return "无法安全保存配对信息，请检查设备解锁状态。"
