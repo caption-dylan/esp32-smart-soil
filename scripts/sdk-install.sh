@@ -23,11 +23,14 @@ case "$(uname -s):$(uname -m)" in
 esac
 "$PYTHON" -c 'import sys; assert (3,8) <= sys.version_info[:2] <= (3,11), "Use Python 3.8–3.11 (recommended 3.10)"'
 if [[ ! -d "$ROOT/ESP8266_RTOS_SDK/.git" ]]; then
-    git clone --recursive --branch v3.4 https://github.com/espressif/ESP8266_RTOS_SDK.git "$ROOT/ESP8266_RTOS_SDK"
+    git clone --branch v3.4 https://github.com/espressif/ESP8266_RTOS_SDK.git "$ROOT/ESP8266_RTOS_SDK"
 fi
 sdk="$ROOT/ESP8266_RTOS_SDK"
 [[ "$(git -C "$sdk" rev-parse HEAD)" == "$SDK_COMMIT" ]] || { echo "Unexpected SDK revision; refusing to overwrite" >&2; exit 1; }
-git -C "$sdk" submodule update --init --recursive
+# libcoap's pinned tinydtls submodule still uses the retired Eclipse Git URL.
+# Scope the rewrite to this command (including nested git processes), not global config.
+git -C "$sdk" -c url.https://github.com/eclipse-tinydtls/tinydtls.git.insteadOf=https://git.eclipse.org/r/tinydtls/org.eclipse.tinydtls submodule update --init --recursive
+[[ "$(git -C "$sdk/components/coap/libcoap/ext/tinydtls" rev-parse HEAD)" == 3b24a701ed5b0785306aa732e739ecb1eb3d03f8 ]] || { echo "Wrong tinydtls revision" >&2; exit 1; }
 [[ "$(git -C "$sdk/components/mbedtls/mbedtls" rev-parse HEAD)" == "$MBEDTLS_COMMIT" ]]
 if [[ ! -x "$ROOT/xtensa-lx106-elf/bin/xtensa-lx106-elf-gcc" ]]; then
     tmp="$(mktemp -d)"
