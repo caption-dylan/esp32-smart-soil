@@ -49,7 +49,7 @@ struct SettingsMenu: View {
                     Image(systemName: selected == category ? "checkmark" : "chevron.right")
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
                 }.frame(minHeight: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityAddTraits(selected == category ? .isSelected : [])
+            }.buttonStyle(.plain).accessibilityIdentifier("settings.category." + category.rawValue).accessibilityAddTraits(selected == category ? .isSelected : [])
         }
     }
 }
@@ -95,7 +95,7 @@ struct SettingsDetail: View {
     var body: some View {
         Form {
             if let status {
-                Section { Text(status).font(.subheadline).accessibilityIdentifier("settingsFeedback") }
+                Section { Label(status, systemImage: "info.circle").font(.subheadline).accessibilityIdentifier("settingsFeedback") }
             }
             if model.managing || diagnosticBusy { Section { ProgressView("正在处理") } }
             switch category {
@@ -226,7 +226,8 @@ struct SettingsDetail: View {
             Text("仅检查身份认证和家庭读取，不发送设备控制指令。").font(.caption).foregroundStyle(.secondary)
         }
         Section {
-            TextField("HTTPS 服务地址", text: $server.draft)
+            Text("HTTPS 服务地址").font(.subheadline)
+            TextField("https://home.example.com", text: $server.draft)
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().frame(minHeight: 44)
                 .accessibilityLabel("HTTPS 服务地址")
                 .disabled(server.checking)
@@ -247,9 +248,11 @@ struct SettingsDetail: View {
                 Picker("设备", selection: $lanDevice) {
                     Text("选择设备").tag(String?.none)
                     ForEach(model.cards) { card in Text(card.device.name).tag(Optional(card.id)) }
-                }.frame(minHeight: 44)
-                TextField("内网 IP 或 .local 主机名", text: $lanHost)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().frame(minHeight: 44)
+                }.frame(minHeight: 44).disabled(diagnosticBusy)
+                Text("内网 IP 或 .local 主机名").font(.subheadline)
+                TextField("192.168.1.100", text: $lanHost)
+                    .accessibilityLabel("局域网地址")
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().frame(minHeight: 44).disabled(diagnosticBusy)
                 Button("验证并保存局域网地址") {
                     guard let id = lanDevice, let diagnostics else { return }
                     let host = lanHost
@@ -314,7 +317,7 @@ struct SettingsDetail: View {
         Task {
             defer { diagnosticBusy = false }
             do { try await work(); status = "验证成功"; if started { await model.load() } }
-            catch { status = "验证失败。请检查网络、权限及设备身份；未保存无效地址。" }
+            catch { status = "未能确认验证结果。请检查网络、权限及设备身份后重试。" }
         }
     }
 }
@@ -332,6 +335,7 @@ private struct SettingsNameEditor: View {
     var body: some View {
         NavigationStack {
             Form {
+                Text("名称").font(.subheadline)
                 TextField("名称", text: $name).frame(minHeight: 44)
                 if showsRoom {
                     Picker("房间", selection: $roomID) {

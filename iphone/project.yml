@@ -25,8 +25,24 @@ targets:
         CODE_SIGN_STYLE: Automatic
         SMART_HOME_HOTSPOT_ENTITLEMENTS: ""
         CODE_SIGN_ENTITLEMENTS: "$(SMART_HOME_HOTSPOT_ENTITLEMENTS)"
+  SmartHomeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: SmartHome
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.captiondylan.smartsoil.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
 schemes:
   SmartHome:
     build:
       targets:
         SmartHome: all
+    test:
+      targets:
+        - SmartHomeUITests

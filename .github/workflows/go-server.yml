@@ -2,7 +2,7 @@ name: Go server
 
 on:
   push:
-    branches: [main, 'feat/stage-3-go-server']
+    branches: [main, 'feat/stage-3-go-server', 'feat/stage-5-hig-audit']
     paths:
       - 'server/**'
       - 'protocol/**'
@@ -12,6 +12,8 @@ on:
       - 'server/**'
       - 'protocol/**'
       - '.github/workflows/go-server.yml'
+
+  workflow_dispatch:
 
 permissions:
   contents: read

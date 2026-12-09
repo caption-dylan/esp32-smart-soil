@@ -106,6 +106,7 @@ public final class SetupModel {
     public private(set) var prepared = false
     public private(set) var leftHotspot = false
     public private(set) var lanAttached = false
+    public private(set) var lanAttachedHost: String?
     public var ssid = ""
     public var secured = true
     public var name = ""
@@ -276,14 +277,18 @@ public final class SetupModel {
     public func attachLAN(host: String) async {
         await run {
             guard step == .complete, !isDemo, SetupInput.lanOrigin(host) != nil else { throw SetupIssue.invalidCode }
+            lanAttached = false; lanAttachedHost = nil
             try await service.attachLAN(host: host)
-            lanAttached = true
+            lanAttached = true; lanAttachedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
-    public func suspend() async {
-        guard !busy else { return }
+    public func suspend() async -> Bool {
+        guard !busy else { return false }
+        busy = true
+        defer { busy = false }
         await service.leave()
         hotspotPassword = ""
+        return true
     }
     public func cancelSetup() async -> Bool {
         guard !busy, step != .complete else { return false }

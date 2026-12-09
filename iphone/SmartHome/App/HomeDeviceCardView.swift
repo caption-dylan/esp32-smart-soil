@@ -57,7 +57,7 @@ struct HomeDeviceCardView: View {
                             Text(card.reading?.state.moisture.map { ($0 / 100).formatted(.percent.precision(.fractionLength(0...1))) } ?? "—")
                                 .font(.system(.largeTitle, design: .rounded).weight(.semibold))
                                 .monospacedDigit().foregroundStyle(palette.primary)
-                            Text(card.reading?.isLive == true ? "土壤湿度" : "上次记录的湿度")
+                            Text(card.reading?.state.moisture == nil ? "湿度未知" : card.reading?.isLive == true ? "土壤湿度" : "上次记录的湿度")
                                 .font(.caption).foregroundStyle(palette.secondary)
                         }
                         CareRangeView(moisture: card.reading?.state.moisture,
@@ -66,7 +66,7 @@ struct HomeDeviceCardView: View {
                                       palette: palette)
                     }
                     if card.device.supports("autoMode"), let auto = card.reading?.state.autoMode {
-                        Label(auto ? "自动养护已开启" : "自动养护已关闭", systemImage: auto ? "clock.arrow.circlepath" : "hand.raised")
+                        Label((card.reading?.isLive == true ? "" : "上次记录：") + (auto ? "自动养护已开启" : "自动养护已关闭"), systemImage: auto ? "clock.arrow.circlepath" : "hand.raised")
                             .font(.caption).foregroundStyle(palette.secondary)
                     }
                 }
@@ -75,7 +75,9 @@ struct HomeDeviceCardView: View {
             }
             .buttonStyle(HomePressStyle())
             .accessibilityIdentifier("deviceCard." + card.id)
-            .accessibilityHint("打开设备概览")
+            .accessibilityLabel(card.device.name)
+            .accessibilityValue(card.accessibilitySummary)
+            .accessibilityHint("打开设备详情")
             .accessibilityAddTraits(selected ? .isSelected : [])
             if card.device.supports("pump", writable: true) {
                 Divider()

@@ -7,8 +7,10 @@ struct DeviceStudioView: View {
     let deviceID: String
     let palette: HomePalette
     @Environment(\.dynamicTypeSize) private var dynamicType
+    @ScaledMetric(relativeTo: .body) private var chartHeight = 175.0
     @State private var waterSeconds = 5
     @State private var confirmingWater = false
+    @State private var confirmedSeconds = 5
     @State private var editor: EditKind?
     @State private var historyHours = 24
     @State private var history: [HistoryPoint] = []
@@ -56,12 +58,12 @@ struct DeviceStudioView: View {
         }
         .task(id: "\(deviceID)-\(historyHours)-\(historyRetry)") { await loadHistory() }
         .confirmationDialog("开始浇水？", isPresented: $confirmingWater, titleVisibility: .visible) {
-            Button("浇水 \(waterSeconds) 秒") {
-                Task { await model.water(deviceID: deviceID, enabled: true, duration: waterSeconds) }
+            Button("浇水 \(confirmedSeconds) 秒") {
+                Task { await model.water(deviceID: deviceID, enabled: true, duration: confirmedSeconds) }
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("仅发送一次限时指令。以设备返回状态为准。")
+            Text("仅发送一次限时指令，以设备上报的状态为准。")
         }
         .sheet(item: $editor) { kind in
             if let card = model.card(deviceID), let config = card.config {
@@ -118,10 +120,9 @@ struct DeviceStudioView: View {
         let maximum = max(1, min(30, card.appliedConfig?.maxPumpDurationSeconds ?? 1))
         let seconds = min(maximum, max(1, waterSeconds))
         return panel("手动浇水") {
-            Label(card.reading?.state.pumpEnabled == true ? "水泵运行中" : card.reading?.state.pumpEnabled == false ? "水泵关闭" : "水泵状态未知",
-                  systemImage: card.reading?.state.pumpEnabled == true ? "drop.fill" : "drop")
+            Label(card.pumpStatusText, systemImage: card.reading?.isLive == true && card.reading?.state.pumpEnabled == true ? "drop.fill" : "drop")
                 .font(.headline).foregroundStyle(palette.primary)
-            if card.reading?.isLive != true { Text("上次记录的水泵状态").font(.caption).foregroundStyle(palette.warning) }
+            if card.reading?.isLive != true { Text("当前水泵状态无法确认，请刷新。").font(.caption).foregroundStyle(palette.warning) }
             if card.reading?.state.pumpEnabled != true {
                 Stepper("浇水时长：\(seconds) 秒", value: Binding(get: { seconds }, set: { waterSeconds = $0 }), in: 1...maximum)
                     .frame(minHeight: 44)
@@ -136,7 +137,7 @@ struct DeviceStudioView: View {
                     .disabled(model.isBusy(deviceID) || model.refreshing)
             } else {
                 Button {
-                    waterSeconds = seconds; confirmingWater = true
+                    confirmedSeconds = seconds; confirmingWater = true
                 } label: {
                     Label("开始浇水", systemImage: "drop").frame(maxWidth: .infinity, minHeight: 44)
                 }.buttonStyle(.borderedProminent).tint(palette.accent)
@@ -155,7 +156,7 @@ struct DeviceStudioView: View {
     private func automation(_ card: HomeDeviceCard) -> some View {
         panel("自动养护") {
             if let config = card.appliedConfig {
-                Label(config.autoMode ? "自动养护已开启" : "自动养护已关闭", systemImage: config.autoMode ? "checkmark.circle" : "hand.raised")
+                Label((card.reading?.isLive == true ? "" : "上次记录：") + (config.autoMode ? "自动养护已开启" : "自动养护已关闭"), systemImage: config.autoMode ? "checkmark.circle" : "hand.raised")
                     .font(.headline).foregroundStyle(palette.primary)
                 if card.device.supports("moistureThreshold") {
                     Text("启动 ≤ \(config.moistureThreshold.formatted())% · 停止 ≥ \(config.stopThreshold.formatted())%")
@@ -185,10 +186,17 @@ struct DeviceStudioView: View {
     }
     private var historyPanel: some View {
         panel("湿度历史") {
-            Picker("历史范围", selection: $historyHours) {
-                Text("24 小时").tag(24)
-                Text("7 天").tag(168)
-            }.pickerStyle(.segmented).frame(minHeight: 44)
+            if dynamicType.isAccessibilitySize {
+                Picker("历史范围", selection: $historyHours) {
+                    Text("24 小时").tag(24)
+                    Text("7 天").tag(168)
+                }.pickerStyle(.inline)
+            } else {
+                Picker("历史范围", selection: $historyHours) {
+                    Text("24 小时").tag(24)
+                    Text("7 天").tag(168)
+                }.pickerStyle(.segmented).frame(minHeight: 44)
+            }
             if model.isDemo { Text("演示样本 · 非真实测量").font(.caption).foregroundStyle(palette.secondary) }
             switch historyPhase {
             case .loading: ProgressView("加载历史").frame(maxWidth: .infinity, minHeight: 140)
@@ -207,8 +215,9 @@ struct DeviceStudioView: View {
                     }
                     .chartYScale(domain: 0.0...100.0)
                     .chartYAxis { AxisMarks(values: [0.0, 25.0, 50.0, 75.0, 100.0]) { AxisGridLine(); AxisValueLabel() } }
-                    .frame(height: 175)
+                    .frame(height: min(chartHeight, 360))
                     .accessibilityLabel("湿度百分比历史")
+                    .accessibilityHint("下方可展开最近数值记录")
                     if let latest = history.last {
                         Text("最新 \(latest.value.formatted(.number.precision(.fractionLength(0...1))))% · \(history.count) 条记录")
                             .font(.caption).foregroundStyle(palette.secondary)
@@ -219,6 +228,7 @@ struct DeviceStudioView: View {
                                 Text("\(point.value.formatted(.number.precision(.fractionLength(0...1))))%").font(.body.monospacedDigit())
                                 Text(point.recordedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(palette.secondary)
                             }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+                                .accessibilityElement(children: .combine)
                         }
                         Text("最近最多 12 条；图表显示当前范围记录。").font(.caption).foregroundStyle(palette.secondary)
                     }
@@ -310,7 +320,7 @@ struct DeviceStudioView: View {
         switch route { case .local: return "局域网"; case .remote: return "远端"; case .cached: return "缓存"; case .mock: return "演示" }
     }
     private func actionText(_ value: HomeActionFeedback) -> String {
-        switch value { case .sending: return "正在发送"; case .accepted: return "已接收，等待设备确认"; case .confirmed: return "指令已确认，请以设备状态为准"; case .rejected: return "指令未执行"; case .uncertain: return "执行结果未知，请刷新状态，勿重复启动" }
+        switch value { case .sending: return "正在发送"; case .accepted: return "已接收，等待设备确认"; case .confirmed: return "设备已确认指令，请以上报状态为准"; case .rejected: return "指令未执行"; case .uncertain: return "执行结果未知，请刷新状态，勿重复启动" }
     }
     private func configText(_ value: ConfigSaveResult) -> String {
         switch value { case .applied: return "设备已应用配置"; case .pending: return "等待设备应用配置"; case .conflict: return "配置版本已变化，请重新编辑"; case .rejected: return "配置未确认成功"; case .uncertain: return "保存结果未知，请查询状态"; case .unavailable: return "当前无法保存" }

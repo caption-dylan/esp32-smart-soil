@@ -7,6 +7,7 @@ struct WelcomeGuideCard: View {
     let isDemo: Bool
     let onDismiss: () -> Void
     let onHelp: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicType
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("开始你的智能家庭", systemImage: "leaf")
@@ -16,9 +17,13 @@ struct WelcomeGuideCard: View {
                 .foregroundStyle(palette.secondary)
             Text("扫码与局域网访问只在使用对应功能时申请权限。")
                 .font(.subheadline).foregroundStyle(palette.secondary)
-            ViewThatFits(in: .horizontal) {
-                HStack { actions }
+            if dynamicType.isAccessibilitySize {
                 VStack(alignment: .leading) { actions }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack { actions }
+                    VStack(alignment: .leading) { actions }
+                }
             }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .modifier(HomeCardSurface(palette: palette))
@@ -47,7 +52,7 @@ struct WelcomePermissionView: View {
                     Text("你可以先使用家庭功能，遇到对应操作时再决定是否授权。")
                         .foregroundStyle(palette.secondary)
                     panel("局域网", icon: "wifi") {
-                        Text("用于发现家庭网络中的设备，以及在同一网络直接控制设备。若远端服务可通过互联网访问，拒绝局域网权限后仍可远程控制已绑定设备。配网需要局域网访问。")
+                        Text("用于配网、检查家庭网络及在同一网络直接控制设备。若远端服务可通过互联网访问，拒绝局域网权限后仍可远程控制已绑定设备。配网需要局域网访问。")
                             .foregroundStyle(palette.secondary)
                         if isDemo {
                             Text("演示模式不进行真实网络检查。").font(.caption).foregroundStyle(palette.secondary)
@@ -56,7 +61,7 @@ struct WelcomePermissionView: View {
                             case .unchecked: Text("尚未检查局域网访问").foregroundStyle(palette.secondary)
                             case .checking: ProgressView("正在检查局域网访问")
                             case .reachable:
-                                Label("Bonjour 浏览可用；允许尝试局域网控制", systemImage: "checkmark.circle").foregroundStyle(palette.accent)
+                                Label("局域网浏览可用，可尝试直接连接设备", systemImage: "checkmark.circle").foregroundStyle(palette.accent)
                             case .blocked:
                                 Label("系统限制了本次浏览，或仍在等待授权", systemImage: "exclamationmark.triangle").foregroundStyle(palette.warning)
                                 Text("若已拒绝，请在系统设置开启局域网访问后，再回来检查。").font(.subheadline)

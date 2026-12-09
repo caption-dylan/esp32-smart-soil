@@ -21,6 +21,36 @@ public struct HomeDeviceCard: Identifiable, Sendable {
         if let moisture = reading.state.moisture, let config = appliedConfig, moisture <= config.moistureThreshold { return .dry }
         return .online
     }
+    public var pumpStatusText: String {
+        guard reading?.isLive == true, let running = reading?.state.pumpEnabled else { return "水泵状态未知" }
+        return running ? "水泵运行中" : "水泵关闭"
+    }
+    public var accessibilitySummary: String {
+        let statusName: String
+        switch status {
+        case .unknown: statusName = "状态未知"
+        case .stale: statusName = "数据未更新"
+        case .offline: statusName = "离线"
+        case .error: statusName = "设备异常"
+        case .watering: statusName = "水泵运行中"
+        case .locked: statusName = "安全保护中"
+        case .dry: statusName = "湿度偏低"
+        case .online: statusName = "在线"
+        }
+        var parts = [statusName]
+        if device.supports("soilMoisture") {
+            let readingName = reading?.isLive == true ? "土壤湿度" : "上次记录的湿度"
+            parts.append(reading?.state.moisture.map { readingName + " " + $0.formatted(.number.precision(.fractionLength(0...1))) + "%" } ?? "湿度未知")
+            if let config = appliedConfig {
+                parts.append("启动阈值 " + config.moistureThreshold.formatted() + "%，停止阈值 " + config.stopThreshold.formatted() + "%")
+            }
+        }
+        if device.supports("pump") { parts.append(pumpStatusText) }
+        if device.supports("autoMode"), let auto = reading?.state.autoMode {
+            parts.append((reading?.isLive == true ? "" : "上次记录：") + (auto ? "自动养护开启" : "自动养护关闭"))
+        }
+        return parts.joined(separator: "，")
+    }
     public var canWater: Bool {
         guard device.supports("pump", writable: true), let reading, reading.isLive,
               reading.state.errorCode == nil, reading.state.pumpEnabled == false,
@@ -103,6 +133,14 @@ public final class HomeStudioModel {
         }
         return true
     }
+    // Local clock-only invalidation; no network traffic or command is generated.
+    public func expireReadings(now: Date = Date()) {
+        for index in cards.indices {
+            guard let reading = cards[index].reading, reading.route != .cached,
+                  reading.state.online, !(0..<45).contains(now.timeIntervalSince(reading.observedAt)) else { continue }
+            cards[index].reading = DeviceReading(state: reading.state, route: .cached, observedAt: reading.observedAt)
+        }
+    }
     public func load() async {
         guard !refreshing, !managing else { return }
         refreshing = true
@@ -153,11 +191,18 @@ public final class HomeStudioModel {
     }
     public func createHome(name: String) async {
         guard !refreshing, !managing, actionIDs.isEmpty, SetupInput.validName(name) else { return }
+        managing = true; managementResult = nil
+        var createdID: String?
         do {
-            let home = try await repository.createHome(name: name)
-            await load()
-            selectHome(home.id)
-        } catch { refreshFailed = true }
+            let home = try await repository.createHome(name: name.trimmingCharacters(in: .whitespacesAndNewlines))
+            createdID = home.id
+            managementResult = .saved
+        } catch SmartHomeError.rejected(let status, _) where (400..<500).contains(status) {
+            managementResult = status == 409 ? .conflict : .invalid
+        } catch { managementResult = .uncertain }
+        managing = false
+        await load()
+        if let createdID { selectHome(createdID) }
     }
     public func water(deviceID: String, enabled: Bool, duration: Int = 5) async {
         guard !refreshing, let card = card(deviceID),

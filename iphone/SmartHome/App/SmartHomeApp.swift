@@ -9,10 +9,23 @@ struct SmartHomeApp: App {
     private let diagnostics: (any SettingsDiagnostics)?
     private let activeOrigin: String?
     private let invalidServer: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     init() {
         let defaults = UserDefaults.standard
         var value = defaults.bool(forKey: "serverOriginConfigured.v1") ? defaults.string(forKey: "serverOrigin.v1") ?? "" : ""
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["SMART_HOME_UI_TEST_DEMO"] == "1" {
+            let mock = MockRepository(studio: true)
+            _model = State(initialValue: HomeStudioModel(repository: mock, isDemo: true))
+            setupFactory = { MockSetupService(repository: mock) }
+            localAccess = LocalAccessGate()
+            diagnostics = nil
+            activeOrigin = nil
+            invalidServer = false
+            return
+        }
+        #endif
         #if DEBUG
         if !defaults.bool(forKey: "serverOriginConfigured.v1") {
             value = ProcessInfo.processInfo.environment["SMART_HOME_SERVER_URL"] ?? ""
@@ -44,7 +57,7 @@ struct SmartHomeApp: App {
                     if invalidServer {
                         Text("已保存的服务地址无效。当前仅演示，请在设置中修正。")
                             .font(.subheadline).padding(8).frame(maxWidth: .infinity)
-                            .background(.regularMaterial)
+                            .background { if reduceTransparency { Color(uiColor: .systemBackground) } else { Rectangle().fill(.regularMaterial) } }
                     }
                 }
         }

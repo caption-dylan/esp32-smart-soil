@@ -69,20 +69,20 @@ struct SetupStudioView: View {
                 }
             }
             .confirmationDialog("退出设备设置？", isPresented: $closing, titleVisibility: .visible) {
-                Button("保留进度并退出") {
-                    Task { await model.suspend(); dismiss() }
+                Button(model.isDemo ? "退出演示配网" : "保留进度并退出") {
+                    Task { if await model.suspend() { dismiss() } }
                 }
                 Button("取消未完成绑定", role: .destructive) {
                     Task { if await model.cancelSetup() { dismiss() } }
                 }
                 Button("继续设置", role: .cancel) {}
             } message: {
-                Text("保留进度可用同一配对码恢复。取消会撤销未完成的远端注册，设备可能仍需物理重置；不会删除已完成绑定。")
+                Text(model.isDemo ? "演示配网进度不会保存。退出后可重新体验。" : "保留进度可用同一配对码恢复。取消会撤销未完成的远端注册，设备可能仍需物理重置；不会删除已完成绑定。")
             }
         }
         .interactiveDismissDisabled(model.busy || camera.requesting || (model.prepared && model.step != .complete))
         .onChange(of: scenePhase) { _, value in
-            if value == .background { revealHotspotPassword = false; scanner = false; password = "" }
+            if value == .background { revealHotspotPassword = false; scanner = false; password = ""; qrText = "" }
             if value == .active {
                 Task {
                     await camera.refresh()
@@ -118,6 +118,7 @@ struct SetupStudioView: View {
                     .font(.caption).foregroundStyle(palette.secondary)
             }
             Text(stepTitle(model.step)).font(.largeTitle.bold()).foregroundStyle(palette.primary)
+                .accessibilityIdentifier("setup.step")
                 .accessibilityAddTraits(.isHeader)
             if let issue = model.issue {
                 Label(issueText(issue), systemImage: "exclamationmark.triangle")
@@ -167,6 +168,7 @@ struct SetupStudioView: View {
                     Button("打开 App 设置", action: openAppSettings).frame(minHeight: 44)
                 }
             }
+            Text("手动配对码").font(.subheadline).foregroundStyle(palette.primary)
             SecureField("完整配对 JSON", text: $qrText)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder).frame(minHeight: 44)
@@ -232,12 +234,13 @@ struct SetupStudioView: View {
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(palette.secondary).accessibilityHidden(true)
                     }
                     .frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(HomePressStyle())
+                }.buttonStyle(HomePressStyle()).accessibilityIdentifier("setup.network." + network.ssid)
                 Divider()
             }
             Button("重新扫描") { Task { await model.rescan() } }.frame(minHeight: 44)
             Button("手动输入隐藏网络") { hiddenNetwork.toggle() }.frame(minHeight: 44)
             if hiddenNetwork {
+                Text("Wi-Fi 名称").font(.subheadline).foregroundStyle(palette.primary)
                 TextField("Wi-Fi 名称", text: $manualSSID).textInputAutocapitalization(.never)
                     .autocorrectionDisabled().textFieldStyle(.roundedBorder).frame(minHeight: 44)
                 Toggle("网络需要密码", isOn: $manualSecured).frame(minHeight: 44)
@@ -251,11 +254,12 @@ struct SetupStudioView: View {
         panel {
             Label(model.ssid, systemImage: model.secured ? "lock" : "wifi").font(.headline)
             if model.secured {
+                Text("Wi-Fi 密码").font(.subheadline).foregroundStyle(palette.primary)
                 SecureField("Wi-Fi 密码", text: $password)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .textFieldStyle(.roundedBorder).frame(minHeight: 44)
                     .accessibilityLabel("家庭 Wi-Fi 密码")
-                Text("请输入 8–63 字节的 WPA2 密码，或 64 位十六进制密钥。").font(.caption).foregroundStyle(palette.secondary)
+                Text("请输入 8–63 字节的 Wi-Fi 密码，或 64 位十六进制密钥。").font(.caption).foregroundStyle(palette.secondary)
             } else {
                 Text("开放网络不需要密码。请确认这是可信的网络。").foregroundStyle(palette.warning)
             }
@@ -307,6 +311,7 @@ struct SetupStudioView: View {
     private var finish: some View {
         panel {
             Label("设备已注册，确认绑定信息", systemImage: "checkmark.circle").foregroundStyle(palette.accent)
+            Text("设备名称").font(.subheadline).foregroundStyle(palette.primary)
             TextField("设备名称", text: $model.name).textFieldStyle(.roundedBorder).frame(minHeight: 44)
                 .accessibilityLabel("设备名称")
             Picker("所属房间", selection: $model.roomID) {
@@ -326,12 +331,13 @@ struct SetupStudioView: View {
                 DisclosureGroup("可选：验证局域网地址") {
                     Text("输入路由器分配的设备内网 IP 或 .local 主机名。验证证书和设备 ID 后才启用局域网控制。")
                         .font(.caption).foregroundStyle(palette.secondary)
-                    TextField("192.168.1.100", text: $lanHost).textInputAutocapitalization(.never)
+                    Text("内网 IP 或 .local 主机名").font(.subheadline)
+                    TextField("192.168.1.100", text: $lanHost).accessibilityLabel("局域网地址").textInputAutocapitalization(.never)
                         .autocorrectionDisabled().textFieldStyle(.roundedBorder).frame(minHeight: 44)
                     Button("验证局域网地址") { Task { await model.attachLAN(host: lanHost) } }
                         .buttonStyle(.bordered).frame(minHeight: 44)
                         .disabled(SetupInput.lanOrigin(lanHost) == nil)
-                    if model.lanAttached {
+                    if model.lanAttachedHost == lanHost.trimmingCharacters(in: .whitespacesAndNewlines) {
                         Label("局域网地址已验证", systemImage: "checkmark.circle").foregroundStyle(palette.accent)
                     }
                 }
@@ -346,7 +352,7 @@ struct SetupStudioView: View {
         case .network: return "正在扫描 Wi-Fi"
         case .password, .registering: return "正在查询联网和注册状态"
         case .finish: return "正在保存绑定"
-        case .complete: return "正在完成设置"
+        case .complete: return "正在验证局域网地址"
         }
     }
     private var localRecovery: some View {
