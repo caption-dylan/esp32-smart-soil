@@ -38,6 +38,29 @@ public actor MockRepository: HomeRepository {
             }
         }
     }
+    public func addSetupDevice(id: String, hardwareID: String, homeID: String, roomID: String?, name: String) throws -> Device {
+        if let existing = devices.first(where: { $0.id == id }) { return existing }
+        guard homes.contains(where: { $0.id == homeID }), SetupInput.validName(name),
+              roomID == nil || rooms.contains(where: { $0.id == roomID && $0.homeId == homeID }) else { throw SmartHomeError.invalidInput }
+        let now = Date()
+        let capabilities = ["soilMoisture", "soilRaw", "pump", "autoMode", "moistureThreshold"].map {
+            Capability(key: $0, type: $0 == "pump" || $0 == "autoMode" ? "Boolean" : "Percentage",
+                       readable: true, writable: ["pump", "autoMode", "moistureThreshold"].contains($0),
+                       unit: nil, minValue: nil, maxValue: nil, step: nil)
+        }
+        let device = Device(id: id, hardwareId: hardwareID, homeId: homeID, roomId: roomID, name: name,
+                            type: "SMART_IRRIGATION", model: "Demo", firmwareVersion: "mock", protocolVersion: 1,
+                            capabilities: capabilities, sortOrder: devices.count, createdAt: now, updatedAt: now)
+        devices.append(device)
+        states[id] = DeviceState(deviceId: id, online: true, bootId: "mock-" + id, sequence: 1, configVersion: 1,
+                                 wifiRssi: -52, uptimeSeconds: 0, errorCode: nil, reportedAt: now, receivedAt: now,
+                                 properties: ["soilMoisture": .number(46), "soilRaw": .number(520), "pumpEnabled": .bool(false),
+                                              "autoMode": .bool(false), "sensorHealthy": .bool(true), "safetyLocked": .bool(false)])
+        configs[id] = DeviceConfig(deviceId: id, autoMode: false, moistureThreshold: 30, moistureHysteresis: 10,
+                                   maxPumpDurationSeconds: 10, pumpCooldownSeconds: 60, reportIntervalSeconds: 5,
+                                   dryRaw: nil, wetRaw: nil, version: 1, updatedAt: now)
+        return device
+    }
     public func snapshot() async throws -> HomeSnapshot { HomeSnapshot(homes: homes, rooms: rooms, devices: devices) }
     public func createHome(name: String) async throws -> Home {
         let home = Home(id: UUID().uuidString, name: name, ownerId: "mock-owner", createdAt: Date(), updatedAt: Date())

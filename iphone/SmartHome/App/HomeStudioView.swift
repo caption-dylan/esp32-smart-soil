@@ -15,6 +15,7 @@ enum StudioSection: String, CaseIterable, Identifiable {
 
 struct HomeStudioRoot: View {
     let model: HomeStudioModel
+    let setupFactory: @MainActor () -> any SetupService
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -52,23 +53,28 @@ struct HomeStudioRoot: View {
             }
         }
         .onChange(of: model.selectedHomeID) { _, _ in selectedID = nil; phonePath = []; devicePath = [] }
-        .sheet(isPresented: $showingAdd) {
-            NavigationStack {
-                ContentUnavailableView("添加设备", systemImage: "plus.circle",
-                                       description: Text("配对与 Wi-Fi 设置将在阶段 4D 开放。当前不会连接真实设备。"))
-                    .navigationTitle("添加设备")
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showingAdd = false } } }
+        .sheet(isPresented: $showingAdd, onDismiss: { Task { await model.load() } }) {
+            if let home = model.selectedHome {
+                SetupStudioView(service: setupFactory(), homeID: home.id, rooms: model.rooms, isDemo: model.isDemo) {
+                    Task { await model.load() }
+                }
+                .presentationDetents([.large])
+            } else {
+                NavigationStack {
+                    ContentUnavailableView("请先创建家庭", systemImage: "house", description: Text("设备必须绑定到一个家庭。"))
+                        .navigationTitle("添加设备")
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showingAdd = false } } }
+                }
             }
-            .presentationDetents([.medium, .large])
         }
         .alert("创建家庭", isPresented: $showingCreateHome) {
             TextField("家庭名称", text: $newHomeName)
             Button("取消", role: .cancel) {}
             Button("创建") {
                 let name = newHomeName
-                Task { await model.createDemoHome(name: name) }
+                Task { await model.createHome(name: name) }
             }.disabled(newHomeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        } message: { Text("当前为演示模式，不会创建远端家庭。") }
+        } message: { Text(model.isDemo ? "当前为演示模式，不会创建远端家庭。" : "将在远端服务中创建家庭。") }
         .confirmationDialog("开始浇水？", isPresented: Binding(get: { pendingWater != nil }, set: { if !$0 { pendingWater = nil } }), titleVisibility: .visible) {
             if let id = pendingWater, let card = model.card(id), let config = card.appliedConfig {
                 let seconds = min(5, config.maxPumpDurationSeconds)
@@ -236,7 +242,7 @@ private struct HomeOverview: View {
                             Label("开始你的智能家庭", systemImage: "house")
                         } description: { Text("创建家庭后，可以按房间管理设备。") } actions: {
                             Button("创建家庭", action: onCreate).buttonStyle(.borderedProminent).frame(minHeight: 44)
-                                .disabled(!model.isDemo)
+                                
                         }
                     } else {
                         summary

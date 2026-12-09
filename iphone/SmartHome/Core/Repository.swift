@@ -35,4 +35,8 @@ public protocol LocalProvisioningRepository: Sendable {
 }
 public protocol DeviceLocalProvider: Sendable {
     func client(deviceID: String) async throws -> any DeviceLocalRepository
+    func isPendingSetup(hardwareID: String) async throws -> Bool
+}
+public extension DeviceLocalProvider {
+    func isPendingSetup(hardwareID: String) async throws -> Bool { false }
 }

@@ -23,6 +23,8 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: SmartHome/App/Info.plist
         CODE_SIGN_STYLE: Automatic
+        SMART_HOME_HOTSPOT_ENTITLEMENTS: ""
+        CODE_SIGN_ENTITLEMENTS: "$(SMART_HOME_HOTSPOT_ENTITLEMENTS)"
 schemes:
   SmartHome:
     build:

@@ -1,6 +1,6 @@
 # Smart Home — Stage 4A
 
-iOS/iPadOS 17+ foundation. Stage 2 Smart Home Studio 1.0 remains the approved visual design. The app launches Home Studio 1.0 with MockRepository(studio: true); no real commands or permission requests on launch. Stage 4B replaces the shell with Home Studio 1.0, an adaptive mock-only Home/Devices overview. See HOME_STUDIO.md and DEVICE_STUDIO.md for stages 4B and 4C.
+iOS/iPadOS 17+ foundation. Stage 2 Smart Home Studio 1.0 remains the approved visual design. The app launches Home Studio 1.0 with MockRepository(studio: true); no real commands or permission requests on launch. Stage 4B replaces the shell with Home Studio 1.0, an adaptive mock-only Home/Devices overview. See HOME_STUDIO.md, DEVICE_STUDIO.md and SETUP_STUDIO.md for stages 4B–4D.
 
 ## Build on Mac
 
@@ -34,3 +34,7 @@ The Go/ESP8266 PRs are not merged yet. ESP firmware compiled and passed controll
 The real mode has no exposed server URL settings in 4A. Later phases must add server/identity setup, QR validation and secure Keychain persistence, NEHotspotConfiguration (manual settings fallback), Bonjour endpoint resolution and verified device-to-endpoint mapping, reconnect/backoff and snapshot reconciliation on WSS reconnect, permission guidance, device unbinding, room editing and recovery. No background commands or automatic pump start retry. History is cloud moisture history. If commandOutcomeUnknown occurs, query state and read command status; do not resend the start. WSS event processing must refresh snapshots on reconnect or overflow.
 
 No view initiates direct network I/O. HomeStudioRoot and HomeOverview invoke HomeStudioModel; the former diagnostic FoundationView is not launched. Use HIG references pinned by .design-rules and the confirmed design for 4B onward. Actual Dynamic Type, VoiceOver, contrast, iPad split view and glass appearance require simulator/device review. Do not advance to the next UI subphase without approval.
+
+## Setup Studio (4D)
+
+The Add Device sheet now implements the full six-step flow using MockSetupService by default. See SETUP_STUDIO.md for the explicit Debug HTTPS server configuration, supported signing capability/manual hotspot fallback, private QR payload, pending Keychain recovery, verified LAN endpoint and hardware acceptance gates. The real path is opt-in for development; no public live settings or push capability yet.

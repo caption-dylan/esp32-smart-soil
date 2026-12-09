@@ -144,7 +144,11 @@ public final class HomeStudioModel {
         }
     }
     public func createDemoHome(name: String) async {
-        guard isDemo, !refreshing, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard isDemo else { return }
+        await createHome(name: name)
+    }
+    public func createHome(name: String) async {
+        guard !refreshing, SetupInput.validName(name) else { return }
         do {
             let home = try await repository.createHome(name: name)
             await load()

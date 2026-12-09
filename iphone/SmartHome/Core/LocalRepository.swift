@@ -17,6 +17,10 @@ public struct LocalCredential: Codable, Sendable {
         return Wire.base64URL(bytes)
     }
 }
+struct LocalBindingSecret: Codable, Sendable {
+    let certificateSHA256: String
+    let token: String
+}
 public actor KeychainLocalProvider: DeviceLocalProvider {
     private let store: any SecretStore
     private let scope: String
@@ -25,7 +29,32 @@ public actor KeychainLocalProvider: DeviceLocalProvider {
     public func save(_ credential: LocalCredential, deviceID: String) throws {
         try store.write(Wire.encoder().encode(credential), account: account(deviceID))
     }
-    public func remove(deviceID: String) throws { try store.remove(account(deviceID)) }
+    public func isPendingSetup(hardwareID: String) throws -> Bool {
+        guard Wire.validID(hardwareID) else { return false }
+        return try store.read("setup." + scope + "." + hardwareID) != nil
+    }
+    public func saveBindingSecret(deviceID: String, certificateSHA256: String, token: String) throws {
+        let key = try account(deviceID) + ".binding"
+        try store.write(Wire.encoder().encode(LocalBindingSecret(certificateSHA256: certificateSHA256, token: token)), account: key)
+    }
+    public func removeBindingSecret(deviceID: String) throws {
+        try store.remove(account(deviceID) + ".binding")
+    }
+    // Endpoint assignment is explicit; validate pinned TLS and the bound device ID before saving.
+    public func attachEndpoint(deviceID: String, origin: URL) async throws {
+        let key = try account(deviceID)
+        guard let data = try store.read(key + ".binding") else { throw SmartHomeError.noLocalCredential }
+        let secret = try Wire.decoder().decode(LocalBindingSecret.self, from: data)
+        let credential = LocalCredential(origin: origin, certificateSHA256: secret.certificateSHA256, token: secret.token)
+        let client = try LocalRepository(credential: credential)
+        let state = try await client.state()
+        guard state.deviceId == deviceID else { throw SmartHomeError.invalidResponse }
+        try store.write(Wire.encoder().encode(credential), account: key)
+    }
+    public func remove(deviceID: String) throws {
+        try store.remove(account(deviceID))
+        try removeBindingSecret(deviceID: deviceID)
+    }
     public func client(deviceID: String) throws -> any DeviceLocalRepository {
         guard let data = try store.read(account(deviceID)) else { throw SmartHomeError.noLocalCredential }
         let c = try Wire.decoder().decode(LocalCredential.self, from: data)
