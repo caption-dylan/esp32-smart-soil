@@ -10,6 +10,7 @@ struct DeviceStudioView: View {
     @ScaledMetric(relativeTo: .body) private var chartHeight = 175.0
     @State private var waterSeconds = 5
     @State private var confirmingWater = false
+    @State private var confirmedSeconds = 5
     @State private var editor: EditKind?
     @State private var historyHours = 24
     @State private var history: [HistoryPoint] = []
@@ -57,12 +58,12 @@ struct DeviceStudioView: View {
         }
         .task(id: "\(deviceID)-\(historyHours)-\(historyRetry)") { await loadHistory() }
         .confirmationDialog("开始浇水？", isPresented: $confirmingWater, titleVisibility: .visible) {
-            Button("浇水 \(waterSeconds) 秒") {
-                Task { await model.water(deviceID: deviceID, enabled: true, duration: waterSeconds) }
+            Button("浇水 \(confirmedSeconds) 秒") {
+                Task { await model.water(deviceID: deviceID, enabled: true, duration: confirmedSeconds) }
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("仅发送一次限时指令。以设备返回状态为准。")
+            Text("仅发送一次限时指令，以设备上报的状态为准。")
         }
         .sheet(item: $editor) { kind in
             if let card = model.card(deviceID), let config = card.config {
@@ -136,7 +137,7 @@ struct DeviceStudioView: View {
                     .disabled(model.isBusy(deviceID) || model.refreshing)
             } else {
                 Button {
-                    waterSeconds = seconds; confirmingWater = true
+                    confirmedSeconds = seconds; confirmingWater = true
                 } label: {
                     Label("开始浇水", systemImage: "drop").frame(maxWidth: .infinity, minHeight: 44)
                 }.buttonStyle(.borderedProminent).tint(palette.accent)
