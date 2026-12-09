@@ -3,7 +3,7 @@ import VisionKit
 import SmartHomeCore
 
 struct CameraPermissionAdapter: CameraPermissionService {
-    func status() async -> CameraAccess {
+    @MainActor func status() async -> CameraAccess {
         guard DataScannerViewController.isSupported else { return .unavailable }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .notDetermined: return .notDetermined
@@ -13,7 +13,7 @@ struct CameraPermissionAdapter: CameraPermissionService {
         @unknown default: return .unavailable
         }
     }
-    func request() async -> CameraAccess {
+    @MainActor func request() async -> CameraAccess {
         guard await status() == .notDetermined else { return await status() }
         _ = await AVCaptureDevice.requestAccess(for: .video)
         return await status()
