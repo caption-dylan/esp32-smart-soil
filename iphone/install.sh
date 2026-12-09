@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 configuration=Debug
-team="${SMART_HOME_DEVELOPMENT_TEAM:-${DEVELOPMENT_TEAM:-}}"
+team="${SMART_HOME_DEVELOPMENT_TEAM:-}"
 bundle_id="${SMART_HOME_BUNDLE_ID:-com.captiondylan.smartsoil}"
 device="${SMART_HOME_DEVICE_ID:-}"
 hotspot=0
@@ -17,7 +17,8 @@ usage() {
 Usage: bash iphone/install.sh [options]
   -P, --personal       Personal Team mode (default; no hotspot entitlement)
   --hotspot            Enable Hotspot Configuration (supported team/profile only)
-  -t, --team ID        Apple Developer Team ID (or SMART_HOME_DEVELOPMENT_TEAM)
+  -t, --team ID        Xcode signing team ID (or SMART_HOME_DEVELOPMENT_TEAM)
+                       Reuses last successfully signed team if not specified
   -d, --device ID      Exact device name or hardware UDID (or SMART_HOME_DEVICE_ID)
   -b, --bundle-id ID   Override app bundle ID (or SMART_HOME_BUNDLE_ID)
   -r, --release        Release configuration (default Debug)
@@ -96,39 +97,27 @@ if [[ "$list_only" == 1 ]]; then cat "$work/selection"; exit 0; fi
 udid="$(sed -n '1p' "$work/selection")"
 name="$(sed -n '2p' "$work/selection")"
 
-# Auto-select only an unambiguous installed development signing team.
-# The certificate's OU is the Team ID; the common-name suffix is not necessarily the Team ID.
-if [[ -z "$team" ]]; then
-    team="$(python3 - <<'PY'
-import re, subprocess
-try:
-    identities = subprocess.check_output(['security','find-identity','-v','-p','codesigning'], text=True, stderr=subprocess.DEVNULL)
-    hashes = {h.upper() for h in re.findall(r'\b([A-Fa-f0-9]{40})\s+"(?:Apple Development|iPhone Developer):', identities)}
-    certificates = subprocess.check_output(['security','find-certificate','-a','-p'], stderr=subprocess.DEVNULL)
-    teams = set()
-    for pem in re.findall(rb'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----', certificates, re.S):
-        result = subprocess.run(['openssl','x509','-noout','-fingerprint','-sha1','-subject','-nameopt','RFC2253'], input=pem, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        if result.returncode: continue
-        info = result.stdout.decode(errors='replace')
-        fingerprint = re.search(r'Fingerprint=([A-Fa-f0-9:]+)', info, re.I)
-        ou = re.search(r'(?:^|[,=])OU=([A-Z0-9]{10})(?:,|$)', info, re.M)
-        if fingerprint and ou and fingerprint.group(1).replace(':','').upper() in hashes:
-            teams.add(ou.group(1))
-    if len(teams) == 1: print(next(iter(teams)))
-except (OSError, subprocess.CalledProcessError):
-    pass
-PY
-)"
+# A valid Keychain certificate does not prove its account is signed into Xcode.
+# Use an explicit project-specific team, or one confirmed by a previous signed build.
+team_file="$ROOT/.build/device/team-id"
+if [[ -z "$team" && -f "$team_file" ]]; then
+    cached_team="$(cat "$team_file")"
+    if [[ "$cached_team" =~ ^[A-Z0-9]{10}$ ]]; then
+        team="$cached_team"
+        printf 'Using previously verified signing team: %s\n' "$team"
+    fi
 fi
 if [[ -z "$team" ]]; then
     if [[ -t 0 ]]; then
-        printf 'Apple Developer Team ID (Xcode > Settings > Accounts): ' >&2
-        read -r team
+        printf '%s\n' 'In Xcode > Settings > Accounts, sign in to your Apple Account.' >&2
+        printf '%s\n' 'Select your Personal Team in SmartHome > Signing & Capabilities; use its DEVELOPMENT_TEAM value from Build Settings.' >&2
+        printf 'Apple Developer Team ID (10 characters): ' >&2
+        read -r team || fail 'No signing team entered.'
     else
-        fail 'No unique signing team found. Pass --team TEAMID or set SMART_HOME_DEVELOPMENT_TEAM.'
+        fail 'No verified signing team. Pass --team TEAMID or set SMART_HOME_DEVELOPMENT_TEAM.'
     fi
 fi
-[[ "$team" =~ ^[A-Z0-9]{10}$ ]] || fail 'Invalid Team ID. Add your Apple ID in Xcode Settings > Accounts and use its 10-character Team ID.'
+[[ "$team" =~ ^[A-Z0-9]{10}$ ]] || fail 'Invalid Team ID. Select your signed-in team in Xcode; use its 10-character Team ID.'
 
 entitlements=""
 if [[ "$hotspot" == 1 ]]; then entitlements=Hotspot.entitlements; fi
@@ -142,13 +131,35 @@ if ! xcodebuild -project SmartHome.xcodeproj -scheme SmartHome -configuration "$
     "DEVELOPMENT_TEAM=$team" "PRODUCT_BUNDLE_IDENTIFIER=$bundle_id" \
     CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY='Apple Development' \
     "SMART_HOME_HOTSPOT_ENTITLEMENTS=$entitlements" build 2>&1 | tee "$log"; then
-    fail "Build/signing failed. See $log. For Personal Team use -P; verify team, unique bundle ID, device trust and Developer Mode."
+    if grep -Fq 'No Account for Team' "$log"; then
+        if [[ -f "$team_file" && "$(cat "$team_file")" == "$team" ]]; then rm -f "$team_file"; fi
+        printf '%s\n' "Xcode has no valid account for team $team." \
+            'Sign in again in Xcode > Settings > Accounts and select the correct Personal Team.' \
+            'Retry: bash iphone/install.sh -P --team YOUR_TEAM_ID' >&2
+        fail "Account/signing failed. See $log. No app was installed."
+    fi
+    if grep -Eq 'No profiles for|Failed to register bundle identifier|Provisioning profile' "$log"; then
+        printf '%s\n' 'Check that the team is signed in, automatic signing is enabled, and the bundle ID belongs to this team.' \
+            'If the identifier is unavailable, choose a unique bundle ID with --bundle-id and keep it stable.' >&2
+    fi
+    fail "Build/signing failed. See $log. Verify account, team, bundle ID, device trust and Developer Mode."
 fi
 app="$build_dir/Build/Products/$configuration-iphoneos/SmartHome.app"
 [[ -d "$app" ]] || fail "Signed app not found: $app"
 actual_bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
 [[ "$actual_bundle" == "$bundle_id" ]] || fail "Unexpected bundle ID: $actual_bundle"
 codesign --verify --strict "$app" || fail 'App signature verification failed.'
+# Remember only after Xcode actually signs successfully. Never persist a guessed team.
+if team_tmp="$(mktemp "$build_dir/team-id.XXXXXX")"; then
+    if printf '%s\n' "$team" > "$team_tmp" && mv -f "$team_tmp" "$team_file"; then
+        printf 'Signing team saved locally for future builds.\n'
+    else
+        rm -f "$team_tmp"
+        printf 'Warning: could not remember signing team.\n' >&2
+    fi
+else
+    printf 'Warning: could not remember signing team.\n' >&2
+fi
 printf 'Signed app: %s\n' "$app"
 if [[ "$build_only" == 1 ]]; then exit 0; fi
 xcrun devicectl device install app --device "$udid" "$app" || fail 'Installation failed. Unlock device, trust Mac, enable Developer Mode and check signing/profile.'
