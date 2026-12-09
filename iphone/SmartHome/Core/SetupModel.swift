@@ -101,7 +101,7 @@ public final class SetupModel {
         catch SmartHomeError.rejected(let status, _) {
             issue = status == 410 ? .expired : status == 403 ? .proof : status == 409 ? .conflict : .cloud
         }
-        catch SmartHomeError.keychain { issue = .storage }
+        catch SmartHomeError.keychain(_) { issue = .storage }
         catch { issue = .unknown }
     }
     public func identify(_ text: String) async {
@@ -171,6 +171,7 @@ public final class SetupModel {
             // Mark as submitted before awaiting the write; transport failure is not proof of failure.
             submitted = true; step = .registering
             do { try await service.submit(ssid: ssid, password: password) }
+            catch let e as SetupIssue { throw e }
             catch { throw SetupIssue.pending }
             try await pollLocal()
         }
@@ -212,7 +213,7 @@ public final class SetupModel {
     }
     public func checkRegistration() async {
         await run {
-            guard step == .registering else { return }
+            guard step == .registering, leftHotspot else { return }
             // User explicitly confirms that the phone is back on its normal network.
             leftHotspot = true
             for _ in 0..<8 {
