@@ -15,6 +15,11 @@ final class SetupStudioTests: XCTestCase {
         XCTAssertTrue(SetupInput.validWiFi(ssid: "Guest", password: "", secured: false))
         XCTAssertTrue(SetupInput.validWiFi(ssid: "Home", password: String(repeating: "a", count: 64), secured: true))
         XCTAssertFalse(SetupInput.validWiFi(ssid: "Home", password: String(repeating: "z", count: 64), secured: true))
+        XCTAssertEqual(SetupInput.lanOrigin("192.168.1.100")?.absoluteString, "https://192.168.1.100:8443")
+        XCTAssertNotNil(SetupInput.lanOrigin("smartsoil-abcdef.local"))
+        XCTAssertNil(SetupInput.lanOrigin("192.168.4.1"))
+        XCTAssertNil(SetupInput.lanOrigin("example.com"))
+        XCTAssertNil(SetupInput.lanOrigin("https://192.168.1.100"))
     }
     @MainActor
     func testDemoFullSetupUpdatesHome() async throws {
