@@ -181,22 +181,7 @@ struct HomeStudioRoot: View {
             }
     }
     private func previewDetail(_ id: String) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if let card = model.card(id) {
-                    Text(card.device.name).font(.largeTitle.bold()).foregroundStyle(palette.primary)
-                    Label("设备概览", systemImage: "leaf").font(.headline).foregroundStyle(palette.accent)
-                    Text("完整控制、养护历史和校准将在阶段 4C 实现。").foregroundStyle(palette.secondary)
-                } else {
-                    ContentUnavailableView("设备不可用", systemImage: "wifi.slash")
-                }
-            }
-            .padding(24).frame(maxWidth: 640, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
-        }
-        .background(palette.background)
-        .navigationTitle("设备概览")
-        .navigationBarTitleDisplayMode(.inline)
+        DeviceStudioView(model: model, deviceID: id, palette: palette).id(id)
     }
     private var settingsPlaceholder: some View {
         ContentUnavailableView("设置", systemImage: "gearshape", description: Text("连接、身份及外观设置将在阶段 4F 实现。"))
