@@ -48,5 +48,7 @@ PY
 fi
 "$ROOT/xtensa-lx106-elf/bin/xtensa-lx106-elf-gcc" --version
 if [[ ! -x "$ROOT/venv/bin/python" ]]; then "$PYTHON" -m venv "$ROOT/venv"; fi
-"$ROOT/venv/bin/python" -m pip install 'setuptools<70' 'click<8' 'pyelftools<0.30' 'cmake==3.22.6' 'ninja==1.11.1.1' -r "$sdk/requirements.txt"
+"$ROOT/venv/bin/python" -m pip install 'setuptools<70' 'click<8' 'pyelftools<0.30' 'cmake==3.24.3' 'ninja==1.11.1.1' -r "$sdk/requirements.txt"
+"$ROOT/venv/bin/cmake" --version
+"$ROOT/venv/bin/ninja" --version
 echo "SDK v3.4 and pinned toolchain installed in $ROOT"
