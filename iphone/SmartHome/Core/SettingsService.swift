@@ -26,7 +26,6 @@ public struct ServerConfiguration {
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
               parts.path.isEmpty || parts.path == "/", parts.port.map({ (1...65535).contains($0) }) ?? true else { return nil }
         parts.scheme = "https"; parts.host = host.lowercased(); parts.path = ""
-        if parts.port == 443 { parts.port = nil }
         return parts.url
     }
 }
