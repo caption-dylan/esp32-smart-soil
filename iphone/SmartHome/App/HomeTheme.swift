@@ -200,30 +200,42 @@ struct StableWaterButtonStyle: ButtonStyle {
 struct ToolbarSaveLabel: View {
     let busy: Bool
     var body: some View {
-        HStack(spacing: 4) {
-            DeferredRequestSpinner(busy: busy).frame(width: 16, height: 16)
-            Text("保存")
-        }
+        Text("保存")
+            .fixedSize()
+            .padding(.horizontal, 20)
+            .overlay(alignment: .leading) {
+                DeferredRequestSpinner(busy: busy).frame(width: 16, height: 16)
+            }
         .accessibilityLabel("保存")
         .accessibilityValue(busy ? "正在保存" : "")
         .transaction { $0.animation = nil }
     }
 }
 
-// Stable feedback region grows only for genuinely longer content (including accessibility sizes).
-struct StableFeedbackText: View {
+// Show only meaningful feedback: an idle pump needs no placeholder rows.
+struct CompactWateringFeedback: View {
+    let reason: String?
     let message: String?
-    let color: Color
-    var lines = 1
+    let reasonColor: Color
+    let messageColor: Color
+    var reasonID: String
+
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Text(Array(repeating: " ", count: lines).joined(separator: "\n"))
-                .hidden().accessibilityHidden(true)
-            Text(message ?? " ").foregroundStyle(color)
-                .accessibilityHidden(message == nil)
+        if reason != nil || message != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                if let reason {
+                    Label(reason, systemImage: "lock.shield")
+                        .foregroundStyle(reasonColor)
+                        .accessibilityIdentifier(reasonID)
+                }
+                if let message {
+                    Text(message).foregroundStyle(messageColor)
+                        .accessibilityIdentifier("commandFeedback")
+                }
+            }
+            .font(.caption)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .transaction { $0.animation = nil; $0.disablesAnimations = true }
         }
-        .font(.caption)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .transaction { $0.animation = nil }
     }
 }

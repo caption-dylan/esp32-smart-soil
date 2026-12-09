@@ -19,6 +19,9 @@ struct DeviceStudioView: View {
     @State private var displayedHistoryHours: Int?
     @State private var historyPhase: HistoryPhase = .loading
     @State private var historyRetry = 0
+    @State private var statusRefreshResult: DeviceRefreshResult?
+    @State private var statusRefreshAt: Date?
+    @State private var requestingStatus = false
 
     private enum HistoryPhase { case loading, ready, failed }
     private enum EditKind: String, Identifiable {
@@ -52,7 +55,7 @@ struct DeviceStudioView: View {
         .navigationTitle("设备详情")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
-            await model.reconcileConfig(deviceID: deviceID)
+            await refreshDeviceStatus()
             historyRetry += 1
         }
         .task(id: "\(deviceID)-\(historyHours)-\(historyRetry)") { await loadHistory() }
@@ -157,9 +160,12 @@ struct DeviceStudioView: View {
                                                 waiting: model.isBusy(deviceID) || (model.refreshing && (stopping || card.canWater))))
             .disabled(model.isBusy(deviceID) || model.refreshing || !(stopping || model.startAllowed(deviceID)))
             .accessibilityIdentifier("detailWater." + deviceID)
-            StableFeedbackText(message: model.feedback[deviceID].map(actionText), color: palette.secondary, lines: 2)
-            StableFeedbackText(message: stopping ? nil : model.wateringStartBlockedReason(deviceID), color: palette.warning, lines: 2)
-                .accessibilityIdentifier("detailWateringBlocked." + deviceID)
+            CompactWateringFeedback(
+                reason: stopping ? nil : ((model.isBusy(deviceID) || model.refreshing) ? card.wateringStartBlockedReason : model.wateringStartBlockedReason(deviceID)),
+                message: model.feedback[deviceID].flatMap { $0 == .sending ? nil : actionText($0) },
+                reasonColor: palette.warning,
+                messageColor: palette.secondary,
+                reasonID: "detailWateringBlocked." + deviceID)
             Text("手动浇水不受湿度阈值限制；设备执行安全保护与限时停止。").font(.caption).foregroundStyle(palette.secondary)
         }
     }
@@ -187,7 +193,7 @@ struct DeviceStudioView: View {
             if let feedback = model.configFeedback[deviceID] {
                 Text(configText(feedback)).font(.caption).foregroundStyle(feedback == .applied ? palette.accent : palette.warning)
                 if feedback == .pending || feedback == .uncertain {
-                    Button { Task { await model.reconcileConfig(deviceID: deviceID) } } label: {
+                    Button { Task { await refreshDeviceStatus() } } label: {
                         RequestActionLabel(title: "重新查询应用状态", busy: model.isRefreshingDevice(deviceID))
                     }.buttonStyle(StableRequestButtonStyle(busy: model.isRefreshingDevice(deviceID)))
                         .disabled(model.isRefreshingDevice(deviceID) || model.refreshing || model.isBusy(deviceID))
@@ -276,11 +282,44 @@ struct DeviceStudioView: View {
             row("设备配置版本", card.reading.map { String($0.state.configVersion) } ?? "未知")
             row("运行时间", card.reading.map { "\($0.state.uptimeSeconds) 秒" } ?? "未知")
             if let error = card.reading?.state.errorCode { row("异常代码", error) }
-            Button { Task { await model.reconcileConfig(deviceID: deviceID) } } label: {
-                RequestActionLabel(title: "刷新设备状态", busy: model.isRefreshingDevice(deviceID))
-            }.buttonStyle(StableRequestButtonStyle(busy: model.isRefreshingDevice(deviceID)))
-                .disabled(model.refreshing || model.isRefreshingDevice(deviceID) || model.isBusy(deviceID))
+            Button { Task { await refreshDeviceStatus() } } label: {
+                RequestActionLabel(title: "刷新设备状态", busy: requestingStatus || model.isRefreshingDevice(deviceID))
+            }.buttonStyle(StableRequestButtonStyle(busy: requestingStatus || model.isRefreshingDevice(deviceID)))
+                .disabled(requestingStatus || model.refreshing || model.isRefreshingDevice(deviceID) || model.isBusy(deviceID))
+                .accessibilityIdentifier("detail.refreshStatus")
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(statusRefreshMessage)
+                    .foregroundStyle(statusRefreshResult == .updated && !requestingStatus ? palette.accent : palette.secondary)
+                    .accessibilityIdentifier("detail.refreshResult")
+                Spacer(minLength: 4)
+                if let statusRefreshAt {
+                    Text(statusRefreshAt.formatted(.dateTime.hour().minute().second()))
+                        .monospacedDigit().foregroundStyle(palette.secondary)
+                }
+            }.font(.caption)
         }
+    }
+    private var statusRefreshMessage: String {
+        if requestingStatus { return "正在刷新设备状态" }
+        switch statusRefreshResult {
+        case .updated: return "刷新成功"
+        case .offline: return "已刷新，设备离线"
+        case .stale: return "未取得实时状态，显示已有数据"
+        case .partial: return "状态已刷新，配置读取失败"
+        case .failed: return "刷新失败，请重试"
+        case .unavailable: return "本次刷新未完成，请重试"
+        case nil: return "尚未手动刷新"
+        }
+    }
+    @MainActor
+    private func refreshDeviceStatus() async {
+        guard !requestingStatus else { return }
+        requestingStatus = true
+        defer { requestingStatus = false }
+        let result = await model.reconcileConfig(deviceID: deviceID)
+        guard !Task.isCancelled else { return }
+        statusRefreshResult = result
+        statusRefreshAt = Date()
     }
     private func row(_ name: String, _ value: String) -> some View {
         ViewThatFits(in: .horizontal) {

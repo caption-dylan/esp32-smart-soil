@@ -27,7 +27,7 @@ struct HomeDeviceCardView: View {
     }
     private var feedbackText: String? {
         switch feedback {
-        case .sending: return "正在发送指令"
+        case .sending: return nil
         case .accepted: return "指令已接收，等待设备确认"
         case .confirmed: return "设备已确认指令"
         case .rejected: return "指令未执行，请检查设备状态"
@@ -98,12 +98,12 @@ struct HomeDeviceCardView: View {
                 .disabled(busy || refreshing || !(stopping || startAllowed))
                 .accessibilityLabel(stopping ? "停止 \(card.device.name) 浇水" : "为 \(card.device.name) 浇水")
                 .accessibilityIdentifier("water." + card.id)
-                StableFeedbackText(message: stopping ? nil : wateringBlockedReason,
-                                   color: palette.warning, lines: 2)
-                    .accessibilityIdentifier("wateringBlocked." + card.id)
-                StableFeedbackText(message: feedbackText,
-                                   color: feedback == .uncertain || feedback == .rejected ? palette.warning : palette.secondary, lines: 2)
-                    .accessibilityIdentifier("commandFeedback")
+                CompactWateringFeedback(
+                    reason: stopping ? nil : ((busy || refreshing) ? card.wateringStartBlockedReason : wateringBlockedReason),
+                    message: feedbackText,
+                    reasonColor: palette.warning,
+                    messageColor: feedback == .uncertain || feedback == .rejected ? palette.warning : palette.secondary,
+                    reasonID: "wateringBlocked." + card.id)
             }
         }
         .padding(16)

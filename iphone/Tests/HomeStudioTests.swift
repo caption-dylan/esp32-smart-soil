@@ -88,7 +88,8 @@ final class HomeStudioTests: XCTestCase {
         await model.load()
         let original = try XCTUnwrap(model.card("mock-dry"))
         await repository.resetCounts()
-        await model.reconcileConfig(deviceID: "mock-soil")
+        let result = await model.reconcileConfig(deviceID: "mock-soil")
+        XCTAssertEqual(result, .updated)
         let counts = await repository.counts()
         XCTAssertEqual(counts.0, 0)
         XCTAssertEqual(counts.1, ["mock-soil"])
@@ -97,6 +98,10 @@ final class HomeStudioTests: XCTestCase {
         XCTAssertFalse(model.refreshing)
         XCTAssertFalse(model.isRefreshingDevice("mock-soil"))
         XCTAssertTrue(model.startAllowed("mock-dry"))
+        let offline = await model.reconcileConfig(deviceID: "mock-offline")
+        XCTAssertEqual(offline, .offline)
+        let missing = await model.reconcileConfig(deviceID: "missing")
+        XCTAssertEqual(missing, .unavailable)
     }
     @MainActor
     func testUncertainWriteDoesNotReplay() async {

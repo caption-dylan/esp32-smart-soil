@@ -94,6 +94,9 @@ public struct HomeRoomGroup: Identifiable, Sendable {
     public let cards: [HomeDeviceCard]
 }
 public enum HomeLoadPhase: Equatable, Sendable { case idle, loading, ready, failed }
+public enum DeviceRefreshResult: Equatable, Sendable {
+    case updated, offline, stale, partial, failed, unavailable
+}
 public enum ConfigSaveResult: Equatable, Sendable { case applied, pending, conflict, rejected, uncertain, unavailable }
 
 public enum HomeActionFeedback: Equatable, Sendable {
@@ -218,26 +221,36 @@ public final class HomeStudioModel {
     }
     // A manual or post-command readback updates only its target. Keep the
     // previous card visible until both requests finish, and discard superseded reads.
-    private func readbackDevice(_ id: String, ownedWrite: Bool = false) async {
+    @discardableResult
+    private func readbackDevice(_ id: String, ownedWrite: Bool = false) async -> DeviceRefreshResult {
         guard !refreshing, !managing, let previous = card(id),
-              (ownedWrite ? actionIDs.contains(id) : !isBusy(id)) else { return }
+              (ownedWrite ? actionIDs.contains(id) : !isBusy(id)) else { return .unavailable }
         let epoch = readEpoch
         let reading = try? await repository.reading(deviceID: id)
         let desired = try? await repository.config(deviceID: id)
         guard !Task.isCancelled, !refreshing, !managing, (ownedWrite || epoch == readEpoch),
               (ownedWrite ? actionIDs.contains(id) : !isBusy(id)),
               let index = cards.firstIndex(where: { $0.id == id }),
-              cards[index] == previous else { return }
+              cards[index] == previous else { return .unavailable }
         var next = previous
+        var result: DeviceRefreshResult = .failed
         if let reading, reading.state.deviceId == id {
             if let old = previous.reading, old.state.bootId == reading.state.bootId,
                old.route == reading.route, reading.state.sequence < old.state.sequence {
                 if ownedWrite { next.reading = DeviceReading(state: old.state, route: .cached, observedAt: old.observedAt) }
-            } else { next.reading = reading }
+                result = .stale
+            } else {
+                next.reading = reading
+                if reading.route == .cached { result = .stale }
+                else if !reading.state.online { result = .offline }
+                else if !reading.isLive { result = .stale }
+                else { result = .updated }
+            }
         } else if let old = previous.reading {
             next.reading = DeviceReading(state: old.state, route: .cached, observedAt: old.observedAt)
         }
         if let desired, desired.deviceId == id { next.config = desired }
+        else if result == .updated { result = .partial }
         if next != previous { cards[index] = next }
         if let version = pendingConfigVersions[id], next.reading?.isLive == true,
            next.appliedConfig?.version == version {
@@ -245,6 +258,7 @@ public final class HomeStudioModel {
             pendingConfigCommands.removeValue(forKey: id)
             configFeedback[id] = .applied
         }
+        return result
     }
 
     public func load() async {
@@ -403,16 +417,17 @@ public final class HomeStudioModel {
     }
 
     // Explicit recovery of a pending version after a fresh target-device read. No write is retried.
-    public func reconcileConfig(deviceID: String) async {
-        guard phase == .ready, !refreshing, !isBusy(deviceID), !isRefreshingDevice(deviceID) else { return }
+    @discardableResult
+    public func reconcileConfig(deviceID: String) async -> DeviceRefreshResult {
+        guard phase == .ready, !refreshing, !isBusy(deviceID), !isRefreshingDevice(deviceID) else { return .unavailable }
         deviceRefreshIDs.insert(deviceID)
         defer { deviceRefreshIDs.remove(deviceID) }
         let epoch = readEpoch
-        await readbackDevice(deviceID)
-        guard !Task.isCancelled, epoch == readEpoch, !isBusy(deviceID), !refreshing else { return }
+        let result = await readbackDevice(deviceID)
+        guard !Task.isCancelled, epoch == readEpoch, !isBusy(deviceID), !refreshing else { return .unavailable }
         guard let expected = pendingConfigVersions[deviceID], let card = card(deviceID),
               card.reading?.isLive == true, let desired = card.config,
-              desired.version >= expected else { return }
+              desired.version >= expected else { return result }
         if card.appliedConfig?.version == desired.version {
             pendingConfigVersions.removeValue(forKey: deviceID)
             pendingConfigCommands.removeValue(forKey: deviceID)
@@ -427,6 +442,7 @@ public final class HomeStudioModel {
                 configFeedback[deviceID] = receipt.status == "FAILED" ? .rejected : .uncertain
             }
         }
+        return result
     }
 
     public func moistureHistory(deviceID: String, hours: Int, now: Date = Date()) async throws -> [HistoryPoint] {
