@@ -14,6 +14,18 @@ struct SmartHomeApp: App {
     init() {
         let defaults = UserDefaults.standard
         var value = defaults.bool(forKey: "serverOriginConfigured.v1") ? defaults.string(forKey: "serverOrigin.v1") ?? "" : ""
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["SMART_HOME_UI_TEST_DEMO"] == "1" {
+            let mock = MockRepository(studio: true)
+            _model = State(initialValue: HomeStudioModel(repository: mock, isDemo: true))
+            setupFactory = { MockSetupService(repository: mock) }
+            localAccess = LocalAccessGate()
+            diagnostics = nil
+            activeOrigin = nil
+            invalidServer = false
+            return
+        }
+        #endif
         #if DEBUG
         if !defaults.bool(forKey: "serverOriginConfigured.v1") {
             value = ProcessInfo.processInfo.environment["SMART_HOME_SERVER_URL"] ?? ""
