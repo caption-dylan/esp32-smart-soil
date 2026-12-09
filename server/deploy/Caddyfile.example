@@ -1,3 +1,15 @@
-home.example.com {
-	reverse_proxy 127.0.0.1:8766
+# Replace PUBLIC_IPV4 with the server's actual globally routable IPv4.
+# Requires Caddy 2.11+ and reachable TCP 80/443.
+{
+    default_sni PUBLIC_IPV4
+}
+
+https://PUBLIC_IPV4 {
+    tls {
+        issuer acme {
+            dir https://acme-v02.api.letsencrypt.org/directory
+            profile shortlived
+        }
+    }
+    reverse_proxy 127.0.0.1:8766
 }

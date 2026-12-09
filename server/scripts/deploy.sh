@@ -5,8 +5,8 @@ fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 # Internal entry point: invoked on the Linux host after SCP and extraction.
 if [[ "${1:-}" == --remote-install ]]; then
-    [[ $# == 3 && "$(uname -s)" == Linux && "$(id -u)" == 0 ]] || fail 'Remote installation requires Linux and root.'
-    restart="$2"; health_url="$3"
+    [[ $# == 4 && "$(uname -s)" == Linux && "$(id -u)" == 0 ]] || fail 'Remote installation requires Linux and root.'
+    restart="$2"; health_url="$3"; caddy_ip="$4"
     [[ "$restart" == 0 || "$restart" == 1 ]] || fail 'Invalid restart option.'
     command -v systemctl >/dev/null || fail 'systemd is required.'
     command -v flock >/dev/null || fail 'flock is required.'
@@ -17,7 +17,16 @@ if [[ "${1:-}" == --remote-install ]]; then
     if [[ "$was_active" == 1 && "$restart" == 1 ]]; then
         command -v curl >/dev/null || fail 'curl is required for the health check.'
     fi
+    if [[ -n "$caddy_ip" ]]; then
+        command -v caddy >/dev/null || fail 'Install Caddy 2.11+ from https://caddyserver.com/docs/install first.'
+        command -v curl >/dev/null || fail 'curl is required for HTTPS verification.'
+    fi
     bash "$ROOT/scripts/install.sh"
+    if [[ -n "$caddy_ip" ]]; then
+        backend_port="${health_url##*:}"
+        backend_port="${backend_port%/healthz}"
+        bash "$ROOT/scripts/configure-caddy.sh" "$caddy_ip" "$backend_port"
+    fi
     if [[ "$was_active" == 1 && "$restart" == 1 ]]; then
         if ! systemctl restart smart-home; then
             journalctl -u smart-home -n 30 --no-pager >&2 || true
@@ -26,6 +35,9 @@ if [[ "${1:-}" == --remote-install ]]; then
         for ((attempt=1; attempt<=15; attempt++)); do
             if systemctl is-active --quiet smart-home && curl --noproxy '*' -fsS --max-time 2 "$health_url" >/dev/null 2>&1; then
                 printf 'Deployment healthy: %s\n' "$health_url"
+                if [[ -n "$caddy_ip" ]]; then
+                    printf 'SMART_HOME_CHECK_PUBLIC_HTTPS\n'
+                fi
                 exit 0
             fi
             sleep 1
@@ -48,13 +60,14 @@ Usage: bash server/scripts/deploy.sh [options] user@host
   -i, --identity FILE   SSH private key (default: SSH configuration/agent)
   --arch amd64|arm64    Target architecture (default: detect on server)
   --health-url URL      Loopback health URL (default: http://127.0.0.1:8766/healthz)
+  --caddy-ip IP         Configure Caddy with a public IPv4 HTTPS certificate
   --no-restart          Install files without restarting a running service
   -h, --help            Show help
 A host alias from ~/.ssh/config is also accepted. First install does not start
 an unconfigured service. SSH host key verification remains enabled.
 HELP
 }
-port=""; identity=""; arch=""; target=""; restart=1
+port=""; identity=""; arch=""; target=""; restart=1; caddy_ip=""
 health_url="http://127.0.0.1:8766/healthz"
 need_value() { [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || fail "Missing value for $1"; }
 while [[ $# -gt 0 ]]; do
@@ -63,6 +76,7 @@ while [[ $# -gt 0 ]]; do
         -i|--identity) need_value "$@"; identity="$2"; shift 2 ;;
         --arch) need_value "$@"; arch="$2"; shift 2 ;;
         --health-url) need_value "$@"; health_url="$2"; shift 2 ;;
+        --caddy-ip) need_value "$@"; caddy_ip="$2"; shift 2 ;;
         --no-restart) restart=0; shift ;;
         -h|--help) usage; exit 0 ;;
         -*) fail "Unknown option: $1" ;;
@@ -75,6 +89,11 @@ if [[ -n "$port" ]]; then
 fi
 [[ -z "$arch" || "$arch" == amd64 || "$arch" == arm64 ]] || fail 'Unsupported architecture.'
 [[ "$health_url" =~ ^http://(127\.0\.0\.1|localhost):[0-9]{1,5}/healthz$ ]] || fail 'Health URL must be a loopback HTTP /healthz URL.'
+if [[ -n "$caddy_ip" ]]; then
+    source "$ROOT/scripts/configure-caddy.sh"
+    valid_ipv4 "$caddy_ip" || fail 'Use a public IPv4 address for --caddy-ip.'
+    command -v curl >/dev/null || fail 'curl is required for external HTTPS verification.'
+fi
 for cmd in go ssh scp tar mktemp; do command -v "$cmd" >/dev/null || fail "Missing $cmd"; done
 ssh_opts=(); scp_opts=()
 if [[ -n "$port" ]]; then ssh_opts+=(-p "$port"); scp_opts+=(-P "$port"); fi
@@ -108,7 +127,7 @@ cleanup() {
 }
 trap cleanup EXIT
 COPYFILE_DISABLE=1 tar -czf "$work/smart-home.tar.gz" -C "$ROOT" \
-    bin/smart-home scripts/install.sh scripts/deploy.sh deploy/smart-home.service configs/server.env.example
+    bin/smart-home scripts/install.sh scripts/deploy.sh scripts/configure-caddy.sh deploy/smart-home.service configs/server.env.example
 remote_dir="$(ssh ${ssh_opts[@]+"${ssh_opts[@]}"} "$target" 'umask 077; mktemp -d /tmp/smart-home-deploy.XXXXXXXX')"
 if [[ ! "$remote_dir" =~ ^/tmp/smart-home-deploy\.[A-Za-z0-9]{8}$ ]]; then
     remote_dir=""
@@ -121,5 +140,17 @@ tty_opts=(); sudo_cmd='sudo -n'
 if [[ -t 0 && -t 1 ]]; then tty_opts=(-t); sudo_cmd=sudo; fi
 printf 'Installing on %s...\n' "$target"
 ssh ${ssh_opts[@]+"${ssh_opts[@]}"} ${tty_opts[@]+"${tty_opts[@]}"} "$target" \
-    "cd '$remote_dir' && tar -xzf smart-home.tar.gz && if [ \"\$(id -u)\" = 0 ]; then bash scripts/deploy.sh --remote-install '$restart' '$health_url'; else $sudo_cmd bash scripts/deploy.sh --remote-install '$restart' '$health_url'; fi"
+    "cd '$remote_dir' && tar -xzf smart-home.tar.gz && if [ \"\$(id -u)\" = 0 ]; then bash scripts/deploy.sh --remote-install '$restart' '$health_url' '$caddy_ip'; else $sudo_cmd bash scripts/deploy.sh --remote-install '$restart' '$health_url' '$caddy_ip'; fi" | tee "$work/install.log"
+if [[ -n "$caddy_ip" ]] && grep -q '^SMART_HOME_CHECK_PUBLIC_HTTPS' "$work/install.log"; then
+    printf 'Verifying public HTTPS from this machine...\n'
+    for ((tls_attempt=1; tls_attempt<=15; tls_attempt++)); do
+        if curl --noproxy '*' -fsS --max-time 4 "https://$caddy_ip/healthz" >/dev/null 2>&1; then
+            printf 'Verified HTTPS: https://%s/healthz\n' "$caddy_ip"
+            printf 'Deployment completed.\n'
+            exit 0
+        fi
+        sleep 2
+    done
+    fail 'Backend installed and healthy, but public HTTPS is not verified. Check Caddy ACME logs (journalctl -u caddy), TCP 80/443 and IP routing.'
+fi
 printf 'Deployment completed.\n'
