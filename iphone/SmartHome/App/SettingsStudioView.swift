@@ -163,7 +163,7 @@ struct SettingsDetail: View {
     }
     @ViewBuilder private var homes: some View {
         loadNotice
-        Section("所有家庭") {
+        Section {
             if model.homes.isEmpty { Text("暂无家庭").foregroundStyle(.secondary) }
             ForEach(model.homes) { home in
                 Button { editor = .home(home) } label: {
@@ -176,7 +176,7 @@ struct SettingsDetail: View {
                     .frame(minHeight: 44).disabled(!writable || model.rooms.contains { $0.homeId == home.id } || model.cards.contains { $0.device.homeId == home.id })
             }
             Button("新增家庭") { editor = .home(nil) }.frame(minHeight: 44).disabled(!writable)
-        } footer: { Text("只能删除不含房间及设备的家庭。") }
+        } header: { Text("所有家庭") } footer: { Text("只能删除不含房间及设备的家庭。") }
     }
     @ViewBuilder private var rooms: some View {
         loadNotice
@@ -216,11 +216,12 @@ struct SettingsDetail: View {
             if let activeOrigin { Text(activeOrigin).font(.subheadline).textSelection(.enabled) }
             if configured && savedOrigin != (activeOrigin ?? "") { Text("存在下次启动生效的配置").foregroundStyle(.secondary) }
             Button("验证当前远端服务") {
-                runDiagnostic { try await diagnostics?.checkRemote() }
+                guard let diagnostics else { return }
+                runDiagnostic { try await diagnostics.checkRemote() }
             }.frame(minHeight: 44).disabled(diagnostics == nil || !started || diagnosticBusy)
             Text("仅检查身份认证和家庭读取，不发送设备控制指令。").font(.caption).foregroundStyle(.secondary)
         }
-        Section("远端服务配置") {
+        Section {
             TextField("HTTPS 服务地址", text: $server.draft)
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().frame(minHeight: 44)
                 .accessibilityLabel("HTTPS 服务地址")
@@ -235,7 +236,7 @@ struct SettingsDetail: View {
             }
             Button("保存服务地址") { confirmServer = true }.frame(minHeight: 44).disabled(!server.canSave)
             Button("使用演示模式") { confirmDemo = true }.frame(minHeight: 44)
-        } footer: { Text("只支持 HTTPS 根地址。保存后下次启动生效，仍需主动连接。") }
+        } header: { Text("远端服务配置") } footer: { Text("只支持 HTTPS 根地址。保存后下次启动生效，仍需主动连接。") }
         Section("局域网") {
             Button("权限检查与连接模式", action: onHelp).frame(minHeight: 44)
             if diagnostics != nil && started {
@@ -308,7 +309,7 @@ struct SettingsDetail: View {
         diagnosticBusy = true; status = nil
         Task {
             defer { diagnosticBusy = false }
-            do { try await work(); status = "验证成功"; await model.load() }
+            do { try await work(); status = "验证成功"; if started { await model.load() } }
             catch { status = "验证失败。请检查网络、权限及设备身份；未保存无效地址。" }
         }
     }
