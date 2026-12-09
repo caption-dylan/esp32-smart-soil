@@ -15,6 +15,7 @@ struct DeviceStudioView: View {
     @State private var showingLocationEditor = false
     @State private var historyHours = 24
     @State private var history: [HistoryPoint] = []
+    @State private var displayedHistoryHours: Int?
     @State private var historyPhase: HistoryPhase = .loading
     @State private var historyRetry = 0
 
@@ -217,15 +218,22 @@ struct DeviceStudioView: View {
                 }.pickerStyle(.segmented).frame(minHeight: 44)
             }
             if model.isDemo { Text("演示样本 · 非真实测量").font(.caption).foregroundStyle(palette.secondary) }
-            switch historyPhase {
-            case .loading: ProgressView("加载历史").frame(maxWidth: .infinity, minHeight: 140)
-            case .failed:
-                Text("历史加载失败").foregroundStyle(palette.warning)
-                Button("重试") { historyRetry += 1 }.frame(minHeight: 44)
-            case .ready:
-                if history.isEmpty {
-                    Text("暂无湿度记录").foregroundStyle(palette.secondary).frame(maxWidth: .infinity, minHeight: 100)
-                } else {
+            Button { historyRetry += 1 } label: {
+                RequestActionLabel(title: "刷新历史", busy: historyPhase == .loading)
+            }.disabled(historyPhase == .loading)
+            if let displayedHistoryHours {
+                Text("图表范围：\(displayedHistoryHours == 24 ? "24 小时" : "7 天")" +
+                     (historyPhase == .failed ? " · 刷新失败，保留上次数据" : historyPhase == .loading ? " · 正在刷新" : ""))
+                    .font(.caption).foregroundStyle(historyPhase == .failed ? palette.warning : palette.secondary)
+            } else {
+                Text(historyPhase == .failed ? "历史加载失败，请重试" : "等待历史数据")
+                    .font(.caption).foregroundStyle(palette.secondary)
+            }
+            if history.isEmpty {
+                Text(displayedHistoryHours == nil ? "—" : "暂无湿度记录")
+                    .foregroundStyle(palette.secondary)
+                    .frame(maxWidth: .infinity, minHeight: min(chartHeight, 360))
+            } else {
                     Chart(history) { point in
                         LineMark(x: .value("时间", point.recordedAt), y: .value("湿度", point.value))
                             .foregroundStyle(palette.accent)
@@ -249,11 +257,11 @@ struct DeviceStudioView: View {
                             }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
                                 .accessibilityElement(children: .combine)
                         }
-                        Text("最近最多 12 条；图表显示当前范围记录。").font(.caption).foregroundStyle(palette.secondary)
+                        Text("最近最多 12 条；图表显示上方标注范围的记录。").font(.caption).foregroundStyle(palette.secondary)
                     }
-                }
             }
         }
+        .transaction { $0.animation = nil }
     }
     private func calibration(_ card: HomeDeviceCard) -> some View {
         panel("传感器校准") {
@@ -293,12 +301,14 @@ struct DeviceStudioView: View {
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading).modifier(HomeCardSurface(palette: palette))
     }
     private func loadHistory() async {
-        historyPhase = .loading; history = []
+        let requestedHours = historyHours
+        historyPhase = .loading
         guard model.card(deviceID)?.device.supports("soilMoisture") == true else { historyPhase = .ready; return }
         do {
-            let result = try await model.moistureHistory(deviceID: deviceID, hours: historyHours)
+            let result = try await model.moistureHistory(deviceID: deviceID, hours: requestedHours)
             try Task.checkCancellation()
-            history = result; historyPhase = .ready
+            guard requestedHours == historyHours else { return }
+            history = result; displayedHistoryHours = requestedHours; historyPhase = .ready
         } catch {
             if !Task.isCancelled { historyPhase = .failed }
         }

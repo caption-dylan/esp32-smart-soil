@@ -39,6 +39,7 @@ struct WelcomePermissionView: View {
     let model: LANPermissionModel
     let isDemo: Bool
     let onRouteChanged: () -> Void
+    @State private var lastObservation: LANAccessObservation = .unchecked
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -57,9 +58,8 @@ struct WelcomePermissionView: View {
                         if isDemo {
                             Text("演示模式不进行真实网络检查。").font(.caption).foregroundStyle(palette.secondary)
                         } else {
-                            switch model.observation {
-                            case .unchecked: Text("尚未检查局域网访问").foregroundStyle(palette.secondary)
-                            case .checking: ProgressView("正在检查局域网访问")
+                            switch lastObservation {
+                            case .unchecked, .checking: Text("尚未检查局域网访问").foregroundStyle(palette.secondary)
                             case .reachable:
                                 Label("局域网浏览可用，可尝试直接连接设备", systemImage: "checkmark.circle").foregroundStyle(palette.accent)
                             case .blocked:
@@ -71,9 +71,11 @@ struct WelcomePermissionView: View {
                                 Text("检查 Wi-Fi、系统设置及网络状态后重试。未发现设备不等于拒绝授权。").font(.subheadline)
                                 Button("打开 App 设置", action: openAppSettings).frame(minHeight: 44)
                             }
-                            Button("检查局域网访问") {
+                            Button {
                                 Task { await model.check(); onRouteChanged() }
-                            }.buttonStyle(.borderedProminent).frame(minHeight: 44)
+                            } label: {
+                                RequestActionLabel(title: "检查局域网访问", busy: model.observation == .checking)
+                            }.buttonStyle(.borderedProminent)
                                 .disabled(model.observation == .checking)
                             Button("仅尝试远端连接") {
                                 Task { await model.useRemoteOnly(); onRouteChanged() }
@@ -96,6 +98,10 @@ struct WelcomePermissionView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.disabled(model.observation == .checking) } }
         }.interactiveDismissDisabled(model.observation == .checking)
+            .onAppear { if model.observation != .checking { lastObservation = model.observation } }
+            .onChange(of: model.observation) { _, value in
+                if value != .checking { lastObservation = value }
+            }
     }
     private func panel<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
