@@ -68,7 +68,18 @@ struct HomeStudioRoot: View {
                 }.presentationDetents([.large])
             }
         }
-        .onChange(of: model.selectedHomeID) { _, _ in selectedID = nil; phonePath = []; devicePath = [] }
+        .onChange(of: regular) { _, wide in
+            if wide {
+                if section == .home { selectedID = phonePath.last }
+                if section == .devices { selectedID = devicePath.last }
+                if section == .settings, let category = settingsPath.last { settingsCategory = category }
+            } else {
+                if section == .home { phonePath = selectedCard.map { [$0.id] } ?? [] }
+                if section == .devices { devicePath = selectedCard.map { [$0.id] } ?? [] }
+                if section == .settings { settingsPath = [settingsCategory] }
+            }
+        }
+        .onChange(of: model.selectedHomeID) { _, _ in selectedID = nil; phonePath = []; devicePath = []; pendingWater = nil }
         .sheet(isPresented: $showingAdd, onDismiss: { Task { await model.load() } }) {
             if let home = model.selectedHome {
                 SetupStudioView(service: setupFactory(), homeID: home.id, rooms: model.rooms, isDemo: model.isDemo) {
@@ -135,7 +146,7 @@ struct HomeStudioRoot: View {
             })) {
                 Section("智能家居") {
                     ForEach(StudioSection.allCases) { item in
-                        Label(item.title, systemImage: item.symbol).tag(item)
+                        Label(item.title, systemImage: item.symbol).frame(minHeight: 44).tag(item)
                     }
                 }
                 if !model.homes.isEmpty {
