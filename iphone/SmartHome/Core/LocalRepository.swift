@@ -29,6 +29,10 @@ public actor KeychainLocalProvider: DeviceLocalProvider {
     public func save(_ credential: LocalCredential, deviceID: String) throws {
         try store.write(Wire.encoder().encode(credential), account: account(deviceID))
     }
+    public func isPendingSetup(hardwareID: String) throws -> Bool {
+        guard Wire.validID(hardwareID) else { return false }
+        return try store.read("setup." + scope + "." + hardwareID) != nil
+    }
     public func saveBindingSecret(deviceID: String, certificateSHA256: String, token: String) throws {
         let key = try account(deviceID) + ".binding"
         try store.write(Wire.encoder().encode(LocalBindingSecret(certificateSHA256: certificateSHA256, token: token)), account: key)
