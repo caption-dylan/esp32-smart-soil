@@ -206,6 +206,15 @@ public final class SetupModel {
             try await pollLocal()
         }
     }
+    public func reconnectForStatus(manual: Bool = false) async {
+        await run {
+            guard step == .registering else { return }
+            leftHotspot = false
+            if !manual { try await service.join() }
+            try await service.verify()
+            try await pollLocal()
+        }
+    }
     public func returnToHomeWiFi() async {
         await run {
             guard step == .registering else { return }
@@ -248,7 +257,7 @@ public final class SetupModel {
         hotspotPassword = ""
     }
     public func cancelSetup() async -> Bool {
-        guard !busy else { return false }
+        guard !busy, step != .complete else { return false }
         if !prepared { return true }
         var cancelled = false
         await run { try await service.cancel(); hotspotPassword = ""; cancelled = true }
