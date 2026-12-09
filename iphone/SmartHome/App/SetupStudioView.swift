@@ -24,6 +24,8 @@ struct SetupStudioView: View {
     @State private var manualSecured = true
     @State private var closing = false
     @State private var cameraRequesting = false
+    @State private var lanHost = ""
+    @Environment(\.scenePhase) private var scenePhase
 
     init(service: any SetupService, homeID: String, rooms: [Room], isDemo: Bool, onFinish: @escaping () -> Void) {
         _model = State(initialValue: SetupModel(service: service, homeID: homeID, isDemo: isDemo))
@@ -79,6 +81,9 @@ struct SetupStudioView: View {
             }
         }
         .interactiveDismissDisabled(model.busy || cameraRequesting || (model.prepared && model.step != .complete))
+        .onChange(of: scenePhase) { _, value in
+            if value == .background { revealHotspotPassword = false; scanner = false; password = "" }
+        }
         .onChange(of: model.step) { _, _ in scanner = false; password = ""; revealHotspotPassword = false }
     }
     private var progress: some View {
@@ -304,6 +309,20 @@ struct SetupStudioView: View {
             Label("设备添加成功", systemImage: "checkmark.circle.fill").font(.title2.weight(.semibold)).foregroundStyle(palette.accent)
             Text(model.device?.name ?? "智能设备").font(.headline)
             Text("返回家庭首页查看设备。").foregroundStyle(palette.secondary)
+            if !model.isDemo {
+                DisclosureGroup("可选：验证局域网地址") {
+                    Text("输入路由器分配的设备内网 IP 或 .local 主机名。验证证书和设备 ID 后才启用局域网控制。")
+                        .font(.caption).foregroundStyle(palette.secondary)
+                    TextField("192.168.1.100", text: $lanHost).textInputAutocapitalization(.never)
+                        .autocorrectionDisabled().textFieldStyle(.roundedBorder).frame(minHeight: 44)
+                    Button("验证局域网地址") { Task { await model.attachLAN(host: lanHost) } }
+                        .buttonStyle(.bordered).frame(minHeight: 44)
+                        .disabled(SetupInput.lanOrigin(lanHost) == nil)
+                    if model.lanAttached {
+                        Label("局域网地址已验证", systemImage: "checkmark.circle").foregroundStyle(palette.accent)
+                    }
+                }
+            }
             primary("返回家庭", symbol: "house") { onFinish(); dismiss() }
         }
     }
