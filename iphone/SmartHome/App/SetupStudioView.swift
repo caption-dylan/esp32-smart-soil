@@ -69,20 +69,20 @@ struct SetupStudioView: View {
                 }
             }
             .confirmationDialog("退出设备设置？", isPresented: $closing, titleVisibility: .visible) {
-                Button("保留进度并退出") {
-                    Task { await model.suspend(); dismiss() }
+                Button(model.isDemo ? "退出演示配网" : "保留进度并退出") {
+                    Task { if await model.suspend() { dismiss() } }
                 }
                 Button("取消未完成绑定", role: .destructive) {
                     Task { if await model.cancelSetup() { dismiss() } }
                 }
                 Button("继续设置", role: .cancel) {}
             } message: {
-                Text("保留进度可用同一配对码恢复。取消会撤销未完成的远端注册，设备可能仍需物理重置；不会删除已完成绑定。")
+                Text(model.isDemo ? "演示配网进度不会保存。退出后可重新体验。" : "保留进度可用同一配对码恢复。取消会撤销未完成的远端注册，设备可能仍需物理重置；不会删除已完成绑定。")
             }
         }
         .interactiveDismissDisabled(model.busy || camera.requesting || (model.prepared && model.step != .complete))
         .onChange(of: scenePhase) { _, value in
-            if value == .background { revealHotspotPassword = false; scanner = false; password = "" }
+            if value == .background { revealHotspotPassword = false; scanner = false; password = ""; qrText = "" }
             if value == .active {
                 Task {
                     await camera.refresh()
@@ -330,12 +330,13 @@ struct SetupStudioView: View {
                 DisclosureGroup("可选：验证局域网地址") {
                     Text("输入路由器分配的设备内网 IP 或 .local 主机名。验证证书和设备 ID 后才启用局域网控制。")
                         .font(.caption).foregroundStyle(palette.secondary)
+                    Text("内网 IP 或 .local 主机名").font(.subheadline)
                     TextField("192.168.1.100", text: $lanHost).accessibilityLabel("局域网地址").textInputAutocapitalization(.never)
                         .autocorrectionDisabled().textFieldStyle(.roundedBorder).frame(minHeight: 44)
                     Button("验证局域网地址") { Task { await model.attachLAN(host: lanHost) } }
                         .buttonStyle(.bordered).frame(minHeight: 44)
                         .disabled(SetupInput.lanOrigin(lanHost) == nil)
-                    if model.lanAttached {
+                    if model.lanAttachedHost == lanHost.trimmingCharacters(in: .whitespacesAndNewlines) {
                         Label("局域网地址已验证", systemImage: "checkmark.circle").foregroundStyle(palette.accent)
                     }
                 }
