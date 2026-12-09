@@ -107,10 +107,16 @@ public actor LocalProvisioningClient: LocalProvisioningRepository {
         return info
     }
     public func verifyPairing() async throws {
-        _ = try await info()
-        let c: Challenge = try await request("POST", "/pair/challenge")
-        let result: Acknowledgement = try await request("POST", "/pair/verify", body: ["challenge": .string(c.challenge)])
-        guard result.verified == true else { throw SmartHomeError.invalidResponse }
+        var stage = PairingVerificationFailure.Stage.info
+        do {
+            _ = try await info()
+            stage = .challenge
+            let c: Challenge = try await request("POST", "/pair/challenge")
+            stage = .verify
+            let result: Acknowledgement = try await request("POST", "/pair/verify", body: ["challenge": .string(c.challenge)])
+            guard result.verified == true else { throw SmartHomeError.invalidResponse }
+        } catch is CancellationError { throw CancellationError() }
+        catch { throw PairingVerificationFailure(stage: stage, error: error) }
     }
     public func scan(force: Bool) async throws -> WiFiScan { try await request(force ? "POST" : "GET", "/wifi/scan") }
     public func configure(ssid: String, password: String, sessionID: String, claimToken: String, localToken: String) async throws {

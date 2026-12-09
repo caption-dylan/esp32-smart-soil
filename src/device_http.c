@@ -42,7 +42,10 @@ static int exact(device_tls_t *t,void *buf,size_t n,bool idle)
             if(!done&&idle)return 0;
             if((uint32_t)(device_now_ms()-start)<5000U)continue;
         }
-        if(r<=0)return -1;
+        if(r<=0){
+            printf("TLS read failed: rc=%d, received=%u, expected=%u\r\n",r,(unsigned)done,(unsigned)n);
+            return -1;
+        }
         done+=(size_t)r;
     }
     return 1;
@@ -52,17 +55,23 @@ static bool line(device_tls_t *t,char *buf,size_t cap)
     size_t i=0;uint32_t start=device_now_ms();
     while(i+1<cap){
         unsigned char c;
-        if(exact(t,&c,1,false)!=1||(uint32_t)(device_now_ms()-start)>5000U)return false;
-        if(c=='\n'){if(!i||buf[i-1]!='\r')return false;buf[i-1]=0;return true;}
-        if(c==0)return false;buf[i++]=(char)c;
+        if(exact(t,&c,1,false)!=1){printf("HTTP line read failed: bytes=%u\r\n",(unsigned)i);return false;}
+        if((uint32_t)(device_now_ms()-start)>5000U){printf("HTTP line deadline\r\n");return false;}
+        if(c=='\n'){if(!i||buf[i-1]!='\r'){printf("HTTP line invalid CRLF\r\n");return false;}buf[i-1]=0;return true;}
+        if(c==0){printf("HTTP line invalid NUL\r\n");return false;}buf[i++]=(char)c;
     }
+    printf("HTTP line exceeds limit: capacity=%u\r\n",(unsigned)cap);return false;
+}
+static bool header_fail(const char *reason)
+{
+    printf("HTTP header rejected: %s\r\n",reason);
     return false;
 }
 bool device_http_header(device_tls_t *t,device_http_header_t *h,bool response)
 {
     char b[384];memset(h,0,sizeof *h);h->length=-1;
     uint32_t start=device_now_ms();
-    if(!line(t,b,sizeof b))return false;
+    if(!line(t,b,sizeof b))return header_fail("start line read");
     if(response){
         if(strncmp(b,"HTTP/1.1 ",9)&&strncmp(b,"HTTP/1.0 ",9))return false;
         if(!isdigit((unsigned char)b[9])||!isdigit((unsigned char)b[10])||!isdigit((unsigned char)b[11]))return false;
@@ -70,28 +79,29 @@ bool device_http_header(device_tls_t *t,device_http_header_t *h,bool response)
     }else{
         char *p=strchr(b,' ');if(!p)return false;*p++=0;
         char *q=strchr(p,' ');if(!q)return false;*q++=0;
-        if(strcmp(q,"HTTP/1.1")&&strcmp(q,"HTTP/1.0"))return false;
+        if(strcmp(q,"HTTP/1.1")&&strcmp(q,"HTTP/1.0"))return header_fail("unsupported request version");
         if(!copy(h->method,sizeof h->method,b)||!copy(h->path,sizeof h->path,p)||p[0]!='/')return false;
     }
     for(unsigned i=0;i<32;i++){
-        if((uint32_t)(device_now_ms()-start)>5000U||!line(t,b,sizeof b))return false;
-        if(!b[0])return !(h->chunked&&h->length>=0);
-        char *p=strchr(b,':');if(!p)return false;*p++=0;
+        if((uint32_t)(device_now_ms()-start)>5000U)return header_fail("deadline");
+        if(!line(t,b,sizeof b))return header_fail("field line read");
+        if(!b[0])return !(h->chunked&&h->length>=0)||header_fail("conflicting body framing");
+        char *p=strchr(b,':');if(!p)return header_fail("field missing colon");*p++=0;
         while(*p==' '||*p=='\t')p++;
         if(same(b,"Content-Length")){
             if(h->length>=0||!*p)return false;
             unsigned n=0;for(;*p;p++){if(!isdigit((unsigned char)*p))return false;unsigned digit=(unsigned)(*p-'0');if(n>(HTTP_LIMIT-digit)/10U)return false;n=n*10U+digit;}
             h->length=(int)n;
         }else if(same(b,"Transfer-Encoding")){
-            if(!same(p,"chunked"))return false;h->chunked=true;
+            if(!same(p,"chunked"))return header_fail("unsupported transfer encoding");h->chunked=true;
         }else if(same(b,"Authorization")){
-            if(h->authorization[0]||!copy(h->authorization,sizeof h->authorization,p))return false;
+            if(h->authorization[0]||!copy(h->authorization,sizeof h->authorization,p))return header_fail("authorization duplicate or too long");
         }else if(same(b,"Sec-WebSocket-Accept")){
             if(!copy(h->ws_accept,sizeof h->ws_accept,p))return false;
         }else if(same(b,"Upgrade"))h->upgrade=same(p,"websocket");
         else if(same(b,"Connection"))h->connection_upgrade=contains_token(p,"upgrade");
     }
-    return false;
+    return header_fail("too many fields");
 }
 bool device_http_body(device_tls_t *t,const device_http_header_t *h,char *body,size_t cap,bool response)
 {

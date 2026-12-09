@@ -35,8 +35,10 @@ final class HTTPSDelegate: NSObject, URLSessionTaskDelegate, URLSessionDelegate,
         let actual = SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
             .map { String(format: "%02x", $0) }.joined()
         guard actual == expected.lowercased() else {
+            print("Local TLS certificate pin mismatch")
             completionHandler(.cancelAuthenticationChallenge, nil); return
         }
+        print("Local TLS certificate pin matched")
         completionHandler(.useCredential, URLCredential(trust: trust))
     }
 }
@@ -59,8 +61,14 @@ public final class HTTPClient: @unchecked Sendable {
         }
         self.origin = origin
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 8
-        config.timeoutIntervalForResource = 15
+        if case .leafSHA256 = trust {
+            // RSA handshake on ESP8266 can be slow; preserve the short cloud timeout.
+            config.timeoutIntervalForRequest = 20
+            config.timeoutIntervalForResource = 30
+        } else {
+            config.timeoutIntervalForRequest = 8
+            config.timeoutIntervalForResource = 15
+        }
         config.httpCookieStorage = nil
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData

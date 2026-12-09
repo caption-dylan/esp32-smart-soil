@@ -2,6 +2,14 @@ import XCTest
 @testable import SmartHomeCore
 
 final class SetupStudioTests: XCTestCase {
+    func testPairingDiagnosticContainsOnlyStageAndSafeErrorCode() {
+        let timeout = PairingVerificationFailure(stage: .info, error: URLError(.timedOut))
+        XCTAssertTrue(timeout.message.contains("info"))
+        XCTAssertTrue(timeout.message.contains("-1001"))
+        let rejected = PairingVerificationFailure(stage: .verify, error: SmartHomeError.rejected(status: 403, code: "private-response"))
+        XCTAssertTrue(rejected.message.contains("HTTP 403"))
+        XCTAssertFalse(rejected.message.contains("private-response"))
+    }
     func testPairingCodeAndWiFiValidation() throws {
         let json = try JSONEncoder().encode(PairingCode.demo)
         let parsed = try PairingCode.parse(String(decoding: json, as: UTF8.self))

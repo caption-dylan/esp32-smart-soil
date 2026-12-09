@@ -8,6 +8,37 @@ public enum SetupIssue: String, Error, Sendable {
     case invalidCode, noHome, hotspot, pairing, scan, invalidWiFi, wifiPassword, wifiMissing, wifiNetwork
     case expired, proof, conflict, cloud, pending, storage, cancelled, unknown
 }
+public struct PairingVerificationFailure: Error, Sendable {
+    public enum Stage: String, Sendable {
+        case info = "info", challenge = "challenge", verify = "verify"
+    }
+    public let stage: Stage
+    public let detail: String
+
+    init(stage: Stage, error: Error) {
+        self.stage = stage
+        if let url = error as? URLError {
+            switch url.code {
+            case .timedOut: detail = "请求超时 (NSURLError \(url.errorCode))"
+            case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot,
+                 .serverCertificateNotYetValid, .secureConnectionFailed, .clientCertificateRejected,
+                 .clientCertificateRequired, .appTransportSecurityRequiresSecureConnection:
+                detail = "TLS 或证书信任验证失败 (NSURLError \(url.errorCode))"
+            default: detail = "网络连接失败 (NSURLError \(url.errorCode))"
+            }
+        } else if let failure = error as? SmartHomeError {
+            switch failure {
+            case .rejected(let status, _): detail = "设备返回 HTTP \(status)"
+            case .invalidResponse: detail = "响应格式、设备标识或绑定状态不符合要求"
+            default: detail = "设备验证失败"
+            }
+        } else {
+            detail = "设备验证失败"
+        }
+    }
+
+    public var message: String { "验证阶段：\(stage.rawValue) · \(detail)" }
+}
 public enum SetupPreparation: Sendable { case ready, resumeRegistration, resumeFinish }
 public enum SetupRegistration: Sendable { case waiting, ready(Device), completed(Device) }
 public protocol SetupService: Sendable {
@@ -97,6 +128,7 @@ public final class SetupModel {
     public let homeID: String
     public private(set) var step: SetupStep = .identify
     public private(set) var issue: SetupIssue?
+    public private(set) var pairingDiagnostic: String?
     public private(set) var busy = false
     public private(set) var networks: [WiFiNetwork] = []
     public private(set) var device: Device?
@@ -117,10 +149,11 @@ public final class SetupModel {
     }
     private func run(_ work: () async throws -> Void) async {
         guard !busy else { return }
-        busy = true; issue = nil
+        busy = true; issue = nil; pairingDiagnostic = nil
         defer { busy = false }
         do { try await work() }
         catch is CancellationError { issue = .cancelled }
+        catch let e as PairingVerificationFailure { issue = .pairing; pairingDiagnostic = e.message }
         catch let e as SetupIssue { issue = e }
         catch SmartHomeError.rejected(let status, _) {
             issue = status == 410 ? .expired : status == 403 ? .proof : status == 409 ? .conflict : .cloud

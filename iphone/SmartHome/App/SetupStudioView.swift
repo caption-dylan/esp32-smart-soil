@@ -124,6 +124,10 @@ struct SetupStudioView: View {
                 Label(issueText(issue), systemImage: "exclamationmark.triangle")
                     .font(.subheadline).foregroundStyle(palette.warning)
                     .accessibilityIdentifier("setupIssue")
+                if issue == .pairing, let detail = model.pairingDiagnostic {
+                    Text(detail).font(.caption).foregroundStyle(palette.secondary)
+                        .textSelection(.enabled).accessibilityIdentifier("setup.pairingDiagnostic")
+                }
                 if !model.isDemo && model.step != .connect && (issue == .pairing || issue == .scan || issue == .pending || issue == .wifiNetwork) { localRecovery }
             }
             if model.busy {

@@ -66,6 +66,7 @@ public actor LiveSetupService: SetupService {
         guard let local else { throw SetupIssue.invalidCode }
         do { try await local.verifyPairing() }
         catch is CancellationError { throw CancellationError() }
+        catch let error as PairingVerificationFailure { throw error }
         catch { throw SetupIssue.pairing }
     }
     public func scan(force: Bool) async throws -> WiFiScan {

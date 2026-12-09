@@ -43,6 +43,18 @@ Serial diagnostics report fixed request stage, body length, response status
 and available heap, never credentials. Confirm info/challenge/verify/scan
 on physical hardware; this is not proof of full provisioning or WSS success.
 
+If handshake succeeds but HTTP headers fail, serial logs now distinguish TLS
+read result, partial line length, malformed framing and header limits.
+On a Mac connected to the AP (disconnect the iPhone first), run
+`python3 scripts/check-local-https.py`. It loads the certificate from the
+existing generated header, checks the QR pin, trusts only that certificate,
+verifies the actual peer leaf before sending a read-only GET /info, and does
+not send ownership proof or other credentials. iOS displays a safe stage
+(info/challenge/verify) and URLSession/HTTP error code. The local request
+timeout is 20 seconds (30 seconds total) to accommodate RSA handshake latency.
+No security checks are bypassed. Confirm on physical hardware before claiming
+a fix.
+
 ## Provisioning (AP HTTPS)
 
 Unbound device opens unique WPA2 SoftAP for five minutes at boot; connect using QR credentials, https://192.168.4.1:8443. AP listener binds only AP address. Bound device disables AP. If window expires reboot unbound device. App creates Go provisioning session before joining AP.
