@@ -1,0 +1,13 @@
+/bin/
+/data/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+.env
+enrollment.json
+
+*-private.json
+device-private.json

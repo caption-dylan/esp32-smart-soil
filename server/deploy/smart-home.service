@@ -1,0 +1,22 @@
+[Unit]
+Description=Smart Home Go Server
+After=network.target
+
+[Service]
+Type=simple
+User=smart-home
+Group=smart-home
+WorkingDirectory=/var/lib/smart-home
+EnvironmentFile=/etc/smart-home/server.env
+ExecStart=/usr/local/bin/smart-home
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/smart-home
+
+[Install]
+WantedBy=multi-user.target
