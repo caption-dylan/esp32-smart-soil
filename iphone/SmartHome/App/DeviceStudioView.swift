@@ -320,7 +320,7 @@ struct DeviceStudioView: View {
         switch route { case .local: return "局域网"; case .remote: return "远端"; case .cached: return "缓存"; case .mock: return "演示" }
     }
     private func actionText(_ value: HomeActionFeedback) -> String {
-        switch value { case .sending: return "正在发送"; case .accepted: return "已接收，等待设备确认"; case .confirmed: return "指令已确认，请以设备状态为准"; case .rejected: return "指令未执行"; case .uncertain: return "执行结果未知，请刷新状态，勿重复启动" }
+        switch value { case .sending: return "正在发送"; case .accepted: return "已接收，等待设备确认"; case .confirmed: return "设备已确认指令，请以上报状态为准"; case .rejected: return "指令未执行"; case .uncertain: return "执行结果未知，请刷新状态，勿重复启动" }
     }
     private func configText(_ value: ConfigSaveResult) -> String {
         switch value { case .applied: return "设备已应用配置"; case .pending: return "等待设备应用配置"; case .conflict: return "配置版本已变化，请重新编辑"; case .rejected: return "配置未确认成功"; case .uncertain: return "保存结果未知，请查询状态"; case .unavailable: return "当前无法保存" }
