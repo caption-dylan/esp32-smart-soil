@@ -33,6 +33,7 @@ p.add_argument("--host", required=True, help="Cloud DNS hostname or public IP")
 p.add_argument("--port", type=int, default=443)
 p.add_argument("--cloud-path", choices=["", "/soil"], default="", help="Cloud service path; use /soil for shared HTTPS port")
 p.add_argument("--cloud-cert", required=True, help="Trusted cloud leaf certificate PEM (obtain out of band)")
+p.add_argument("--local-key-algorithm", choices=["rsa", "p256"], default="rsa", help="RSA for existing compatibility, P-256 recommended for new ESP32-C3 identities")
 p.add_argument("--out", default="include/device_secrets.h")
 p.add_argument("--qr", default="device-qr.json")
 args = p.parse_args()
@@ -49,15 +50,16 @@ if Path(args.out).exists() or Path(args.qr).exists():
 cloud = run("openssl", "x509", "-in", args.cloud_cert, "-outform", "DER")
 with tempfile.TemporaryDirectory() as tmp:
     key, cert = str(Path(tmp) / "key.pem"), str(Path(tmp) / "cert.pem")
-    # Legacy ESP8266 SDK binaries may not recognize ECDSA certificate OIDs.
-    # Explicit RSA-2048/SHA-256 and traditional PKCS#1 PEM for compatibility.
-    subprocess.run(["openssl", "genrsa", "-out", key, "2048"], check=True)
-    if not Path(key).read_text().startswith("-----BEGIN RSA PRIVATE KEY-----"):
-        traditional = str(Path(tmp) / "rsa.pem")
-        subprocess.run(["openssl", "rsa", "-traditional", "-in", key, "-out", traditional], check=True)
-        os.replace(traditional, key)
-    if not Path(key).read_text().startswith("-----BEGIN RSA PRIVATE KEY-----"):
-        raise ValueError("Expected traditional RSA private key")
+    if args.local_key_algorithm == "p256":
+        subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key], check=True)
+    else:
+        subprocess.run(["openssl", "genrsa", "-out", key, "2048"], check=True)
+        if not Path(key).read_text().startswith("-----BEGIN RSA PRIVATE KEY-----"):
+            traditional = str(Path(tmp) / "rsa.pem")
+            subprocess.run(["openssl", "rsa", "-traditional", "-in", key, "-out", traditional], check=True)
+            os.replace(traditional, key)
+        if not Path(key).read_text().startswith("-----BEGIN RSA PRIVATE KEY-----"):
+            raise ValueError("Expected traditional RSA private key")
     subprocess.run(["openssl", "req", "-new", "-x509", "-sha256", "-key", key, "-out", cert,
                     "-days", "3650", "-subj", "/CN=SmartSoil"], check=True)
     local_pem, local_key = Path(cert).read_text(), Path(key).read_text()

@@ -1,17 +1,17 @@
 #include "device_local.h"
 #ifdef SMART_SOIL_PROVISIONED
 #include "device_secrets.h"
-#include "esp_common.h"
+#include "esp_system.h"
+#include "device_wifi.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
 #define SCAN_MAX 12
-typedef struct {char ssid[33];int rssi,channel,auth;} scan_entry_t;
-static scan_entry_t scan_items[SCAN_MAX];
-static volatile unsigned scan_count;
-static volatile bool scan_pending,scan_failed,scan_done;
-static volatile uint32_t scan_time;
+static device_wifi_ap_t scan_items[SCAN_MAX];
+static unsigned scan_count;
+static bool scan_pending,scan_failed,scan_done;
+static uint32_t scan_time;
 static char pair_nonce[32],command_nonce[32];
 static uint32_t pair_issued,command_issued,verified_at;
 static bool pair_verified;
@@ -34,7 +34,7 @@ static bool verified(void){return pair_verified&&fresh(verified_at,120000U);}
 static bool method(const device_http_header_t *h,const char *m,const char *p){return !strcmp(h->method,m)&&!strcmp(h->path,p);}
 static bool reply(device_tls_t *tls,int status,const char *code,cJSON *data)
 {
-    printf("Local HTTP reply: status=%d, code=%s, free_heap=%u\r\n",status,code,(unsigned)system_get_free_heap_size());
+    printf("Local HTTP reply: status=%d, code=%s, free_heap=%u\r\n",status,code,(unsigned)esp_get_free_heap_size());
     cJSON *o=cJSON_CreateObject();if(!o){cJSON_Delete(data);printf("Local HTTP envelope allocation failed\r\n");return false;}
     cJSON_AddStringToObject(o,"code",code);cJSON_AddStringToObject(o,"message","");
     cJSON_AddItemToObject(o,"data",data?data:cJSON_CreateNull());
@@ -65,25 +65,12 @@ static bool safe_ssid(const unsigned char *s,unsigned n)
     }
     return n>0;
 }
-static void scan_callback(void *arg,STATUS status)
-{
-    unsigned count=0;
-    if(status==OK){
-        for(struct bss_info *p=arg;p&&count<SCAN_MAX;p=STAILQ_NEXT(p,next)){
-            unsigned n=p->ssid_len;
-            if(n>32||!safe_ssid(p->ssid,n))continue;
-            scan_entry_t *e=&scan_items[count++];
-            memcpy(e->ssid,p->ssid,n);e->ssid[n]=0;e->rssi=p->rssi;e->channel=p->channel;e->auth=p->authmode;
-        }
-    }
-    scan_count=count;scan_failed=status!=OK;scan_done=true;scan_time=device_now_ms();scan_pending=false;
-}
 static bool scan_start(void)
 {
-    if(scan_pending)return true;
     scan_pending=true;scan_done=false;scan_failed=false;scan_count=0;
-    if(!wifi_station_scan(NULL,scan_callback)){scan_pending=false;scan_failed=true;scan_done=true;return false;}
-    return true;
+    bool ok=device_wifi_scan(scan_items,SCAN_MAX,&scan_count);
+    scan_failed=!ok;scan_done=true;scan_time=device_now_ms();scan_pending=false;
+    return ok;
 }
 static cJSON *scan_json(void)
 {
@@ -93,9 +80,11 @@ static cJSON *scan_json(void)
     if(!pending){
         unsigned count=scan_count;
         for(unsigned i=0;i<count&&i<SCAN_MAX;i++){
-            const scan_entry_t *e=&scan_items[i];cJSON *v=cJSON_CreateObject();if(!v)break;
+            const device_wifi_ap_t *e=&scan_items[i];
+            if(!safe_ssid((const unsigned char*)e->ssid,strlen(e->ssid)))continue;
+            cJSON *v=cJSON_CreateObject();if(!v)break;
             cJSON_AddStringToObject(v,"ssid",e->ssid);cJSON_AddNumberToObject(v,"rssi",e->rssi);
-            cJSON_AddNumberToObject(v,"channel",e->channel);cJSON_AddBoolToObject(v,"secured",e->auth!=AUTH_OPEN);
+            cJSON_AddNumberToObject(v,"channel",e->channel);cJSON_AddBoolToObject(v,"secured",e->secured);
             cJSON_AddStringToObject(v,"band","2.4GHz");cJSON_AddItemToArray(a,v);
         }
     }
@@ -104,14 +93,14 @@ static cJSON *scan_json(void)
 static cJSON *wifi_status(const device_binding_t *b,const char *reg_error)
 {
     cJSON *o=cJSON_CreateObject();if(!o)return NULL;
-    STATION_STATUS st=wifi_station_get_connect_status();const char *status="IDLE",*err=NULL;
+    device_sta_status_t st=device_wifi_status();const char *status="IDLE",*err=NULL;
     if(b->device_id[0])status="REGISTERED";
     else if(b->ssid[0]){
         switch(st){
-        case STATION_GOT_IP:status="REGISTERING";err=reg_error;break;
-        case STATION_WRONG_PASSWORD:status="FAILED";err="WIFI_AUTH_FAILED";break;
-        case STATION_NO_AP_FOUND:status="FAILED";err="WIFI_NOT_FOUND";break;
-        case STATION_CONNECT_FAIL:status="FAILED";err="NETWORK_UNREACHABLE";break;
+        case DEVICE_STA_GOT_IP:status="REGISTERING";err=reg_error;break;
+        case DEVICE_STA_WRONG_PASSWORD:status="FAILED";err="WIFI_AUTH_FAILED";break;
+        case DEVICE_STA_NO_AP:status="FAILED";err="WIFI_NOT_FOUND";break;
+        case DEVICE_STA_FAILED:status="FAILED";err="NETWORK_UNREACHABLE";break;
         default:status="CONNECTING_WIFI";break;
         }
     }
@@ -163,7 +152,7 @@ bool device_local_handle(device_tls_t *tls,bool ap,const char *registration_erro
 {
     device_http_header_t h;*reconfigure=false;
     if(!device_http_header(tls,&h,false)||h.chunked){
-        printf("Local HTTP header rejected or read failed: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());
+        printf("Local HTTP header rejected or read failed: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());
         return false;
     }
     const char *stage=method(&h,"GET","/local/v1/info")?"info":
@@ -171,7 +160,7 @@ bool device_local_handle(device_tls_t *tls,bool ap,const char *registration_erro
         method(&h,"POST","/local/v1/pair/verify")?"verify":
         !strcmp(h.path,"/local/v1/wifi/scan")?"scan":
         !strcmp(h.path,"/local/v1/wifi/configure")?"configure":"other";
-    printf("Local HTTP request: stage=%s, content_length=%d, free_heap=%u\r\n",stage,h.length,(unsigned)system_get_free_heap_size());
+    printf("Local HTTP request: stage=%s, content_length=%d, free_heap=%u\r\n",stage,h.length,(unsigned)esp_get_free_heap_size());
     bool ok=false;cJSON *body=NULL;
     /* GET and empty POST requests need no body allocation. The parser already
      * rejects oversized Content-Length and chunked requests. */

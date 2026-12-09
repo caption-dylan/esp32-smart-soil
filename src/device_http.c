@@ -154,7 +154,7 @@ bool device_ws_upgrade(device_tls_t *t,const char *id,const char *token,int *sta
     char challenge[80];
     int k=snprintf(challenge,sizeof challenge,"%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11",key);
     if(k<=0||(size_t)k>=sizeof challenge)return false;
-    mbedtls_sha1((const unsigned char*)challenge,(size_t)k,hash);
+    if(mbedtls_sha1((const unsigned char*)challenge,(size_t)k,hash)!=0)return false;
     if(mbedtls_base64_encode(expected,sizeof expected,&n,hash,sizeof hash)!=0)return false;expected[n]=0;
     char h[768];k=snprintf(h,sizeof h,"GET " DEVICE_CLOUD_PATH "/api/v1/ws/device HTTP/1.1\r\nHost: %s:%s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\nAuthorization: Bearer %s\r\nX-Device-ID: %s\r\n\r\n",DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,key,token,id);
     device_http_header_t res;

@@ -1,4 +1,10 @@
-# ESP8266 stage 3B integration contract
+# ESP8266 stage 3B integration contract (historical)
+
+The active firmware has migrated to ESP32-C3. Refer to
+[ESP32-C3 migration](../docs/ESP32_C3_MIGRATION.md) for current hardware,
+build, TLS, storage and acceptance instructions. The wire protocol below
+remains the compatibility baseline, but ESP8266 commands, pins, TLS memory
+limits, flash sectors and SDK-specific claims are historical.
 
 Extends [stage-3.md](stage-3.md). Target is legacy PlatformIO ESP8266 RTOS SDK / NodeMCU v2. Firmware implementation is a draft pending CI and real-device tests; no SwiftUI changes.
 

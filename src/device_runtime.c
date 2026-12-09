@@ -2,7 +2,10 @@
 #include "config.h"
 #include "adc.h"
 #include "pump.h"
-#include "esp_common.h"
+#include "esp_timer.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -12,9 +15,9 @@
 
 #define STORE_MAGIC 0x534f494cU
 #define STORE_FORMAT 1U
-/* 4 MB NodeMCU, non-OTA SDK image below 1 MB. Reserve 0x3F0000–0x3F2FFF.
- * Never use a filesystem/OTA image overlapping these three sectors. */
-#define STORE_SECTOR 0x3f0U
+/* ESP-IDF NVS blob: atomic commit and CRC; no legacy raw flash sector writes. */
+#define STORE_NAMESPACE "smartsoil"
+#define STORE_KEY "binding"
 
 typedef struct {
     uint32_t magic, format;
@@ -31,10 +34,10 @@ static record_t record;
 static soil_control_t soil;
 static recent_t recent[DEVICE_RECENT];
 static unsigned recent_next;
-static xSemaphoreHandle mutex;
+static SemaphoreHandle_t mutex;
 static bool storage_ok;
 
-uint32_t device_now_ms(void) { return (uint32_t)xTaskGetTickCount() * portTICK_RATE_MS; }
+uint32_t device_now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
 static uint32_t crc32(const void *data, size_t n)
 {
@@ -46,12 +49,7 @@ static uint32_t crc32(const void *data, size_t n)
     }
     return ~crc;
 }
-static bool flash_map_ok(void)
-{
-    flash_size_map m = system_get_flash_size_map();
-    return m == FLASH_SIZE_32M_MAP_512_512 || m == FLASH_SIZE_32M_MAP_1024_1024;
-}
-static bool text_ok(const char *s, size_t n) { return memchr(s, 0, n) != NULL; }
+ static bool text_ok(const char *s, size_t n) { return memchr(s, 0, n) != NULL; }
 static bool id_ok(const char *s)
 {
     if (!s || !*s || strlen(s) >= DEVICE_ID_CAP) return false;
@@ -81,11 +79,15 @@ static void stop_locked(void)
 }
 static bool persist(record_t *next)
 {
-    if (!flash_map_ok()) return false;
+    nvs_handle_t handle;
+    if (nvs_open(STORE_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) return false;
     next->magic = STORE_MAGIC;
     next->format = STORE_FORMAT;
     next->crc = crc32(next, offsetof(record_t, crc));
-    if (!system_param_save_with_protect(STORE_SECTOR, next, sizeof(*next))) return false;
+    esp_err_t result = nvs_set_blob(handle, STORE_KEY, next, sizeof(*next));
+    if (result == ESP_OK) result = nvs_commit(handle);
+    nvs_close(handle);
+    if (result != ESP_OK) return false;
     record = *next;
     return true;
 }
@@ -95,18 +97,28 @@ bool device_runtime_init(void)
     mutex = xSemaphoreCreateMutex();
     if (!mutex) return false;
     soil_control_init(&soil, device_now_ms());
-    storage_ok = flash_map_ok();
-    if (storage_ok && system_param_load(STORE_SECTOR, 0, &record, sizeof record)) {
-        if (record.magic == STORE_MAGIC) {
-            storage_ok = record.format == STORE_FORMAT &&
-                record.crc == crc32(&record, offsetof(record_t, crc)) &&
-                binding_ok(&record.binding) && soil_config_valid(&record.config);
-            for (unsigned i=0; i<DEVICE_RECENT; i++)
-                storage_ok = storage_ok && text_ok(record.starts[i], sizeof record.starts[i]);
-            if (storage_ok && record.binding.device_id[0] && !record.binding.revoked)
-                soil.config = record.config;
-        } else if (record.magic != 0xffffffffU && record.magic != 0) storage_ok = false;
+    esp_err_t initialized = nvs_flash_init();
+    storage_ok = initialized == ESP_OK;
+    /* Never auto-erase NVS on an initialization or schema error. */
+    if (storage_ok) {
+        nvs_handle_t handle;
+        esp_err_t result = nvs_open(STORE_NAMESPACE, NVS_READWRITE, &handle);
+        if (result == ESP_OK) {
+            size_t length = sizeof record;
+            result = nvs_get_blob(handle, STORE_KEY, &record, &length);
+            nvs_close(handle);
+            if (result == ESP_OK) {
+                storage_ok = length == sizeof record && record.magic == STORE_MAGIC &&
+                    record.format == STORE_FORMAT && record.crc == crc32(&record, offsetof(record_t, crc)) &&
+                    binding_ok(&record.binding) && soil_config_valid(&record.config);
+                for (unsigned i=0; i<DEVICE_RECENT; i++)
+                    storage_ok = storage_ok && text_ok(record.starts[i], sizeof record.starts[i]);
+                if (storage_ok && record.binding.device_id[0] && !record.binding.revoked)
+                    soil.config = record.config;
+            } else if (result != ESP_ERR_NVS_NOT_FOUND) storage_ok = false;
+        } else storage_ok = false;
     }
+    if (!storage_ok) printf("NVS unavailable or record invalid; networking and pump starts disabled\r\n");
     if (record.magic != STORE_MAGIC || !storage_ok) {
         memset(&record, 0, sizeof record);
         record.config = soil.config;

@@ -2,14 +2,14 @@
 #ifdef SMART_SOIL_PROVISIONED
 #include "device_secrets.h"
 #include "config.h"
-#include "esp_common.h"
+#include "device_wifi.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <time.h>
 
-#define FW_VERSION "1.0.0-3b"
+#define FW_VERSION "2.0.0-esp32c3"
 static char boot_id[32];
 static uint32_t sequence, clock_tick;
 static uint64_t clock_epoch_ms;
@@ -118,7 +118,7 @@ cJSON *device_state_json(const char *id,bool online)
     cJSON_AddNumberToObject(o,"sequence",++sequence);
     cJSON_AddNumberToObject(o,"configVersion",s.config.version);
     cJSON_AddNumberToObject(o,"uptimeSeconds",device_now_ms()/1000U);
-    if(wifi_station_get_connect_status()==STATION_GOT_IP)cJSON_AddNumberToObject(o,"wifiRssi",wifi_station_get_rssi());
+    if(device_wifi_status()==DEVICE_STA_GOT_IP)cJSON_AddNumberToObject(o,"wifiRssi",device_wifi_rssi());
     if(s.healthy)cJSON_AddNullToObject(o,"errorCode");else cJSON_AddStringToObject(o,"errorCode","SENSOR_ERROR");
     if(device_clock_fresh()){char utc[32];timestamp(utc);cJSON_AddStringToObject(o,"reportedAt",utc);}else cJSON_AddNullToObject(o,"reportedAt");
     if(s.healthy){cJSON_AddNumberToObject(p,"soilRaw",s.raw);cJSON_AddNumberToObject(p,"soilMoisture",s.moisture);}

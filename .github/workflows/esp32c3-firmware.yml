@@ -1,4 +1,4 @@
-name: ESP8266 firmware
+name: ESP32-C3 firmware
 
 on:
   push:
@@ -7,21 +7,25 @@ on:
       - 'src/**'
       - 'include/**'
       - 'lib/**'
-      - 'ld/**'
+      - 'CMakeLists.txt'
+      - 'sdkconfig.defaults'
+      - 'partitions.csv'
       - 'test/**'
       - 'scripts/**'
       - 'platformio.ini'
-      - '.github/workflows/esp8266-firmware.yml'
+      - '.github/workflows/esp32c3-firmware.yml'
   pull_request:
     paths:
       - 'src/**'
       - 'include/**'
       - 'lib/**'
-      - 'ld/**'
+      - 'CMakeLists.txt'
+      - 'sdkconfig.defaults'
+      - 'partitions.csv'
       - 'test/**'
       - 'scripts/**'
       - 'platformio.ini'
-      - '.github/workflows/esp8266-firmware.yml'
+      - '.github/workflows/esp32c3-firmware.yml'
   workflow_dispatch:
 
 permissions:
@@ -41,7 +45,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        environment: [debug, release]
+        include:
+          - environment: debug
+            certificate: rsa
+          - environment: release
+            certificate: p256
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -59,9 +67,9 @@ jobs:
           (cd server && go run ./cmd/enroll -id ci-soil -out "$tmp/enrollment.json" -device "$tmp/device.json")
           openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/cloud.key"
           openssl req -new -x509 -key "$tmp/cloud.key" -out "$tmp/cloud.crt" -days 1 -subj /CN=example.invalid
-          python scripts/create-device-header.py --device "$tmp/device.json" --host example.invalid --cloud-path /soil --cloud-cert "$tmp/cloud.crt"
+          python scripts/create-device-header.py --device "$tmp/device.json" --host example.invalid --cloud-path /soil --cloud-cert "$tmp/cloud.crt" --local-key-algorithm "${{ matrix.certificate }}"
           rm -rf "$tmp"
-      - name: Verify generated local RSA certificate and pairing pin
+      - name: Verify generated local certificate and pairing pin
         run: python scripts/test-local-cert.py
       - name: Build configured firmware
         run: pio run -e ${{ matrix.environment }}
