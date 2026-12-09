@@ -75,6 +75,13 @@ public actor InstallationAuth {
             .map { String(format: "%02x", $0) }.joined()
         account = "installation." + key
     }
+    public func summary() throws -> IdentitySummary? {
+        guard let data = try store.read(account + ".key") else { return nil }
+        let identity = try Wire.decoder().decode(InstallationIdentity.self, from: data)
+        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: identity.seed)
+        let fingerprint = SHA256.hash(data: key.publicKey.rawRepresentation).map { String(format: "%02x", $0) }.joined()
+        return IdentitySummary(fingerprint: fingerprint, sessionStored: try store.read(account + ".tokens") != nil)
+    }
     public func token() async throws -> String {
         if let cached, cached.expiry.timeIntervalSinceNow > 30 { return cached.token.accessToken }
         if let inFlight { return try await inFlight.value.token.accessToken }
