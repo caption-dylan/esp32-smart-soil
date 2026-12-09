@@ -171,9 +171,11 @@ struct SettingsDetail: View {
                 }.disabled(!writable)
                 if model.selectedHomeID != home.id {
                     Button("设为当前家庭") { model.selectHome(home.id) }.frame(minHeight: 44).disabled(!writable)
+                        .accessibilityLabel("将 " + home.name + " 设为当前家庭")
                 }
                 Button("删除家庭", role: .destructive) { pendingDelete = DeleteTarget(id: home.id, name: home.name, kind: 0) }
                     .frame(minHeight: 44).disabled(!writable || model.rooms.contains { $0.homeId == home.id } || model.cards.contains { $0.device.homeId == home.id })
+                    .accessibilityLabel("删除家庭 " + home.name)
             }
             Button("新增家庭") { editor = .home(nil) }.frame(minHeight: 44).disabled(!writable)
         } header: { Text("所有家庭") } footer: { Text("只能删除不含房间及设备的家庭。") }
@@ -186,6 +188,7 @@ struct SettingsDetail: View {
                     Button { editor = .room(home.id, room) } label: { Label(room.name, systemImage: "square.grid.2x2").frame(minHeight: 44) }.disabled(!writable)
                     Button("删除房间", role: .destructive) { pendingDelete = DeleteTarget(id: room.id, name: room.name, kind: 1) }
                         .frame(minHeight: 44).disabled(!writable || model.cards.contains { $0.device.roomId == room.id })
+                        .accessibilityLabel("删除房间 " + room.name)
                 }
                 Button("新增房间") { editor = .room(home.id, nil) }.frame(minHeight: 44).disabled(!writable)
             }
@@ -205,6 +208,7 @@ struct SettingsDetail: View {
                     }.disabled(!writable)
                     Button("解除绑定", role: .destructive) { pendingDelete = DeleteTarget(id: card.id, name: card.device.name, kind: 2) }
                         .frame(minHeight: 44).disabled(!writable)
+                        .accessibilityLabel("解除绑定 " + card.device.name)
                 }
             }
         }
@@ -232,10 +236,10 @@ struct SettingsDetail: View {
             case .checking: ProgressView("正在检查 HTTPS 服务")
             case .reachable: Label("健康检查通过", systemImage: "checkmark.circle")
             case .failed: Label("连接失败，请检查地址、网络及证书", systemImage: "exclamationmark.triangle")
-            case .idle: Text("仅检查 /healthz，不发送现有身份或 Token。").font(.caption).foregroundStyle(.secondary)
+            case .idle: Text("仅检查 /healthz，不发送现有身份或 Token。局域网服务可能触发系统访问提示。").font(.caption).foregroundStyle(.secondary)
             }
             Button("保存服务地址") { confirmServer = true }.frame(minHeight: 44).disabled(!server.canSave)
-            Button("使用演示模式") { confirmDemo = true }.frame(minHeight: 44)
+            Button("使用演示模式") { confirmDemo = true }.frame(minHeight: 44).disabled(server.checking)
         } header: { Text("远端服务配置") } footer: { Text("只支持 HTTPS 根地址。保存后下次启动生效，仍需主动连接。") }
         Section("局域网") {
             Button("权限检查与连接模式", action: onHelp).frame(minHeight: 44)
