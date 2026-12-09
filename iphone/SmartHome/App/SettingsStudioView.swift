@@ -95,7 +95,7 @@ struct SettingsDetail: View {
     var body: some View {
         Form {
             if let status {
-                Section { Text(status).font(.subheadline).accessibilityIdentifier("settingsFeedback") }
+                Section { Label(status, systemImage: "info.circle").font(.subheadline).accessibilityIdentifier("settingsFeedback") }
             }
             if model.managing || diagnosticBusy { Section { ProgressView("正在处理") } }
             switch category {
