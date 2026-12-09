@@ -1,6 +1,6 @@
 import Foundation
 
-public actor RemoteRepository: HomeRepository, ProvisioningRepository {
+public actor RemoteRepository: HomeRepository, ProvisioningRepository, ManagementRepository {
     private let client: HTTPClient
     private let auth: InstallationAuth
     public init(client: HTTPClient, auth: InstallationAuth) {
@@ -35,6 +35,27 @@ public actor RemoteRepository: HomeRepository, ProvisioningRepository {
     }
     public func createRoom(homeID: String, name: String) async throws -> Room {
         try await write("POST", "/homes/" + Wire.id(homeID) + "/rooms", body: ["name": .string(name)])
+    }
+    public func verifySession() async throws {
+        let _: Items<Home> = try await get("/homes")
+    }
+    public func renameHome(id: String, name: String) async throws -> Home {
+        try await write("PATCH", "/homes/" + Wire.id(id), body: ["name": .string(name)])
+    }
+    public func renameRoom(id: String, name: String) async throws -> Room {
+        try await write("PATCH", "/rooms/" + Wire.id(id), body: ["name": .string(name)])
+    }
+    public func deleteHome(id: String) async throws {
+        let result: Acknowledgement = try await write("DELETE", "/homes/" + Wire.id(id))
+        guard result.deleted == true else { throw SmartHomeError.invalidResponse }
+    }
+    public func deleteRoom(id: String) async throws {
+        let result: Acknowledgement = try await write("DELETE", "/rooms/" + Wire.id(id))
+        guard result.deleted == true else { throw SmartHomeError.invalidResponse }
+    }
+    public func unbindDevice(id: String) async throws {
+        let result: Acknowledgement = try await write("DELETE", "/devices/" + Wire.id(id))
+        guard result.unbound == true else { throw SmartHomeError.invalidResponse }
     }
     public func deviceInfo(deviceID: String) async throws -> Device {
         try await get("/devices/" + Wire.id(deviceID))
