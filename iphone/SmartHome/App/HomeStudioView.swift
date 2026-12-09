@@ -43,6 +43,10 @@ struct HomeStudioRoot: View {
     @State private var showingCreateHome = false
     @State private var newHomeName = ""
 
+    private struct RefreshKey: Equatable {
+        let phase: ScenePhase
+        let started: Bool
+    }
     private var palette: HomePalette { HomePalette(scheme: scheme, contrast: contrast) }
     private var regular: Bool { sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad }
     private var selectedCard: HomeDeviceCard? {
@@ -55,15 +59,16 @@ struct HomeStudioRoot: View {
             else { phone }
         }
         .tint(palette.accent)
-        .task(id: scenePhase) {
+        .task(id: RefreshKey(phase: scenePhase, started: liveStarted)) {
             guard scenePhase == .active, model.isDemo || liveStarted else { return }
             await model.load()
-            // Demo refreshes only while visible. Live WSS reconciliation is a later stage.
-            guard model.isDemo else { return }
+            // Demo snapshots are local; live mode only ages existing readings.
+            // Real WSS and snapshot reconciliation remain a separate integration task.
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                do { try await Task.sleep(for: .seconds(model.isDemo ? 2 : 5)) } catch { return }
                 if Task.isCancelled { return }
-                await model.load()
+                if model.isDemo { await model.load() }
+                else { model.expireReadings() }
             }
         }
         .sheet(isPresented: $showingHelp) {
@@ -198,7 +203,7 @@ struct HomeStudioRoot: View {
                      onCreate: { newHomeName = ""; showingCreateHome = true },
                      started: model.isDemo || liveStarted,
                      showWelcome: grouped && !welcomeDismissed,
-                     onStart: { liveStarted = true; Task { await model.load() } },
+                     onStart: { liveStarted = true },
                      onDismissWelcome: { welcomeDismissed = true },
                      onHelp: showHelp)
             .navigationTitle(grouped ? (model.selectedHome?.name ?? "家庭") : "设备")
@@ -288,6 +293,14 @@ private struct HomeOverview: View {
                         Button("连接服务", action: onStart).buttonStyle(.borderedProminent).frame(minHeight: 44)
                     }
                 } else {
+                if model.managing { ProgressView("正在保存家庭或设备设置") }
+                if model.managementResult == .uncertain {
+                    Label("上次操作结果尚未确认，请刷新核对，勿重复提交。", systemImage: "info.circle")
+                        .font(.subheadline).foregroundStyle(palette.warning)
+                } else if model.managementResult == .invalid || model.managementResult == .conflict {
+                    Label("上次管理操作未成功，请检查输入或关联数据。", systemImage: "exclamationmark.triangle")
+                        .font(.subheadline).foregroundStyle(palette.warning)
+                }
                 if model.refreshFailed {
                     Label("刷新失败，显示上次记录", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
                         .font(.subheadline).foregroundStyle(palette.warning)
@@ -309,7 +322,7 @@ private struct HomeOverview: View {
                         ContentUnavailableView {
                             Label("开始你的智能家庭", systemImage: "house")
                         } description: { Text("创建家庭后，可以按房间管理设备。") } actions: {
-                            Button("创建家庭", action: onCreate).buttonStyle(.borderedProminent).frame(minHeight: 44)
+                            Button("创建家庭", action: onCreate).buttonStyle(.borderedProminent).frame(minHeight: 44).disabled(model.managing || model.refreshing)
                                 
                         }
                     } else {
