@@ -98,10 +98,9 @@ static bool config_tls(device_tls_t *t,int endpoint)
     mbedtls_ssl_conf_min_version(&t->config,MBEDTLS_SSL_MAJOR_VERSION_3,MBEDTLS_SSL_MINOR_VERSION_3);
     mbedtls_ssl_conf_max_version(&t->config,MBEDTLS_SSL_MAJOR_VERSION_3,MBEDTLS_SSL_MINOR_VERSION_3);
     mbedtls_ssl_conf_read_timeout(&t->config,3000);
-#if defined(MBEDTLS_SSL_MAX_FRAGMENT_LENGTH)
-    /* Server limits emitted fragments; client also requests peer negotiation. */
-    if(!tls_result("fragment length",mbedtls_ssl_conf_max_frag_len(&t->config,MBEDTLS_SSL_MAX_FRAG_LEN_4096)))return false;
-#endif
+    /* The legacy SDK headers declare mbedtls_ssl_conf_max_frag_len(), but
+     * libmbedtls.a does not export it. Use the SDK's max_content_len setting
+     * only; do not claim that MFL negotiation is available. */
     return true;
 }
 static bool handshake(device_tls_t *t)
