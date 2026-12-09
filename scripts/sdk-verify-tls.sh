@@ -2,9 +2,12 @@
 set -euo pipefail
 build="${1:?build directory required}"
 [[ -f "$build/sdkconfig" && -f "$build/smart-soil.elf" ]]
-for option in CONFIG_MBEDTLS_DYNAMIC_BUFFER=y CONFIG_MBEDTLS_GCM_C=y CONFIG_MBEDTLS_ECDH_C=y CONFIG_MBEDTLS_ECDSA_C=y CONFIG_MBEDTLS_KEY_EXCHANGE_ECDHE_RSA=y CONFIG_MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA=y CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=16384 CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=2048; do
+for option in CONFIG_MBEDTLS_GCM_C=y CONFIG_MBEDTLS_ECDH_C=y CONFIG_MBEDTLS_ECDSA_C=y CONFIG_MBEDTLS_KEY_EXCHANGE_ECDHE_RSA=y CONFIG_MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA=y CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=16384 CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=2048; do
     grep -Fxq "$option" "$build/sdkconfig" || { echo "Missing TLS setting: $option" >&2; exit 1; }
 done
+if grep -Fxq CONFIG_MBEDTLS_DYNAMIC_BUFFER=y "$build/sdkconfig"; then
+    echo "Unsafe SDK dynamic TLS wrappers must be disabled" >&2; exit 1
+fi
 if grep -Fxq CONFIG_MBEDTLS_DYNAMIC_FREE_PEER_CERT=y "$build/sdkconfig"; then
     echo "Peer certificate must be retained for pin validation" >&2; exit 1
 fi
@@ -19,7 +22,7 @@ if [[ -f include/device_secrets.h ]]; then
     # PK verification in mbedTLS 2.16.5 uses read_signature (or its restartable
     # entry point), which invokes the internal ecdsa_verify_restartable helper.
     # The standalone public mbedtls_ecdsa_verify API may be garbage-collected.
-    for symbol in mbedtls_ecdh_compute_shared mbedtls_gcm_crypt_and_tag mbedtls_ssl_conf_ciphersuites __wrap_mbedtls_ssl_setup; do
+    for symbol in mbedtls_ecdh_compute_shared mbedtls_gcm_crypt_and_tag mbedtls_ssl_conf_ciphersuites mbedtls_ssl_setup mbedtls_ssl_read mbedtls_ssl_write; do
         grep -Eq "[[:space:]]$symbol$" "$symbols" || { echo "Missing linked TLS function: $symbol" >&2; exit 1; }
     done
     for operation in read write; do
@@ -29,7 +32,18 @@ if [[ -f include/device_secrets.h ]]; then
         fi
     done
 fi
-if grep -Eq '[[:space:]]max_content_len$' "$symbols"; then
+if grep -Eq '[[:space:]]__wrap_mbedtls_ssl_(setup|read|write|send_alert_message) "$symbols"; then
+    echo "Unexpected legacy max_content_len symbol" >&2; exit 1
+fi
+echo "SDK v3.4 TLS configuration and linked symbols verified"
+ "$symbols"; then
+    echo "Unexpected unsafe dynamic TLS wrapper linked" >&2; exit 1
+fi
+if grep -Eq '[[:space:]]max_content_len "$symbols"; then
+    echo "Unexpected legacy max_content_len symbol" >&2; exit 1
+fi
+echo "SDK v3.4 TLS configuration and linked symbols verified"
+ "$symbols"; then
     echo "Unexpected legacy max_content_len symbol" >&2; exit 1
 fi
 echo "SDK v3.4 TLS configuration and linked symbols verified"

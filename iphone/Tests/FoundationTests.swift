@@ -79,6 +79,13 @@ final class FoundationTests: XCTestCase {
         let state = try await remote.reading(deviceID: "mock-soil")
         XCTAssertEqual(state.state.pumpEnabled, false)
     }
+    func testFreshCloudReadingDoesNotUseLAN() async throws {
+        let mock = MockRepository()
+        let hybrid = HybridRepository(remote: mock, local: UncertainProvider(mock: mock))
+        let reading = try await hybrid.reading(deviceID: "mock-soil")
+        // The LAN provider would also return an online state, with route .local.
+        XCTAssertEqual(reading.route, .mock)
+    }
     func testMissingLANFallsBackBeforeDispatch() async throws {
         let mock = MockRepository()
         let hybrid = HybridRepository(remote: mock, local: MissingProvider())

@@ -11,13 +11,13 @@
 #include <stdio.h>
 #include <string.h>
 
-/* SDK v3.4 compiles mbedTLS sources with dynamic asymmetric TLS records.
+/* SDK v3.4 compiles mbedTLS sources with connection-lifetime asymmetric TLS buffers.
  * Keep full 16 KiB input; write at most configured 2 KiB output. */
 #if !defined(MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED) || !defined(MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED) || !defined(MBEDTLS_GCM_C)
 #error "ESP8266 SDK v3.4 TLS requires ECDHE-RSA, ECDHE-ECDSA and AES-GCM in the actual SDK build"
 #endif
-#if !defined(CONFIG_MBEDTLS_DYNAMIC_BUFFER) || defined(CONFIG_MBEDTLS_DYNAMIC_FREE_PEER_CERT)
-#error "Dynamic TLS buffers required; peer certificate must survive for leaf pin verification"
+#if defined(CONFIG_MBEDTLS_DYNAMIC_BUFFER) || defined(CONFIG_MBEDTLS_DYNAMIC_FREE_PEER_CERT)
+#error "SDK v3.4 dynamic TLS wrappers are unsafe on internal alert writes; keep buffers and peer certificate"
 #endif
 #if CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN != 16384 || CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN != 2048
 #error "Unexpected TLS record buffer configuration"
@@ -153,6 +153,7 @@ bool device_tls_cloud(device_tls_t *t)
     if(!pinned(mbedtls_ssl_get_peer_cert(&t->ssl))){
         printf("TLS cloud leaf pin mismatch\r\n");return false;
     }
+    printf("TLS cloud handshake and pin OK: cipher=%s, free_heap=%u\r\n",mbedtls_ssl_get_ciphersuite(&t->ssl),(unsigned)esp_get_free_heap_size());
     return true;
 }
 bool device_tls_local(device_tls_t *t,mbedtls_net_context *accepted)

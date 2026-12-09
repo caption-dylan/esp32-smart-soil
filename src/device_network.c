@@ -116,6 +116,7 @@ static bool open_cloud(const device_binding_t *b)
     device_tls_timeout(cloud,200);
     if(!device_send_hello(cloud,b->device_id)){retry_cloud(true);return false;}
     cloud_open=true;cloud_wait=1000;
+    printf("Cloud WSS connected: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());
     heartbeat_at=report_at=device_now_ms();
     soil_control_t s;device_runtime_snapshot(&s);last_running=s.running;last_healthy=s.healthy;last_config=s.config.version;
     return true;
@@ -123,9 +124,10 @@ static bool open_cloud(const device_binding_t *b)
 static bool cloud_step(const device_binding_t *b,char *rx)
 {
     int n=device_ws_read(cloud,rx,HTTP_LIMIT+1);bool reboot=false;
-    if(n<0||(n>0&&!device_cloud_message(cloud,b->device_id,rx,&reboot)))return false;
+    if(n<0){printf("Cloud WSS read failed: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());return false;}
+    if(n>0&&!device_cloud_message(cloud,b->device_id,rx,&reboot)){printf("Cloud WSS message rejected\r\n");return false;}
     if(reboot){device_runtime_stop();delay_ms(100);esp_restart();return false;}
-    if(!device_clock_fresh()&&elapsed(heartbeat_at,12000U))return false;
+    if(!device_clock_fresh()&&elapsed(heartbeat_at,12000U)){printf("Cloud heartbeat acknowledgement expired\r\n");return false;}
     if(elapsed(heartbeat_at,15000U)){
         heartbeat_at=device_now_ms();if(!device_send_message(cloud,"HEARTBEAT",b->device_id,cJSON_CreateObject()))return false;
     }
@@ -142,7 +144,7 @@ static bool serve_local(device_binding_t *binding,bool *reconfigure)
     mbedtls_net_context accepted;mbedtls_net_init(&accepted);size_t peer_len=0;
     if(mbedtls_net_accept(&listener,&accepted,NULL,0,&peer_len)!=0){mbedtls_net_free(&accepted);return false;}
     /* Only one TLS context at a time on this memory-limited MCU. */
-    if(cloud_open)retry_cloud(false);
+    if(cloud_open){printf("Cloud WSS paused for local HTTPS\r\n");retry_cloud(false);}
     int rc=mbedtls_net_set_block(&accepted);
     if(rc!=0){printf("Local TCP blocking mode failed: rc=%d\r\n",rc);mbedtls_net_free(&accepted);return true;}
     device_tls_t *tls=calloc(1,sizeof *tls);
@@ -184,7 +186,7 @@ static void network_task(void *arg)
         device_sta_status_t st=device_wifi_status();
         bool online=st==DEVICE_STA_GOT_IP;
         if(!online){
-            if(cloud_open)retry_cloud(true);
+            if(cloud_open){printf("Cloud WSS disconnected: station not ready\r\n");retry_cloud(true);}
             device_mdns_stop();
             if(!ap_mode)listener_close();
             if(b->ssid[0]&&elapsed(sta_attempt,st==DEVICE_STA_CONNECTING?30000U:10000U))configure_station(b);

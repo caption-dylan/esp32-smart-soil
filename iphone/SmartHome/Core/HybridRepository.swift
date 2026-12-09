@@ -43,6 +43,19 @@ public actor HybridRepository: HomeRepository, ManagementRepository {
     public func createHome(name: String) async throws -> Home { try await remote.createHome(name: name) }
     public func createRoom(homeID: String, name: String) async throws -> Room { try await remote.createRoom(homeID: homeID, name: name) }
     public func reading(deviceID: String) async throws -> DeviceReading {
+        // Routine polling must not repeatedly tear down the MCU's single cloud TLS connection.
+        // Prefer a fresh cloud reading; LAN remains available when the cloud is offline or stale.
+        var remoteReading: DeviceReading?
+        var remoteError: Error?
+        do {
+            let result = try await remote.reading(deviceID: deviceID)
+            if result.isLive {
+                cached[deviceID] = result
+                return result
+            }
+            remoteReading = result
+        } catch is CancellationError { throw CancellationError() }
+        catch { try Task.checkCancellation(); remoteError = error }
         do {
             guard await localAllowed() else { throw SmartHomeError.noLocalCredential }
             let client = try await local.client(deviceID: deviceID)
@@ -53,16 +66,14 @@ public actor HybridRepository: HomeRepository, ManagementRepository {
             return result
         } catch is CancellationError { throw CancellationError() }
         catch { try Task.checkCancellation() }
-        do {
-            let result = try await remote.reading(deviceID: deviceID)
-            cached[deviceID] = result
-            return result
-        } catch is CancellationError { throw CancellationError() }
-        catch {
-            try Task.checkCancellation()
-            guard let previous = cached[deviceID] else { throw error }
+        if let remoteReading {
+            cached[deviceID] = remoteReading
+            return remoteReading
+        }
+        if let previous = cached[deviceID] {
             return DeviceReading(state: previous.state, route: .cached, observedAt: previous.observedAt)
         }
+        throw remoteError ?? SmartHomeError.unavailable
     }
     public func config(deviceID: String) async throws -> DeviceConfig {
         // Remote desired state is authoritative for editing. LAN config is applied state.
