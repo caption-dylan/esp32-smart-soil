@@ -22,6 +22,7 @@ public actor LiveSetupService: SetupService {
     private var code: PairingCode?
     private var local: LocalProvisioningClient?
     private var journal: SetupJournal?
+    private var boundID: String?
 
     public init(remote: RemoteRepository, provider: KeychainLocalProvider,
                 store: any SecretStore, scope: String, hotspot: any SetupHotspot) {
@@ -138,8 +139,13 @@ public actor LiveSetupService: SetupService {
         let device = try await remote.renameDevice(deviceID: id, name: name, roomID: roomID)
         guard device.id == id, device.hardwareId == value.hardwareID, device.homeId == value.homeID else { throw SetupIssue.proof }
         try store.remove(account(value.hardwareID))
-        journal = nil; code = nil; local = nil
+        journal = nil; code = nil; local = nil; boundID = id
         return device
+    }
+    public func attachLAN(host: String) async throws {
+        guard let id = boundID, let origin = SetupInput.lanOrigin(host) else { throw SetupIssue.invalidCode }
+        do { try await provider.attachEndpoint(deviceID: id, origin: origin) }
+        catch { throw SetupIssue.pairing }
     }
     public func renew() async throws {
         var value = try active()
