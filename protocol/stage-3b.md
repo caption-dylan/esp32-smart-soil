@@ -21,9 +21,17 @@ the serial output at 74880 baud while attempting a connection. The firmware
 logs the failing TLS stage, numeric mbedTLS error and available heap (without
 credentials). The cloud receive buffer is allocated only after cloud WSS
 connects and is freed before local TLS. TLS 1.2 and certificate checks are
-unchanged; the SDK record buffer maximum is not reduced without compatibility
-testing. An allocation failure or other reported error must be diagnosed on
-the actual board before assuming a fix.
+unchanged. The actual board reported -0x7f00 at ssl_setup with 18,856 bytes
+free. The legacy SDK's own OpenSSL adapter in ESP8266_RTOS_SDK v1.5.0
+(third_party/openssl/mbedtls_ssl.c) uses the max_content_len global and accepts
+2048..8192 bytes. Set it to 4096 for both local and cloud TLS; configure MFL
+where available and split application writes to at most 4096 bytes. This
+reduces nominal RX/TX content allocation by 24 KiB relative to 16384.
+The actual SDK package, peer TLS fragment support (especially iOS and Caddy),
+RSA handshake memory, HTTP requests and WSS operation must still be verified
+on the board. Peers that send oversized records may fail to connect; never
+disable certificate checks to work around this. This is a compatibility
+trade-off, not full 16 KiB TLS record support.
 
 ## Provisioning (AP HTTPS)
 

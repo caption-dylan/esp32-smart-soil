@@ -9,8 +9,12 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Legacy Espressif libmbedtls references this from ssl_tls.o. Match its\n * documented TLS maximum; reducing this requires rebuilding/verifying the SDK. */
-unsigned int max_content_len = 16384U;
+/* Legacy SDK's own OpenSSL adapter (v1.5.0, third_party/openssl/mbedtls_ssl.c)
+ * uses this global to set a 2048..8192 byte fragment size. A 16 KiB RX + TX
+ * pair cannot fit in this board's measured 18 KiB free heap before setup.
+ * Only the network task uses TLS, and the limit never changes at runtime. */
+#define DEVICE_TLS_FRAGMENT_BYTES 4096U
+unsigned int max_content_len = DEVICE_TLS_FRAGMENT_BYTES;
 
 bool device_random(unsigned char *buf, size_t n) { return os_get_random(buf,n)==0; }
 static int rng(void *ctx, unsigned char *buf, size_t n) { (void)ctx; return device_random(buf,n)?0:-1; }
@@ -94,6 +98,10 @@ static bool config_tls(device_tls_t *t,int endpoint)
     mbedtls_ssl_conf_min_version(&t->config,MBEDTLS_SSL_MAJOR_VERSION_3,MBEDTLS_SSL_MINOR_VERSION_3);
     mbedtls_ssl_conf_max_version(&t->config,MBEDTLS_SSL_MAJOR_VERSION_3,MBEDTLS_SSL_MINOR_VERSION_3);
     mbedtls_ssl_conf_read_timeout(&t->config,3000);
+#if defined(MBEDTLS_SSL_MAX_FRAGMENT_LENGTH)
+    /* Server limits emitted fragments; client also requests peer negotiation. */
+    if(!tls_result("fragment length",mbedtls_ssl_conf_max_frag_len(&t->config,MBEDTLS_SSL_MAX_FRAG_LEN_4096)))return false;
+#endif
     return true;
 }
 static bool handshake(device_tls_t *t)
@@ -144,7 +152,7 @@ bool device_tls_local(device_tls_t *t,mbedtls_net_context *accepted)
        !tls_result("local key parse",mbedtls_pk_parse_key(&t->key,(const unsigned char*)DEVICE_LOCAL_KEY,strlen(DEVICE_LOCAL_KEY)+1,NULL,0))||
        !tls_result("local own certificate",mbedtls_ssl_conf_own_cert(&t->config,&t->certificate,&t->key)))return false;
     mbedtls_ssl_conf_authmode(&t->config,MBEDTLS_SSL_VERIFY_NONE);
-    printf("TLS local before setup: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());
+    printf("TLS local before setup: free_heap=%u, fragment=%u\r\n",(unsigned)system_get_free_heap_size(),max_content_len);
     if(!tls_result("local setup",mbedtls_ssl_setup(&t->ssl,&t->config)))return false;
     printf("TLS local before handshake: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());
     if(!handshake(t))return false;
@@ -157,7 +165,8 @@ bool device_tls_write(device_tls_t *t,const void *buf,size_t len)
 {
     const unsigned char *p=buf;uint32_t start=device_now_ms();
     while(len){
-        int n=mbedtls_ssl_write(&t->ssl,p,len);
+        size_t chunk=len>DEVICE_TLS_FRAGMENT_BYTES?DEVICE_TLS_FRAGMENT_BYTES:len;
+        int n=mbedtls_ssl_write(&t->ssl,p,chunk);
         if(n==MBEDTLS_ERR_SSL_WANT_READ||n==MBEDTLS_ERR_SSL_WANT_WRITE){
             if((uint32_t)(device_now_ms()-start)>5000U)return false;
             continue;
