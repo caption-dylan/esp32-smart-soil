@@ -16,6 +16,11 @@ enum StudioSection: String, CaseIterable, Identifiable {
 struct HomeStudioRoot: View {
     let model: HomeStudioModel
     let setupFactory: @MainActor () -> any SetupService
+    let localAccess: LocalAccessGate
+    @State private var permissionModel: LANPermissionModel?
+    @State private var showingHelp = false
+    @State private var liveStarted = false
+    @AppStorage("welcomeGuideDismissed.v1") private var welcomeDismissed = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -42,7 +47,7 @@ struct HomeStudioRoot: View {
         }
         .tint(palette.accent)
         .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
+            guard scenePhase == .active, model.isDemo || liveStarted else { return }
             await model.load()
             // Demo refreshes only while visible. Live WSS reconciliation is a later stage.
             guard model.isDemo else { return }
@@ -50,6 +55,13 @@ struct HomeStudioRoot: View {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 if Task.isCancelled { return }
                 await model.load()
+            }
+        }
+        .sheet(isPresented: $showingHelp) {
+            if let permissionModel {
+                WelcomePermissionView(model: permissionModel, isDemo: model.isDemo) {
+                    if model.isDemo || liveStarted { Task { await model.load() } }
+                }.presentationDetents([.large])
             }
         }
         .onChange(of: model.selectedHomeID) { _, _ in selectedID = nil; phonePath = []; devicePath = [] }
@@ -158,7 +170,12 @@ struct HomeStudioRoot: View {
                          if model.card(id)?.canStop == true { Task { await model.water(deviceID: id, enabled: false) } }
                          else { pendingWater = id }
                      }, onAdd: { showingAdd = true },
-                     onCreate: { newHomeName = ""; showingCreateHome = true })
+                     onCreate: { newHomeName = ""; showingCreateHome = true },
+                     started: model.isDemo || liveStarted,
+                     showWelcome: grouped && !welcomeDismissed,
+                     onStart: { liveStarted = true; Task { await model.load() } },
+                     onDismissWelcome: { welcomeDismissed = true },
+                     onHelp: showHelp)
             .navigationTitle(grouped ? (model.selectedHome?.name ?? "家庭") : "设备")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
@@ -179,12 +196,22 @@ struct HomeStudioRoot: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: showHelp) {
+                        Label("使用帮助", systemImage: "questionmark.circle").labelStyle(.iconOnly)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }.accessibilityLabel("使用帮助")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { showingAdd = true } label: {
                         Label("添加设备", systemImage: "plus").labelStyle(.iconOnly)
                             .frame(minWidth: 44, minHeight: 44)
-                    }.accessibilityLabel("添加设备")
+                    }.accessibilityLabel("添加设备").disabled(!model.isDemo && !liveStarted)
                 }
             }
+    }
+    private func showHelp() {
+        if permissionModel == nil { permissionModel = LANPermissionModel(probe: BonjourPermissionProbe(), gate: localAccess) }
+        showingHelp = true
     }
     private func previewDetail(_ id: String) -> some View {
         DeviceStudioView(model: model, deviceID: id, palette: palette).id(id)
@@ -206,6 +233,11 @@ private struct HomeOverview: View {
     let onWater: (String) -> Void
     let onAdd: () -> Void
     let onCreate: () -> Void
+    let started: Bool
+    let showWelcome: Bool
+    let onStart: () -> Void
+    let onDismissWelcome: () -> Void
+    let onHelp: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -221,6 +253,18 @@ private struct HomeOverview: View {
                         .font(.caption.weight(.medium)).foregroundStyle(palette.secondary)
                         .accessibilityIdentifier("demoMode")
                 }
+                if showWelcome {
+                    WelcomeGuideCard(palette: palette, isDemo: model.isDemo, onDismiss: onDismissWelcome, onHelp: onHelp)
+                }
+                if !started {
+                    ContentUnavailableView {
+                        Label("连接你的家庭", systemImage: "house")
+                    } description: {
+                        Text("已配置开发服务。选择连接后才访问服务；如果服务位于局域网，系统可能请求局域网访问权限。")
+                    } actions: {
+                        Button("连接服务", action: onStart).buttonStyle(.borderedProminent).frame(minHeight: 44)
+                    }
+                } else {
                 if model.refreshFailed {
                     Label("刷新失败，显示上次记录", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
                         .font(.subheadline).foregroundStyle(palette.warning)
@@ -268,13 +312,14 @@ private struct HomeOverview: View {
                         }
                     }
                 }
+                }
             }
             .padding(16)
             .frame(maxWidth: 980, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(palette.background)
-        .refreshable { await model.load() }
+        .refreshable { if started { await model.load() } }
     }
     private var summary: some View {
         VStack(alignment: .leading, spacing: 12) {
