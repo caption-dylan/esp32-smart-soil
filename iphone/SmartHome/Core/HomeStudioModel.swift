@@ -133,6 +133,14 @@ public final class HomeStudioModel {
         }
         return true
     }
+    // Local clock-only invalidation; no network traffic or command is generated.
+    public func expireReadings(now: Date = Date()) {
+        for index in cards.indices {
+            guard let reading = cards[index].reading, reading.route != .cached,
+                  reading.state.online, !(0..<45).contains(now.timeIntervalSince(reading.observedAt)) else { continue }
+            cards[index].reading = DeviceReading(state: reading.state, route: .cached, observedAt: reading.observedAt)
+        }
+    }
     public func load() async {
         guard !refreshing, !managing else { return }
         refreshing = true
@@ -183,11 +191,18 @@ public final class HomeStudioModel {
     }
     public func createHome(name: String) async {
         guard !refreshing, !managing, actionIDs.isEmpty, SetupInput.validName(name) else { return }
+        managing = true; managementResult = nil
+        var createdID: String?
         do {
-            let home = try await repository.createHome(name: name)
-            await load()
-            selectHome(home.id)
-        } catch { refreshFailed = true }
+            let home = try await repository.createHome(name: name.trimmingCharacters(in: .whitespacesAndNewlines))
+            createdID = home.id
+            managementResult = .saved
+        } catch SmartHomeError.rejected(let status, _) where (400..<500).contains(status) {
+            managementResult = status == 409 ? .conflict : .invalid
+        } catch { managementResult = .uncertain }
+        managing = false
+        await load()
+        if let createdID { selectHome(createdID) }
     }
     public func water(deviceID: String, enabled: Bool, duration: Int = 5) async {
         guard !refreshing, let card = card(deviceID),
