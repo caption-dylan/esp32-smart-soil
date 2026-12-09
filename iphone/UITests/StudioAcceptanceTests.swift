@@ -71,6 +71,24 @@ final class StudioAcceptanceTests: XCTestCase {
         tap(app.buttons["取消"].firstMatch, scroll: false)
         assertText("设备详情")
     }
+    func testAutomationNavigationAndFavorites() throws {
+        let automation = app.tabBars.buttons["自动化"].firstMatch
+        if automation.exists { tap(automation, scroll: false) }
+        else { tap(app.descendants(matching: .any).matching(identifier: "studioSection.automation").firstMatch, scroll: false) }
+        assertText("设备自动化")
+        tap(app.buttons["automation.device.mock-soil"].firstMatch)
+        assertText("设备详情")
+        let favorite = app.buttons["detail.favorite"].firstMatch
+        XCTAssertTrue(favorite.waitForExistence(timeout: 10))
+        if favorite.label == "取消常用设备" { tap(favorite, scroll: false) }
+        tap(favorite, scroll: false)
+        let home = app.tabBars.buttons["家庭"].firstMatch
+        if home.exists { tap(home, scroll: false) }
+        else { tap(app.descendants(matching: .any).matching(identifier: "studioSection.home").firstMatch, scroll: false) }
+        XCTAssertTrue(app.buttons["favoriteCard.mock-soil"].firstMatch.waitForExistence(timeout: 10))
+        tap(app.buttons["favoriteCard.mock-soil"].firstMatch)
+        tap(app.buttons["detail.favorite"].firstMatch, scroll: false)
+    }
     func testPermissionHelp() throws {
         tap(app.buttons["使用帮助"].firstMatch, scroll: false)
         assertText("按需访问")

@@ -3,13 +3,13 @@ import UIKit
 import SmartHomeCore
 
 enum StudioSection: String, CaseIterable, Identifiable {
-    case home, devices, settings
+    case home, automation, settings
     var id: Self { self }
     var title: String {
-        switch self { case .home: return "家庭"; case .devices: return "设备"; case .settings: return "设置" }
+        switch self { case .home: return "家庭"; case .automation: return "自动化"; case .settings: return "设置" }
     }
     var symbol: String {
-        switch self { case .home: return "house"; case .devices: return "square.grid.2x2"; case .settings: return "gearshape" }
+        switch self { case .home: return "house"; case .automation: return "bolt"; case .settings: return "gearshape" }
     }
 }
 
@@ -35,7 +35,8 @@ struct HomeStudioRoot: View {
     @State private var section: StudioSection = .home
     @State private var selectedID: String?
     @State private var phonePath: [String] = []
-    @State private var devicePath: [String] = []
+    @State private var automationPath: [String] = []
+    @AppStorage("favoriteDeviceIDs.v1") private var favoritesStorage = Data()
     @State private var showingAdd = false
     @State private var refreshAfterSetup = false
     @State private var pendingWater: WaterConfirmation?
@@ -93,15 +94,15 @@ struct HomeStudioRoot: View {
         .onChange(of: regular) { _, wide in
             if wide {
                 if section == .home { selectedID = phonePath.last }
-                if section == .devices { selectedID = devicePath.last }
+                if section == .automation { selectedID = automationPath.last }
                 if section == .settings, let category = settingsPath.last { settingsCategory = category }
             } else {
                 if section == .home { phonePath = selectedCard.map { [$0.id] } ?? [] }
-                if section == .devices { devicePath = selectedCard.map { [$0.id] } ?? [] }
+                if section == .automation { automationPath = selectedCard.map { [$0.id] } ?? [] }
                 if section == .settings { settingsPath = [settingsCategory] }
             }
         }
-        .onChange(of: model.selectedHomeID) { _, _ in selectedID = nil; phonePath = []; devicePath = []; pendingWater = nil }
+        .onChange(of: model.selectedHomeID) { _, _ in selectedID = nil; phonePath = []; automationPath = []; pendingWater = nil }
         .sheet(isPresented: $showingAdd, onDismiss: {
             guard refreshAfterSetup else { return }
             refreshAfterSetup = false
@@ -143,19 +144,19 @@ struct HomeStudioRoot: View {
     private var phone: some View {
         TabView(selection: $section) {
             NavigationStack(path: $phonePath) {
-                overview(grouped: true)
+                overview
                     .navigationDestination(for: String.self) { id in
                         previewDetail(id)
                     }
             }
             .tabItem { Label(StudioSection.home.title, systemImage: StudioSection.home.symbol) }
             .tag(StudioSection.home)
-            NavigationStack(path: $devicePath) {
-                overview(grouped: false)
+            NavigationStack(path: $automationPath) {
+                automationOverview
                     .navigationDestination(for: String.self) { id in previewDetail(id) }
             }
-            .tabItem { Label(StudioSection.devices.title, systemImage: StudioSection.devices.symbol) }
-            .tag(StudioSection.devices)
+            .tabItem { Label(StudioSection.automation.title, systemImage: StudioSection.automation.symbol) }
+            .tag(StudioSection.automation)
             NavigationStack(path: $settingsPath) {
                 SettingsMenu(selected: nil, onSelect: { settingsPath.append($0) })
                     .navigationDestination(for: SettingsCategory.self) { category in settingsDetail(category) }
@@ -192,24 +193,40 @@ struct HomeStudioRoot: View {
             .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 300)
         } content: {
             if section == .settings { SettingsMenu(selected: settingsCategory, onSelect: { settingsCategory = $0 }) }
-            else { overview(grouped: section == .home) }
+            else if section == .automation { automationOverview }
+            else { overview }
         } detail: {
             if section == .settings { settingsDetail(settingsCategory).id(settingsCategory) }
             else if let card = selectedCard { previewDetail(card.id) }
             else {
-                ContentUnavailableView("选择设备", systemImage: "square.grid.2x2", description: Text("从家庭或设备列表选择一个设备查看概览。"))
+                ContentUnavailableView("选择设备", systemImage: "square.grid.2x2", description: Text("选择设备查看详情或调整养护设置。"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(palette.background)
             }
         }
         .navigationSplitViewStyle(.balanced)
     }
-    private func overview(grouped: Bool) -> some View {
-        HomeOverview(model: model, palette: palette, grouped: grouped, selectedID: regular ? selectedID : nil,
+    private var favoriteIDs: Set<String> {
+        Set((try? JSONDecoder().decode([String].self, from: favoritesStorage)) ?? [])
+    }
+    private func toggleFavorite(_ id: String) {
+        var ids = favoriteIDs
+        if !ids.insert(id).inserted { ids.remove(id) }
+        if let data = try? JSONEncoder().encode(ids.sorted()) { favoritesStorage = data }
+    }
+    private var automationOverview: some View {
+        AutomationOverview(model: model, palette: palette) { id in
+            if regular { selectedID = id }
+            else { automationPath.append(id) }
+        }
+        .navigationTitle("自动化")
+        .navigationBarTitleDisplayMode(.large)
+    }
+    private var overview: some View {
+        HomeOverview(model: model, palette: palette, favoriteIDs: favoriteIDs, selectedID: regular ? selectedID : nil,
                      onOpen: { id in
                          if regular { selectedID = id }
-                         else if grouped { phonePath.append(id) }
-                         else { devicePath.append(id) }
+                         else { phonePath.append(id) }
                      }, onWater: { id in
                          if model.card(id)?.canStop == true { Task { await model.water(deviceID: id, enabled: false) } }
                          else if model.startAllowed(id), let card = model.card(id), let config = card.appliedConfig {
@@ -223,10 +240,10 @@ struct HomeStudioRoot: View {
                          settingsCategory = .connection
                          settingsPath = [.connection]
                      },
-                     showWelcome: grouped && !welcomeDismissed,
+                     showWelcome: !welcomeDismissed,
                      onDismissWelcome: { welcomeDismissed = true },
                      onHelp: showHelp)
-            .navigationTitle(grouped ? (model.selectedHome?.name ?? "家庭") : "设备")
+            .navigationTitle(model.selectedHome?.name ?? "家庭")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -267,7 +284,7 @@ struct HomeStudioRoot: View {
         helpPresentation = HelpPresentation(model: permission)
     }
     private func previewDetail(_ id: String) -> some View {
-        DeviceStudioView(model: model, deviceID: id, palette: palette).id(id)
+        DeviceStudioView(model: model, deviceID: id, palette: palette, isFavorite: favoriteIDs.contains(id), onFavorite: { toggleFavorite(id) }).id(id)
     }
     private func settingsDetail(_ category: SettingsCategory) -> some View {
         SettingsDetail(category: category, model: model, diagnostics: diagnostics, activeOrigin: activeOrigin,
@@ -278,7 +295,7 @@ struct HomeStudioRoot: View {
 private struct HomeOverview: View {
     let model: HomeStudioModel
     let palette: HomePalette
-    let grouped: Bool
+    let favoriteIDs: Set<String>
     let selectedID: String?
     let onOpen: (String) -> Void
     let onWater: (String) -> Void
@@ -293,7 +310,7 @@ private struct HomeOverview: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var category: AccessoryCategory?
     private var categories: [AccessoryCategory] { AccessoryCategory.allCases.filter { kind in model.visibleCards.contains { $0.device.category == kind } } }
-    private var filteredCards: [HomeDeviceCard] { model.visibleCards.filter { category == nil || $0.device.category == category } }
+    private var favoriteCards: [HomeDeviceCard] { model.visibleCards.filter { favoriteIDs.contains($0.id) && (category == nil || $0.device.category == category) } }
 
     private var columns: [GridItem] {
         if dynamicType.isAccessibilitySize || sizeClass == .compact { return [GridItem(.flexible())] }
@@ -362,7 +379,15 @@ private struct HomeOverview: View {
                             } description: { Text("添加智能设备，将它分配到对应的房间。") } actions: {
                                 Button("添加设备", action: onAdd).buttonStyle(.borderedProminent).frame(minHeight: 44)
                             }
-                        } else if grouped {
+                        } else {
+                            if !favoriteCards.isEmpty {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Label("常用设备", systemImage: "star.fill")
+                                        .font(.title2.weight(.semibold)).foregroundStyle(palette.primary)
+                                        .accessibilityAddTraits(.isHeader)
+                                    grid(favoriteCards, favorite: true)
+                                }
+                            }
                             ForEach(model.groups.filter { group in group.cards.contains { category == nil || $0.device.category == category } }) { group in
                                 VStack(alignment: .leading, spacing: 12) {
                                     Text(group.room?.name ?? "未分配房间")
@@ -371,10 +396,6 @@ private struct HomeOverview: View {
                                     grid(group.cards.filter { category == nil || $0.device.category == category })
                                 }
                             }
-                        } else {
-                            Text("全部设备").font(.title2.weight(.semibold)).foregroundStyle(palette.primary)
-                                .accessibilityAddTraits(.isHeader)
-                            grid(filteredCards)
                         }
                     }
                 }
@@ -435,14 +456,17 @@ private struct HomeOverview: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityValue(count.formatted())
     }
-    private func grid(_ cards: [HomeDeviceCard]) -> some View {
+    private func grid(_ cards: [HomeDeviceCard], favorite: Bool = false) -> some View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
             ForEach(cards) { card in
                 HomeDeviceCardView(card: card, palette: palette, feedback: model.feedback[card.id],
                                    busy: model.isBusy(card.id), startAllowed: model.startAllowed(card.id),
                                    wateringBlockedReason: model.wateringStartBlockedReason(card.id),
                                    refreshing: model.refreshing, selected: selectedID == card.id,
-                                   open: { onOpen(card.id) }, water: { onWater(card.id) })
+                                   open: { onOpen(card.id) }, water: { onWater(card.id) },
+                                   onPower: { capability, value in Task { await model.setProperty(deviceID: card.id, capability: capability, value: value) } },
+                                   powerAllowed: { capability, value in model.canSetProperty(deviceID: card.id, capability: capability, value: value) },
+                                   favorite: favorite)
             }
         }
     }

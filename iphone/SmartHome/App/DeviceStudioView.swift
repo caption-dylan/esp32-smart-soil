@@ -6,6 +6,8 @@ struct DeviceStudioView: View {
     let model: HomeStudioModel
     let deviceID: String
     let palette: HomePalette
+    var isFavorite = false
+    var onFavorite: (() -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.horizontalSizeClass) private var sizeClass
     @ScaledMetric(relativeTo: .body) private var chartHeight = 175.0
@@ -57,6 +59,17 @@ struct DeviceStudioView: View {
         .transaction { $0.animation = nil }
         .navigationTitle("设备详情")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let onFavorite {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: onFavorite) {
+                        Image(systemName: isFavorite ? "star.fill" : "star")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }.accessibilityLabel(isFavorite ? "取消常用设备" : "设为常用设备")
+                        .accessibilityIdentifier("detail.favorite")
+                }
+            }
+        }
         .refreshable {
             await refreshDeviceStatus()
             historyRetry += 1

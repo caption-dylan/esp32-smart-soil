@@ -12,6 +12,9 @@ struct HomeDeviceCardView: View {
     let selected: Bool
     let open: () -> Void
     let water: () -> Void
+    let onPower: (Capability, JSONValue) -> Void
+    let powerAllowed: (Capability, JSONValue) -> Bool
+    let favorite: Bool
 
     private var status: (String, String, Color) {
         switch card.status {
@@ -79,11 +82,31 @@ struct HomeDeviceCardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(HomePressStyle())
-            .accessibilityIdentifier("deviceCard." + card.id)
+            .accessibilityIdentifier((favorite ? "favoriteCard." : "deviceCard.") + card.id)
             .accessibilityLabel(card.device.name)
             .accessibilityValue(card.accessibilitySummary)
             .accessibilityHint("打开设备详情")
             .accessibilityAddTraits(selected ? .isSelected : [])
+            if let power = card.device.readableProperties.first(where: { $0.key == "power" }),
+               let enabled = card.reading?.state.properties[power.key]?.bool,
+               card.device.canSet(power, value: .bool(!enabled)) {
+                Divider()
+                Button { onPower(power, .bool(!enabled)) } label: {
+                    HStack {
+                        Label(enabled ? "关闭" : "开启", systemImage: "power")
+                        Spacer()
+                        if busy || feedback == .accepted || feedback == .sending {
+                            ProgressView().controlSize(.small)
+                        }
+                    }.frame(minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!powerAllowed(power, .bool(!enabled)))
+                .accessibilityIdentifier((favorite ? "favoritePower." : "power.") + card.id)
+                if feedback == .uncertain || feedback == .rejected {
+                    Text(feedback == .uncertain ? "结果未确认，请刷新" : "操作失败").font(.caption).foregroundStyle(palette.warning)
+                }
+            }
             if card.device.isSoil && card.device.supports("pump", writable: true) {
                 Divider()
                 let stopping = card.canStop
@@ -98,7 +121,7 @@ struct HomeDeviceCardView: View {
                 .disabled(busy || refreshing || !(stopping || startAllowed))
                 .accessibilityLabel(stopping ? "停止 \(card.device.name) 浇水" : "为 \(card.device.name) 浇水")
                 .accessibilityHint(reason ?? (stopping ? "当前正在浇水" : ""))
-                .accessibilityIdentifier("water." + card.id)
+                .accessibilityIdentifier((favorite ? "favoriteWater." : "water.") + card.id)
             }
         }
         .padding(16)

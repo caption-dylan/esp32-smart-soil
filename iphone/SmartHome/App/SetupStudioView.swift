@@ -12,11 +12,11 @@ struct SetupStudioView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var qrText = ""
     @State private var password = ""
     @State private var scanner = false
     @State private var cameraMessage: String?
+    @State private var manualCode = false
     @State private var manualHotspot = false
     @State private var revealHotspotPassword = false
     @State private var hiddenNetwork = false
@@ -32,38 +32,37 @@ struct SetupStudioView: View {
         self.rooms = rooms.filter { $0.homeId == homeID }; self.onFinish = onFinish
     }
     private var palette: HomePalette { HomePalette(scheme: scheme, contrast: contrast) }
-    private var steps: [SetupStep] { [.identify, .connect, .network, .password, .registering, .finish] }
     private var stepNumber: Int { min(model.step.rawValue, 6) }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                Group {
-                    if dynamicType.isAccessibilitySize {
-                        VStack(alignment: .leading, spacing: 16) { progress; stageContent }
-                    } else {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .top, spacing: 20) {
-                                stepRail.frame(width: 178)
-                                stageContent.frame(minWidth: 320, maxWidth: 560, alignment: .leading)
-                            }
-                            VStack(alignment: .leading, spacing: 16) { progress; stageContent }
-                        }
+                stageContent
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 18)
+                    .frame(maxWidth: 540)
+                    .frame(maxWidth: .infinity)
+            }
+            .id(model.step)
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if model.step != .network {
+                    VStack(spacing: 0) {
+                        Divider()
+                        footer
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: 540)
+                            .frame(maxWidth: .infinity)
                     }
+                    .background(palette.surface)
                 }
-                .padding(20)
-                .frame(maxWidth: 820, alignment: .leading)
-                .frame(maxWidth: .infinity)
             }
             .background(palette.background)
             .tint(palette.accent)
             .navigationTitle("添加设备")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    DeferredRequestSpinner(busy: model.busy).frame(width: 24, height: 24)
-                        .accessibilityLabel(busyText)
-                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button(model.step == .complete ? "完成" : "关闭") {
                         if model.step == .complete { onFinish(); dismiss() }
@@ -108,6 +107,7 @@ struct SetupStudioView: View {
         }
         .onChange(of: model.step) { _, step in
             scanner = false; password = ""; revealHotspotPassword = false
+            manualHotspot = false; hiddenNetwork = false; manualSSID = ""
             // Also cover a swipe dismissal from the completed screen.
             // The parent coalesces completion notifications into one refresh on dismiss.
             if step == .complete { onFinish() }
@@ -115,32 +115,36 @@ struct SetupStudioView: View {
     }
     private var progress: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(model.step == .complete ? "设置完成" : "步骤 \(stepNumber) / 6")
-                .font(.subheadline.weight(.semibold)).foregroundStyle(palette.secondary)
+            HStack {
+                Text(model.step == .complete ? "已完成" : "第 \(stepNumber) 步，共 6 步")
+                    .font(.caption.weight(.semibold)).foregroundStyle(palette.secondary)
+                Spacer()
+                if model.busy {
+                    ProgressView().controlSize(.small).accessibilityLabel(busyText)
+                }
+            }
             ProgressView(value: Double(stepNumber), total: 6).tint(palette.accent)
                 .accessibilityLabel("设置步骤").accessibilityValue("\(stepNumber) / 6")
         }
     }
-    private var stepRail: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            progress
-            ForEach(steps, id: \.rawValue) { step in
-                Label(stepTitle(step), systemImage: model.step.rawValue > step.rawValue ? "checkmark.circle.fill" : model.step == step ? "circle.inset.filled" : "circle")
-                    .font(.subheadline.weight(model.step == step ? .semibold : .regular))
-                    .foregroundStyle(model.step == step ? palette.accent : palette.secondary)
-                    .accessibilityAddTraits(model.step == step ? .isSelected : [])
-            }
-        }
-    }
     private var stageContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if model.isDemo {
-                Label("演示模式 · 不连接真实设备", systemImage: "info.circle")
-                    .font(.caption).foregroundStyle(palette.secondary)
+        VStack(alignment: .leading, spacing: 20) {
+            progress
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: stepSymbol).font(.system(size: 32, weight: .medium))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 64, height: 64)
+                    .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
+                    .accessibilityHidden(true)
+                Text(stepTitle(model.step)).font(.largeTitle.bold()).foregroundStyle(palette.primary)
+                    .accessibilityIdentifier("setup.step")
+                    .accessibilityAddTraits(.isHeader)
+                Text(stepDescription).font(.subheadline).foregroundStyle(palette.secondary)
+                if model.isDemo {
+                    Label("演示模式 · 不连接真实设备", systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(palette.secondary)
+                }
             }
-            Text(stepTitle(model.step)).font(.largeTitle.bold()).foregroundStyle(palette.primary)
-                .accessibilityIdentifier("setup.step")
-                .accessibilityAddTraits(.isHeader)
             if let issue = model.issue {
                 Label(issueText(issue), systemImage: "exclamationmark.triangle")
                     .font(.subheadline).foregroundStyle(palette.warning)
@@ -167,166 +171,202 @@ struct SetupStudioView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     private var identify: some View {
-        panel {
-            Text("扫描设备配对二维码，或输入设备提供的完整配对 JSON。配对码包含敏感信息，请勿分享。")
-                .foregroundStyle(palette.secondary)
-            Text("摄像头仅用于读取二维码；拒绝权限后仍可手动输入配对码。").font(.caption).foregroundStyle(palette.secondary)
+        VStack(alignment: .leading, spacing: 14) {
             if scanner {
                 PairingQRScanner(onCode: { value in
                     scanner = false
                     Task { await model.identify(value) }
                 }, onUnavailable: {
-                    scanner = false; cameraMessage = "摄像头不可用，请手动输入配对码。"
+                    scanner = false; manualCode = true
+                    cameraMessage = "摄像头不可用，请手动输入配对码。"
                 })
-                .frame(minHeight: 200, idealHeight: 250)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                Button("停止扫描") { scanner = false }.frame(minHeight: 44)
+                .frame(minHeight: 220, idealHeight: 270)
+                .clipShape(RoundedRectangle(cornerRadius: 18))
             } else {
-                primary("扫描二维码", symbol: "qrcode.viewfinder") { requestCamera() }
-            }
-            if let cameraMessage {
-                Text(cameraMessage).font(.caption).foregroundStyle(palette.warning)
-                if camera.access == .denied {
-                    Button("打开 App 设置", action: openAppSettings).frame(minHeight: 44)
+                panel {
+                    HStack(spacing: 16) {
+                        Image(systemName: "qrcode").font(.system(size: 48))
+                            .foregroundStyle(palette.primary).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("找到设备配对码").font(.headline)
+                            Text("通常位于设备标签、包装或设备配置文件中。")
+                                .font(.subheadline).foregroundStyle(palette.secondary)
+                        }
+                    }
                 }
             }
-            Text("手动配对码").font(.subheadline).foregroundStyle(palette.primary)
-            SecureField("完整配对 JSON", text: $qrText)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder).frame(minHeight: 44)
-                .accessibilityLabel("手动配对码")
-            Button("验证配对码") {
-                let value = qrText; qrText = ""; scanner = false
-                Task { await model.identify(value) }
-            }.buttonStyle(.bordered).frame(minHeight: 44).disabled(qrText.isEmpty)
+            if let cameraMessage {
+                panel {
+                    Text(cameraMessage).font(.subheadline).foregroundStyle(palette.warning)
+                    if camera.access == .denied {
+                        Button("打开 App 设置", action: openAppSettings).frame(minHeight: 44)
+                    }
+                }
+            }
+            panel {
+                DisclosureGroup(isExpanded: $manualCode) {
+                    SecureField("完整配对 JSON", text: $qrText)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .textFieldStyle(.roundedBorder).frame(minHeight: 44)
+                        .accessibilityLabel("手动配对码")
+                    Button("验证配对码") {
+                        let value = qrText; qrText = ""; scanner = false
+                        Task { await model.identify(value) }
+                    }.buttonStyle(.bordered).frame(minHeight: 44).disabled(qrText.isEmpty)
+                } label: {
+                    Label("手动输入配对码", systemImage: "keyboard").font(.subheadline.weight(.medium))
+                }.accessibilityIdentifier("setup.manualCode")
+            }
             if model.isDemo {
                 Button("使用演示设备") { scanner = false; Task { await model.demoCode() } }
-                    .buttonStyle(.bordered).frame(minHeight: 44)
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
+            Text("配对码包含敏感信息，请勿分享。").font(.caption).foregroundStyle(palette.secondary)
         }
     }
     private var connect: some View {
-        panel {
-            Label(model.hotspotName, systemImage: "wifi").font(.headline).foregroundStyle(palette.primary)
-            Text("确保设备已通电且处于配网模式。热点开放时间有限。")
-                .foregroundStyle(palette.secondary)
-            if !model.isDemo {
-                Label("连接设备需要局域网访问。系统可能在验证设备时询问；可以拒绝并保留进度，稍后从系统设置恢复。", systemImage: "hand.raised")
+        VStack(alignment: .leading, spacing: 14) {
+            panel {
+                Label(model.hotspotName, systemImage: "wifi")
+                    .font(.headline).foregroundStyle(palette.primary)
+                    .textSelection(.enabled)
+                Text("确认设备已通电，并处于配网模式。")
                     .font(.subheadline).foregroundStyle(palette.secondary)
             }
-            primary("连接设备热点", symbol: "wifi") { Task { await model.connect() } }
-            Button("手动连接热点") { manualHotspot.toggle() }.frame(minHeight: 44)
-            if model.issue == .pairing && !model.isDemo { localRecovery }
-            if manualHotspot || model.issue == .hotspot || model.issue == .pairing {
-                Text("打开系统设置 → Wi-Fi，选择上述热点，连接后返回本页。若提示无互联网，请保持连接。")
-                    .font(.subheadline).foregroundStyle(palette.secondary)
-                Button(revealHotspotPassword ? "隐藏热点密码" : "显示热点密码") {
-                    revealHotspotPassword.toggle()
-                }.frame(minHeight: 44)
-                if revealHotspotPassword {
-                    Text(model.hotspotPassword).textSelection(.enabled).font(.body.monospaced()).foregroundStyle(palette.primary)
+            panel {
+                DisclosureGroup(isExpanded: $manualHotspot) {
+                    Text("在系统设置 → Wi-Fi 选择上述热点，连接后返回本页。若提示无互联网，请保持连接。")
+                        .font(.subheadline).foregroundStyle(palette.secondary)
+                    Button(revealHotspotPassword ? "隐藏热点密码" : "显示热点密码") {
+                        revealHotspotPassword.toggle()
+                    }.frame(minHeight: 44)
+                    if revealHotspotPassword {
+                        Text(model.hotspotPassword).textSelection(.enabled).font(.body.monospaced())
+                    }
+                    Button("已连接，验证设备") {
+                        revealHotspotPassword = false
+                        Task { await model.connect(manual: true) }
+                    }.buttonStyle(.bordered).frame(minHeight: 44)
+                } label: {
+                    Label("手动连接热点", systemImage: "gearshape").font(.subheadline.weight(.medium))
                 }
-                Button("已连接，验证设备") {
-                    revealHotspotPassword = false
-                    Task { await model.connect(manual: true) }
-                }.buttonStyle(.bordered).frame(minHeight: 44)
             }
+            if model.issue == .pairing && !model.isDemo { localRecovery }
+            if !model.isDemo {
+                Text("系统可能询问局域网权限。拒绝后仍可保留进度，稍后从系统设置恢复。")
+                    .font(.caption).foregroundStyle(palette.secondary)
+            }
+        }
+        .onChange(of: model.issue) { _, issue in
+            if issue == .hotspot || issue == .pairing { manualHotspot = true }
         }
     }
     private var network: some View {
-        panel {
-            Text("仅显示 ESP8266 扫描到的 2.4GHz 网络；手机不会扫描周围 Wi-Fi。")
-                .font(.subheadline).foregroundStyle(palette.secondary)
-            if model.networks.isEmpty {
-                Label("未发现可用网络", systemImage: "wifi.slash").foregroundStyle(palette.secondary)
+        VStack(alignment: .leading, spacing: 14) {
+            panel {
+                HStack {
+                    Text("可用网络").font(.headline)
+                    Spacer()
+                    Button {
+                        Task { await model.rescan() }
+                    } label: {
+                        Label("重新扫描", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }.accessibilityLabel("重新扫描")
+                }
+                if model.networks.isEmpty {
+                    Label(model.busy ? "正在扫描" : "未发现可用网络", systemImage: "wifi.slash")
+                        .font(.subheadline).foregroundStyle(palette.secondary)
+                }
+                ForEach(model.networks, id: \.ssid) { network in
+                    Button {
+                        model.select(network.ssid, secured: network.secured)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "wifi").foregroundStyle(palette.accent)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(network.ssid).font(.body.weight(.medium)).foregroundStyle(palette.primary)
+                                Text("\(network.rssi) dBm · \(network.secured ? "加密" : "开放")")
+                                    .font(.caption).foregroundStyle(palette.secondary)
+                            }
+                            Spacer(minLength: 4)
+                            if network.secured { Image(systemName: "lock").foregroundStyle(palette.secondary) }
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(palette.secondary)
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(HomePressStyle()).accessibilityIdentifier("setup.network." + network.ssid)
+                    if network.ssid != model.networks.last?.ssid { Divider() }
+                }
             }
-            ForEach(model.networks, id: \.ssid) { network in
-                Button {
-                    model.select(network.ssid, secured: network.secured)
+            panel {
+                DisclosureGroup(isExpanded: $hiddenNetwork) {
+                    TextField("Wi-Fi 名称", text: $manualSSID).textInputAutocapitalization(.never)
+                        .autocorrectionDisabled().textFieldStyle(.roundedBorder).frame(minHeight: 44)
+                    Toggle("网络需要密码", isOn: $manualSecured).frame(minHeight: 44)
+                    Button("使用此网络") {
+                        model.select(manualSSID, secured: manualSecured)
+                    }.buttonStyle(.bordered).frame(minHeight: 44)
+                        .disabled(!(1...32).contains(manualSSID.utf8.count))
                 } label: {
-                    HStack(alignment: .center) {
-                        Image(systemName: "wifi").foregroundStyle(palette.accent).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(network.ssid).font(.body.weight(.medium)).foregroundStyle(palette.primary)
-                            Text("\(network.rssi) dBm · 2.4GHz · \(network.secured ? "加密" : "开放")")
-                                .font(.caption).foregroundStyle(palette.secondary)
-                        }
-                        Spacer(minLength: 4)
-                        if network.secured { Image(systemName: "lock").foregroundStyle(palette.secondary).accessibilityHidden(true) }
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(palette.secondary).accessibilityHidden(true)
-                    }
-                    .frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(HomePressStyle()).accessibilityIdentifier("setup.network." + network.ssid)
-                Divider()
+                    Label("手动输入隐藏网络", systemImage: "keyboard").font(.subheadline.weight(.medium))
+                }
             }
-            Button("重新扫描") { Task { await model.rescan() } }.frame(minHeight: 44)
-            Button("手动输入隐藏网络") { hiddenNetwork.toggle() }.frame(minHeight: 44)
-            if hiddenNetwork {
-                Text("Wi-Fi 名称").font(.subheadline).foregroundStyle(palette.primary)
-                TextField("Wi-Fi 名称", text: $manualSSID).textInputAutocapitalization(.never)
-                    .autocorrectionDisabled().textFieldStyle(.roundedBorder).frame(minHeight: 44)
-                Toggle("网络需要密码", isOn: $manualSecured).frame(minHeight: 44)
-                primary("使用此网络", symbol: "arrow.right") {
-                    model.select(manualSSID, secured: manualSecured)
-                }.disabled(!(1...32).contains(manualSSID.utf8.count))
-            }
+            Text("仅列出设备扫描到的 2.4 GHz 网络。").font(.caption).foregroundStyle(palette.secondary)
         }
     }
     private var passwordStep: some View {
-        panel {
-            Label(model.ssid, systemImage: model.secured ? "lock" : "wifi").font(.headline)
-            if model.secured {
-                Text("Wi-Fi 密码").font(.subheadline).foregroundStyle(palette.primary)
-                SecureField("Wi-Fi 密码", text: $password)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .textFieldStyle(.roundedBorder).frame(minHeight: 44)
-                    .accessibilityLabel("家庭 Wi-Fi 密码")
-                Text("请输入 8–63 字节的 Wi-Fi 密码，或 64 位十六进制密钥。").font(.caption).foregroundStyle(palette.secondary)
-            } else {
-                Text("开放网络不需要密码。请确认这是可信的网络。").foregroundStyle(palette.warning)
+        VStack(alignment: .leading, spacing: 14) {
+            panel {
+                Label(model.ssid, systemImage: model.secured ? "lock" : "wifi")
+                    .font(.headline).foregroundStyle(palette.primary)
+                if model.secured {
+                    SecureField("Wi-Fi 密码", text: $password)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .textFieldStyle(.roundedBorder).frame(minHeight: 44)
+                        .accessibilityLabel("家庭 Wi-Fi 密码")
+                    Text("8–63 字节的密码，或 64 位十六进制密钥。").font(.caption).foregroundStyle(palette.secondary)
+                } else {
+                    Text("开放网络无需密码，请确认网络可信。").foregroundStyle(palette.warning)
+                }
             }
-            Text("密码仅经设备证书校验后的 HTTPS 发送至 ESP8266，不会上传远端服务。")
+            Button("返回选择网络") { password = ""; model.backToNetworks() }
+                .frame(minHeight: 44)
+            Text("密码仅通过设备证书校验后的 HTTPS 发送给设备，不会上传远端服务。")
                 .font(.caption).foregroundStyle(palette.secondary)
-            primary("连接 Wi-Fi", symbol: "arrow.right") {
-                let value = password; password = ""
-                Task { await model.sendWiFi(password: value) }
-            }.disabled(!SetupInput.validWiFi(ssid: model.ssid, password: password, secured: model.secured))
-            Button("返回选择网络") { password = ""; model.backToNetworks() }.frame(minHeight: 44)
         }
     }
     private var registering: some View {
-        panel {
-            Label("等待设备联网与远端注册", systemImage: "point.3.connected.trianglepath.dotted")
-                .font(.headline).foregroundStyle(palette.primary)
-            Text("热点断开可能表示设备已经连接家庭 Wi-Fi。不要再次发送密码；请先查询注册结果。")
-                .foregroundStyle(palette.secondary)
-            if !model.leftHotspot {
-                Button("查询设备配网状态") { Task { await model.queryLocal() } }.frame(minHeight: 44)
-                primary("返回家庭 Wi-Fi", symbol: "wifi") { Task { await model.returnToHomeWiFi() } }
-            } else {
-                Text("请在系统设置中确认手机已返回家庭 Wi-Fi 或可访问远端服务的网络。")
+        VStack(alignment: .leading, spacing: 14) {
+            panel {
+                Label(model.leftHotspot ? "等待远端注册" : "等待设备联网",
+                      systemImage: model.leftHotspot ? "cloud" : "wifi")
+                    .font(.headline).foregroundStyle(palette.primary)
+                Text(model.leftHotspot ? "确认手机已连接家庭 Wi-Fi 或可访问远端服务的网络。" : "热点断开可能表示设备已连接家庭 Wi-Fi，请勿重复发送密码。")
                     .font(.subheadline).foregroundStyle(palette.secondary)
-                primary("已返回，检查注册结果", symbol: "arrow.clockwise") { Task { await model.checkRegistration() } }
-                if model.issue == .expired {
+                if !model.leftHotspot {
+                    Button("查询设备配网状态") { Task { await model.queryLocal() } }.frame(minHeight: 44)
+                }
+                if model.leftHotspot && model.issue == .expired {
                     Button("续期配网会话") { Task { await model.renewClaim() } }.frame(minHeight: 44)
                 }
             }
-            DisclosureGroup("设备仍在配网模式？") {
-                Text("仅重新连接并读取设备状态，不会重新发送 Wi-Fi 密码。")
-                    .font(.caption).foregroundStyle(palette.secondary)
-                Button("重新连接热点并查询") { Task { await model.reconnectForStatus() } }.frame(minHeight: 44)
-                Text("手动连接：在系统 Wi-Fi 设置选择 \(model.hotspotName)，然后返回。")
-                    .font(.caption).foregroundStyle(palette.secondary)
-                Button(revealHotspotPassword ? "隐藏热点密码" : "显示热点密码") {
-                    revealHotspotPassword.toggle()
-                }.frame(minHeight: 44)
-                if revealHotspotPassword {
-                    Text(model.hotspotPassword).font(.body.monospaced()).textSelection(.enabled)
+            panel {
+                DisclosureGroup("设备仍在配网模式？") {
+                    Text("仅重新读取设备状态，不会重复发送 Wi-Fi 密码。")
+                        .font(.caption).foregroundStyle(palette.secondary)
+                    Button("重新连接热点并查询") { Task { await model.reconnectForStatus() } }.frame(minHeight: 44)
+                    Text("手动连接：在系统 Wi-Fi 设置选择 \(model.hotspotName)，然后返回。")
+                        .font(.caption).foregroundStyle(palette.secondary)
+                    Button(revealHotspotPassword ? "隐藏热点密码" : "显示热点密码") {
+                        revealHotspotPassword.toggle()
+                    }.frame(minHeight: 44)
+                    if revealHotspotPassword {
+                        Text(model.hotspotPassword).font(.body.monospaced()).textSelection(.enabled)
+                    }
+                    Button("已手动连接，查询状态") {
+                        revealHotspotPassword = false
+                        Task { await model.reconnectForStatus(manual: true) }
+                    }.frame(minHeight: 44)
                 }
-                Button("已手动连接，查询状态") {
-                    revealHotspotPassword = false
-                    Task { await model.reconnectForStatus(manual: true) }
-                }.frame(minHeight: 44)
             }
         }
     }
@@ -340,8 +380,6 @@ struct SetupStudioView: View {
                 Text("未分配房间").tag(String?.none)
                 ForEach(rooms) { room in Text(room.name).tag(Optional(room.id)) }
             }.frame(minHeight: 44)
-            primary("完成绑定", symbol: "checkmark") { Task { await model.finish() } }
-                .disabled(!SetupInput.validName(model.name))
         }
     }
     private var complete: some View {
@@ -349,6 +387,10 @@ struct SetupStudioView: View {
             Label("设备添加成功", systemImage: "checkmark.circle.fill").font(.title2.weight(.semibold)).foregroundStyle(palette.accent)
             Text(model.device?.name ?? "智能设备").font(.headline)
             Text("返回家庭首页查看设备。").foregroundStyle(palette.secondary)
+            if let device = model.device {
+                Label(device.category.title, systemImage: device.category.symbol)
+                    .font(.subheadline).foregroundStyle(palette.secondary)
+            }
             if !model.isDemo {
                 DisclosureGroup("可选：验证局域网地址") {
                     Text("输入路由器分配的设备内网 IP 或 .local 主机名。验证证书和设备 ID 后才启用局域网控制。")
@@ -364,8 +406,61 @@ struct SetupStudioView: View {
                     }
                 }
             }
-            primary("返回家庭", symbol: "house") { onFinish(); dismiss() }
         }
+    }
+    private var stepSymbol: String {
+        switch model.step {
+        case .identify: return "qrcode.viewfinder"
+        case .connect: return "wifi"
+        case .network: return "wifi.circle"
+        case .password: return "lock.shield"
+        case .registering: return "arrow.clockwise"
+        case .finish: return "house"
+        case .complete: return "checkmark.circle.fill"
+        }
+    }
+    private var stepDescription: String {
+        switch model.step {
+        case .identify: return "扫描设备二维码，开始安全配对。"
+        case .connect: return "让手机与新设备建立临时连接。"
+        case .network: return "选择设备将要加入的家庭网络。"
+        case .password: return "确认网络信息并连接设备。"
+        case .registering: return "检查设备连接与远端注册结果。"
+        case .finish: return "为设备命名，并将它分配到房间。"
+        case .complete: return "设备已添加到当前家庭。"
+        }
+    }
+    @ViewBuilder private var footer: some View {
+        Group {
+            switch model.step {
+            case .identify:
+                if scanner {
+                    primary("停止扫描", symbol: "xmark") { scanner = false }
+                } else {
+                    primary("扫描二维码", symbol: "qrcode.viewfinder") { requestCamera() }
+                }
+            case .connect:
+                primary("连接设备热点", symbol: "wifi") { Task { await model.connect() } }
+            case .network:
+                EmptyView()
+            case .password:
+                primary("连接 Wi-Fi", symbol: "arrow.right") {
+                    let value = password; password = ""
+                    Task { await model.sendWiFi(password: value) }
+                }.disabled(!SetupInput.validWiFi(ssid: model.ssid, password: password, secured: model.secured))
+            case .registering:
+                if model.leftHotspot {
+                    primary("已返回，检查注册结果", symbol: "arrow.clockwise") { Task { await model.checkRegistration() } }
+                } else {
+                    primary("返回家庭 Wi-Fi", symbol: "wifi") { Task { await model.returnToHomeWiFi() } }
+                }
+            case .finish:
+                primary("完成绑定", symbol: "checkmark") { Task { await model.finish() } }
+                    .disabled(!SetupInput.validName(model.name))
+            case .complete:
+                primary("返回家庭", symbol: "house") { onFinish(); dismiss() }
+            }
+        }.disabled(model.busy || camera.requesting)
     }
     private var busyText: String {
         switch model.step {
@@ -390,6 +485,7 @@ struct SetupStudioView: View {
             if await camera.scanRequested() {
                 cameraMessage = nil; scanner = true
             } else {
+                manualCode = true
                 switch camera.access {
                 case .denied: cameraMessage = "摄像头访问已拒绝。可手动输入，或前往系统设置开启后再扫描。"
                 case .restricted: cameraMessage = "摄像头访问受系统限制，请手动输入配对码。"
@@ -406,7 +502,14 @@ struct SetupStudioView: View {
     }
     private func primary(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: symbol).frame(maxWidth: .infinity, minHeight: 44)
+            HStack(spacing: 10) {
+                if model.busy || camera.requesting {
+                    ProgressView().tint(.white).controlSize(.small)
+                } else {
+                    Image(systemName: symbol)
+                }
+                Text(title).fontWeight(.semibold)
+            }.frame(maxWidth: .infinity, minHeight: 48)
         }.buttonStyle(.borderedProminent)
     }
     private func stepTitle(_ value: SetupStep) -> String {
