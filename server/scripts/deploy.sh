@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+# Internal entry point: invoked on the Linux host after SCP and extraction.
+if [[ "${1:-}" == --remote-install ]]; then
+    [[ $# == 3 && "$(uname -s)" == Linux && "$(id -u)" == 0 ]] || fail 'Remote installation requires Linux and root.'
+    restart="$2"; health_url="$3"
+    [[ "$restart" == 0 || "$restart" == 1 ]] || fail 'Invalid restart option.'
+    command -v systemctl >/dev/null || fail 'systemd is required.'
+    command -v flock >/dev/null || fail 'flock is required.'
+    exec 9>/run/lock/smart-home-deploy.lock
+    flock -n 9 || fail 'Another deployment is running.'
+    was_active=0
+    if systemctl is-active --quiet smart-home; then was_active=1; fi
+    if [[ "$was_active" == 1 && "$restart" == 1 ]]; then
+        command -v curl >/dev/null || fail 'curl is required for the health check.'
+    fi
+    bash "$ROOT/scripts/install.sh"
+    if [[ "$was_active" == 1 && "$restart" == 1 ]]; then
+        if ! systemctl restart smart-home; then
+            journalctl -u smart-home -n 30 --no-pager >&2 || true
+            fail 'Service restart failed; check logs on the server.'
+        fi
+        for ((attempt=1; attempt<=15; attempt++)); do
+            if systemctl is-active --quiet smart-home && curl --noproxy '*' -fsS --max-time 2 "$health_url" >/dev/null 2>&1; then
+                printf 'Deployment healthy: %s\n' "$health_url"
+                exit 0
+            fi
+            sleep 1
+        done
+        journalctl -u smart-home -n 30 --no-pager >&2 || true
+        fail 'Health check failed; deployment is not verified.'
+    elif [[ "$was_active" == 1 ]]; then
+        printf 'Installed; restart skipped. The running process may still use the old version.\n'
+    else
+        printf 'Installed; service was not running and has not been started.\n'
+        printf 'Configure /etc/smart-home/server.env and enrollment.json if needed, then run: sudo systemctl enable --now smart-home\n'
+    fi
+    exit 0
+fi
+
+usage() {
+    cat <<'HELP'
+Usage: bash server/scripts/deploy.sh [options] user@host
+  -p, --port PORT       SSH port (default: SSH configuration)
+  -i, --identity FILE   SSH private key (default: SSH configuration/agent)
+  --arch amd64|arm64    Target architecture (default: detect on server)
+  --health-url URL      Loopback health URL (default: http://127.0.0.1:8766/healthz)
+  --no-restart          Install files without restarting a running service
+  -h, --help            Show help
+A host alias from ~/.ssh/config is also accepted. First install does not start
+an unconfigured service. SSH host key verification remains enabled.
+HELP
+}
+port=""; identity=""; arch=""; target=""; restart=1
+health_url="http://127.0.0.1:8766/healthz"
+need_value() { [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || fail "Missing value for $1"; }
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -p|--port) need_value "$@"; port="$2"; shift 2 ;;
+        -i|--identity) need_value "$@"; identity="$2"; shift 2 ;;
+        --arch) need_value "$@"; arch="$2"; shift 2 ;;
+        --health-url) need_value "$@"; health_url="$2"; shift 2 ;;
+        --no-restart) restart=0; shift ;;
+        -h|--help) usage; exit 0 ;;
+        -*) fail "Unknown option: $1" ;;
+        *) [[ -z "$target" ]] || fail 'Specify exactly one SSH target.'; target="$1"; shift ;;
+    esac
+done
+[[ "$target" =~ ^([A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { usage >&2; fail 'Specify user@host or an SSH host alias.'; }
+if [[ -n "$port" ]]; then
+    [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || fail 'Invalid SSH port.'
+fi
+[[ -z "$arch" || "$arch" == amd64 || "$arch" == arm64 ]] || fail 'Unsupported architecture.'
+[[ "$health_url" =~ ^http://(127\.0\.0\.1|localhost):[0-9]{1,5}/healthz$ ]] || fail 'Health URL must be a loopback HTTP /healthz URL.'
+for cmd in go ssh scp tar mktemp; do command -v "$cmd" >/dev/null || fail "Missing $cmd"; done
+ssh_opts=(); scp_opts=()
+if [[ -n "$port" ]]; then ssh_opts+=(-p "$port"); scp_opts+=(-P "$port"); fi
+if [[ -n "$identity" ]]; then
+    [[ -f "$identity" ]] || fail "SSH key not found: $identity"
+    ssh_opts+=(-i "$identity"); scp_opts+=(-i "$identity")
+fi
+# The same options and target are used for both SSH and SCP.
+remote_info="$(ssh ${ssh_opts[@]+"${ssh_opts[@]}"} "$target" 'uname -s; uname -m')"
+[[ "$(printf '%s\n' "$remote_info" | head -n 1)" == Linux ]] || fail 'Target must be Linux.'
+case "$(printf '%s\n' "$remote_info" | tail -n 1)" in
+    x86_64|amd64) detected=amd64 ;;
+    aarch64|arm64) detected=arm64 ;;
+    *) fail 'Unsupported target CPU architecture.' ;;
+esac
+[[ -z "$arch" || "$arch" == "$detected" ]] || fail 'Requested architecture does not match the server.'
+arch="$detected"
+printf 'Building Linux/%s for %s...\n' "$arch" "$target"
+GOOS=linux GOARCH="$arch" bash "$ROOT/scripts/build.sh"
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/smart-home-deploy.XXXXXXXX")"
+remote_dir=""
+cleanup() {
+    local status=$?
+    trap - EXIT
+    if [[ -n "$remote_dir" ]]; then
+        ssh ${ssh_opts[@]+"${ssh_opts[@]}"} "$target" "rm -rf -- '$remote_dir'" >/dev/null || printf 'Warning: remove remote staging directory %s manually.\n' "$remote_dir" >&2
+    fi
+    rm -rf -- "$work"
+    exit "$status"
+}
+trap cleanup EXIT
+COPYFILE_DISABLE=1 tar -czf "$work/smart-home.tar.gz" -C "$ROOT" \
+    bin/smart-home scripts/install.sh scripts/deploy.sh deploy/smart-home.service configs/server.env.example
+remote_dir="$(ssh ${ssh_opts[@]+"${ssh_opts[@]}"} "$target" 'umask 077; mktemp -d /tmp/smart-home-deploy.XXXXXXXX')"
+if [[ ! "$remote_dir" =~ ^/tmp/smart-home-deploy\.[A-Za-z0-9]{8}$ ]]; then
+    remote_dir=""
+    fail 'Unexpected remote temporary directory.'
+fi
+printf 'Uploading package with SCP...\n'
+scp ${scp_opts[@]+"${scp_opts[@]}"} "$work/smart-home.tar.gz" "$target:$remote_dir/smart-home.tar.gz"
+# Allocate a TTY only when interactive sudo can ask for a password.
+tty_opts=(); sudo_cmd='sudo -n'
+if [[ -t 0 && -t 1 ]]; then tty_opts=(-t); sudo_cmd=sudo; fi
+printf 'Installing on %s...\n' "$target"
+ssh ${ssh_opts[@]+"${ssh_opts[@]}"} ${tty_opts[@]+"${tty_opts[@]}"} "$target" \
+    "cd '$remote_dir' && tar -xzf smart-home.tar.gz && if [ \"\$(id -u)\" = 0 ]; then bash scripts/deploy.sh --remote-install '$restart' '$health_url'; else $sudo_cmd bash scripts/deploy.sh --remote-install '$restart' '$health_url'; fi"
+printf 'Deployment completed.\n'

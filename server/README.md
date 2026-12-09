@@ -47,6 +47,18 @@ A pump start requires an enrolled, online device advertising the pump capability
 
 ## Build and deploy
 
+### One-command deployment from macOS/Linux
+
+From the repository root (requires local Go, SSH, SCP and tar; target Linux with systemd, root or sudo access, flock, and curl for health checks):
+
+    bash server/scripts/deploy.sh root@your-server
+    bash server/scripts/deploy.sh -p 2222 -i ~/.ssh/id_ed25519 ubuntu@your-server
+    bash server/scripts/deploy.sh my-ssh-alias
+
+The script detects Linux amd64/arm64 on the target over SSH, cross-compiles using build.sh, packages only the binary and installation files, uploads the archive using SCP, then runs install.sh remotely. Existing server.env, enrollment.json and SQLite data are not copied or overwritten. First installation (or an inactive service) is left stopped for configuration. A running service is restarted and checked at http://127.0.0.1:8766/healthz; failure returns a nonzero exit and prints recent service logs. Use --health-url for a different loopback port and --no-restart to install without restarting. The existing Caddy configuration is not modified. Temporary archives are cleaned up. SSH host verification is not bypassed. Interactive sudo is supported; noninteractive deployment requires root or configured passwordless sudo. IPv4, DNS names and SSH aliases are accepted (use an SSH alias for IPv6). No automatic rollback is performed; back up the database before upgrades.
+
+### Manual installation
+
     bash scripts/build.sh
     # Copy the Linux binary and server deployment files to the server.
     sudo bash scripts/install.sh
