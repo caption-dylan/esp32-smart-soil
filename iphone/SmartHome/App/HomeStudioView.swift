@@ -276,9 +276,10 @@ private struct HomeOverview: View {
                 case .failed:
                     ContentUnavailableView {
                         Label("无法加载家庭", systemImage: "exclamationmark.triangle")
-                    } description: { Text("请检查连接后重试。") } actions: {
+                    } description: { Text("请检查服务地址和网络后重试。如果服务位于局域网，可能需要在系统设置允许局域网访问。") } actions: {
                         Button("重试") { Task { await model.load() } }
                             .buttonStyle(.borderedProminent).frame(minHeight: 44)
+                        Button("使用帮助", action: onHelp).frame(minHeight: 44)
                     }
                 case .ready:
                     if model.homes.isEmpty {
