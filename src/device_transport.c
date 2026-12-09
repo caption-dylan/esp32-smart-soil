@@ -80,9 +80,16 @@ void device_tls_close(device_tls_t *t)
     mbedtls_net_free(&t->net);mbedtls_ssl_free(&t->ssl);mbedtls_ssl_config_free(&t->config);
     mbedtls_x509_crt_free(&t->certificate);mbedtls_pk_free(&t->key);
 }
+static bool tls_result(const char *stage,int rc)
+{
+    if(rc==0)return true;
+    printf("TLS %s failed: rc=%d (-0x%04x), free_heap=%u\r\n",
+           stage,rc,(unsigned)(rc<0?-rc:rc),(unsigned)system_get_free_heap_size());
+    return false;
+}
 static bool config_tls(device_tls_t *t,int endpoint)
 {
-    if(mbedtls_ssl_config_defaults(&t->config,endpoint,MBEDTLS_SSL_TRANSPORT_STREAM,MBEDTLS_SSL_PRESET_DEFAULT)!=0)return false;
+    if(!tls_result("config",mbedtls_ssl_config_defaults(&t->config,endpoint,MBEDTLS_SSL_TRANSPORT_STREAM,MBEDTLS_SSL_PRESET_DEFAULT)))return false;
     mbedtls_ssl_conf_rng(&t->config,rng,NULL);
     mbedtls_ssl_conf_min_version(&t->config,MBEDTLS_SSL_MAJOR_VERSION_3,MBEDTLS_SSL_MINOR_VERSION_3);
     mbedtls_ssl_conf_max_version(&t->config,MBEDTLS_SSL_MAJOR_VERSION_3,MBEDTLS_SSL_MINOR_VERSION_3);
@@ -96,9 +103,12 @@ static bool handshake(device_tls_t *t)
     int rc;
     do {
         rc=mbedtls_ssl_handshake(&t->ssl);
-        if((uint32_t)(device_now_ms()-start)>10000U)return false;
+        if((uint32_t)(device_now_ms()-start)>10000U){
+            printf("TLS handshake deadline: rc=%d, free_heap=%u\r\n",rc,(unsigned)system_get_free_heap_size());
+            return false;
+        }
     }while(rc==MBEDTLS_ERR_SSL_WANT_READ||rc==MBEDTLS_ERR_SSL_WANT_WRITE);
-    return rc==0;
+    return tls_result("handshake",rc);
 }
 static bool pinned(const mbedtls_x509_crt *crt)
 {
@@ -116,21 +126,30 @@ bool device_tls_cloud(device_tls_t *t)
     if(!config_tls(t,MBEDTLS_SSL_IS_CLIENT))return false;
     /* Direct leaf pin is the trust anchor. No application data is sent unless it matches. */
     mbedtls_ssl_conf_authmode(&t->config,MBEDTLS_SSL_VERIFY_OPTIONAL);
-    if(mbedtls_ssl_setup(&t->ssl,&t->config)!=0||
-       mbedtls_ssl_set_hostname(&t->ssl,DEVICE_CLOUD_HOST)!=0||
-       mbedtls_net_connect(&t->net,DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,MBEDTLS_NET_PROTO_TCP)!=0||
-       !handshake(t)||!pinned(mbedtls_ssl_get_peer_cert(&t->ssl)))return false;
+    if(!tls_result("cloud setup",mbedtls_ssl_setup(&t->ssl,&t->config))||
+       !tls_result("cloud hostname",mbedtls_ssl_set_hostname(&t->ssl,DEVICE_CLOUD_HOST))||
+       !tls_result("cloud connect",mbedtls_net_connect(&t->net,DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,MBEDTLS_NET_PROTO_TCP))||
+       !handshake(t))return false;
+    if(!pinned(mbedtls_ssl_get_peer_cert(&t->ssl))){
+        printf("TLS cloud leaf pin mismatch\r\n");return false;
+    }
     return true;
 }
 bool device_tls_local(device_tls_t *t,mbedtls_net_context *accepted)
 {
     t->net=*accepted;mbedtls_net_init(accepted);
     if(!config_tls(t,MBEDTLS_SSL_IS_SERVER))return false;
-    if(mbedtls_x509_crt_parse(&t->certificate,(const unsigned char*)DEVICE_LOCAL_CERT,strlen(DEVICE_LOCAL_CERT)+1)!=0||
-       mbedtls_pk_parse_key(&t->key,(const unsigned char*)DEVICE_LOCAL_KEY,strlen(DEVICE_LOCAL_KEY)+1,NULL,0)!=0||
-       mbedtls_ssl_conf_own_cert(&t->config,&t->certificate,&t->key)!=0)return false;
+    printf("TLS local begin: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());
+    if(!tls_result("local certificate parse",mbedtls_x509_crt_parse(&t->certificate,(const unsigned char*)DEVICE_LOCAL_CERT,strlen(DEVICE_LOCAL_CERT)+1))||
+       !tls_result("local key parse",mbedtls_pk_parse_key(&t->key,(const unsigned char*)DEVICE_LOCAL_KEY,strlen(DEVICE_LOCAL_KEY)+1,NULL,0))||
+       !tls_result("local own certificate",mbedtls_ssl_conf_own_cert(&t->config,&t->certificate,&t->key)))return false;
     mbedtls_ssl_conf_authmode(&t->config,MBEDTLS_SSL_VERIFY_NONE);
-    return mbedtls_ssl_setup(&t->ssl,&t->config)==0&&handshake(t);
+    printf("TLS local before setup: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());
+    if(!tls_result("local setup",mbedtls_ssl_setup(&t->ssl,&t->config)))return false;
+    printf("TLS local before handshake: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());
+    if(!handshake(t))return false;
+    printf("TLS local handshake OK: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());
+    return true;
 }
 void device_tls_timeout(device_tls_t *t,uint32_t ms) {mbedtls_ssl_conf_read_timeout(&t->config,ms);}
 int device_tls_read(device_tls_t *t,void *buf,size_t len){return mbedtls_ssl_read(&t->ssl,buf,len);}

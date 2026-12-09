@@ -12,6 +12,17 @@ Extends [stage-3.md](stage-3.md). Target is legacy PlatformIO ESP8266 RTOS SDK /
 
 Cloud TLS 1.2 with pinned leaf SHA-256 and SNI; no application data until pin match. No insecure fallback. Certificate renewal changes the pin; trusted rotation/reflashing is required. Production CA/SPKI rotation and a supported TLS stack need further design. Local HTTPS uses a unique self-signed certificate; iOS must pin exact DER leaf SHA-256 from QR, never blindly trust self-signed certificates. Single TLS session on ESP8266: local requests close remote WSS, which reconnects afterward. Frequent local traffic can temporarily starve remote; measure on real board.
 
+## Local HTTPS diagnostics
+
+If TCP 8443 connects but TLS returns EOF before a peer certificate, inspect
+the serial output at 74880 baud while attempting a connection. The firmware
+logs the failing TLS stage, numeric mbedTLS error and available heap (without
+credentials). The cloud receive buffer is allocated only after cloud WSS
+connects and is freed before local TLS. TLS 1.2 and certificate checks are
+unchanged; the SDK record buffer maximum is not reduced without compatibility
+testing. An allocation failure or other reported error must be diagnosed on
+the actual board before assuming a fix.
+
 ## Provisioning (AP HTTPS)
 
 Unbound device opens unique WPA2 SoftAP for five minutes at boot; connect using QR credentials, https://192.168.4.1:8443. AP listener binds only AP address. Bound device disables AP. If window expires reboot unbound device. App creates Go provisioning session before joining AP.

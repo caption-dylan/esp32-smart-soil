@@ -26,6 +26,8 @@ static uint32_t ap_started,sta_attempt,last_register,cloud_retry,cloud_wait,hear
 static const char *registration_error;
 static mbedtls_net_context listener;
 static device_tls_t *cloud;
+/* Cloud-only buffer: don't reserve 4 KiB throughout local AP provisioning. */
+static char *cloud_rx;
 static bool cloud_open,listener_open;
 static bool last_running,last_healthy;
 static uint32_t last_config;
@@ -36,6 +38,7 @@ static unsigned jitter(unsigned upper){unsigned char b[2];return device_random(b
 static void cloud_close(void)
 {
     if(cloud){device_tls_close(cloud);free(cloud);cloud=NULL;}
+    free(cloud_rx);cloud_rx=NULL;
     cloud_open=false;device_clock_reset();cloud_retry=device_now_ms();
 }
 static void listener_close(void)
@@ -48,7 +51,8 @@ static bool listener_start(void)
     mbedtls_net_init(&listener);
     if(mbedtls_net_bind(&listener,ap_mode?"192.168.4.1":NULL,"8443",MBEDTLS_NET_PROTO_TCP)!=0||
        mbedtls_net_set_nonblock(&listener)!=0){mbedtls_net_free(&listener);return false;}
-    listener_open=true;return true;
+    listener_open=true;
+    printf("Local HTTPS listening on 8443: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());return true;
 }
 static bool configure_ap(void)
 {
@@ -117,6 +121,8 @@ static bool open_cloud(const device_binding_t *b)
         if(status==401){device_runtime_revoke();printf("Cloud credential revoked; physical reset required\r\n");}
         retry_cloud(true);return false;
     }
+    cloud_rx=malloc(HTTP_LIMIT+1);
+    if(!cloud_rx){printf("Cloud RX allocation failed: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());retry_cloud(true);return false;}
     device_tls_timeout(cloud,200);
     if(!device_send_hello(cloud,b->device_id)){retry_cloud(true);return false;}
     cloud_open=true;cloud_wait=1000;
@@ -147,27 +153,28 @@ static bool serve_local(bool *reconfigure)
     if(mbedtls_net_accept(&listener,&accepted,NULL,0,&peer_len)!=0){mbedtls_net_free(&accepted);return false;}
     /* Only one TLS context at a time on this memory-limited MCU. */
     if(cloud_open)retry_cloud(false);
-    (void)mbedtls_net_set_block(&accepted);
+    int rc=mbedtls_net_set_block(&accepted);
+    if(rc!=0){printf("Local TCP blocking mode failed: rc=%d\r\n",rc);mbedtls_net_free(&accepted);return true;}
     device_tls_t *tls=calloc(1,sizeof *tls);
     if(tls){
         device_tls_init(tls);
         if(device_tls_local(tls,&accepted))device_local_handle(tls,ap_mode,registration_error,reconfigure);
         device_tls_close(tls);free(tls);
-    }
+    }else printf("Local TLS context allocation failed: free_heap=%u\r\n",(unsigned)system_get_free_heap_size());
     mbedtls_net_free(&accepted);return true;
 }
 static void network_task(void *arg)
 {
     (void)arg;
-    device_binding_t *b=malloc(sizeof *b);char *rx=malloc(HTTP_LIMIT+1);
-    if(!b||!rx||!provision_ready()||!device_protocol_init()||!device_runtime_binding(b)||b->revoked){
-        free(b);free(rx);wifi_set_opmode_current(NULL_MODE);printf("NETWORK CONFIG INVALID OR REVOKED\r\n");vTaskDelete(NULL);return;
+    device_binding_t *b=malloc(sizeof *b);
+    if(!b||!provision_ready()||!device_protocol_init()||!device_runtime_binding(b)||b->revoked){
+        free(b);wifi_set_opmode_current(NULL_MODE);printf("NETWORK CONFIG INVALID OR REVOKED\r\n");vTaskDelete(NULL);return;
     }
     wifi_station_set_auto_connect(false);
     if(b->device_id[0]){
         wifi_set_opmode_current(STATION_MODE);ap_mode=false;
     }else if(!configure_ap()){
-        wifi_set_opmode_current(NULL_MODE);free(b);free(rx);vTaskDelete(NULL);return;
+        wifi_set_opmode_current(NULL_MODE);free(b);vTaskDelete(NULL);return;
     }
     configure_station(b);
     last_register=device_now_ms()-5000U;cloud_retry=device_now_ms()-1000U;cloud_wait=1000;
@@ -212,7 +219,7 @@ static void network_task(void *arg)
             if(elapsed(mdns_attempt,5000U)){mdns_attempt=device_now_ms();if(wifi_get_ip_info(STATION_IF,&info))device_mdns_start(info.ip.addr);}
             device_mdns_poll();
             if(!cloud_open&&elapsed(cloud_retry,cloud_wait))open_cloud(b);
-            if(cloud_open&&!cloud_step(b,rx))retry_cloud(true);
+            if(cloud_open&&!cloud_step(b,cloud_rx))retry_cloud(true);
         }
         delay_ms(100);
     }
