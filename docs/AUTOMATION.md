@@ -105,12 +105,25 @@ NOTIFY 示例（记录在应用内执行日志，不发送 APNs）：
 | PATCH | /api/v1/automations/{id} | 修改规则（支持部分字段） |
 | DELETE | /api/v1/automations/{id} | 删除规则 |
 | POST | /api/v1/automations/{id}/execute | 执行 MANUAL 场景 |
+| GET | /api/v1/homes/{homeId}/automation-statistics?timezone=Asia%2FSingapore | 七日真实执行统计（按一次 executionId 去重） |
 | GET | /api/v1/homes/{homeId}/automation-logs?limit=100 | 最近执行记录 |
 | POST | /api/v1/homes/{homeId}/automation-events | 接收已认证的外部事件 |
 
 上报外部事件的 JSON 请求体示例：`{"event":"weather.rain"}`。
 
 日志状态包括 SENT、ACKNOWLEDGED、EXECUTING、SUCCESS、FAILED、TIMEOUT 和 SKIPPED。状态只有到设备确认执行结果才算 SUCCESS，发送指令只算 SENT。设备没有实体水流传感器，水泵成功状态不是实际出水量的证明。
+
+### 自动化 Studio 2.0 七日统计
+
+`GET /api/v1/homes/{homeId}/automation-statistics?timezone=Asia%2FSingapore` 返回：
+
+- `lastSevenDays`：按所选时区统计今天及前六天的执行次数。
+- `previousSevenDays`：再往前七天的执行次数，用于上周对比。
+- `today`：今天执行次数。
+- `successful`：近七天全部动作最终成功的执行次数。
+- `daily`：七个 `{date: "YYYY-MM-DD", count: N}` 的日分桶。
+
+一次自动化执行可能产生多条动作日志，统计按 `executionId` 去重；若任意动作失败、跳过或未完成，则不算成功。接口从家庭历史日志汇总，不受执行记录列表的分页数量影响。该数据属于 Go 服务端新接口，**升级 iPhone 前需要先重新部署对应服务端版本**。旧服务端没有此接口时，客户端展示统计不可用，而不是显示虚构值。
 
 ## 4. 安全与执行约束
 
