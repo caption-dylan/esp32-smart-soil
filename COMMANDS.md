@@ -117,7 +117,7 @@ python3 smart-soil/scripts/create-device-header.py \
   --host example.com \
   --port 443 \
   --cloud-path /soil \
-  --cloud-ca /secure/root-ca.pem
+  --cloud-ca  "$HOME/.smart-home/tls/ca-roots.pem"
 ```
 
 默认输出 `smart-soil/include/device_secrets.h` 和 `smart-soil/device-qr.json`；已有设备应保留原文件，新设备注册记录须安全合并到远端注册文件，不能直接覆盖全部旧设备注册信息。若服务不使用 `/soil` 路由，省略 `--cloud-path /soil`。证书更新由可信 CA 验证自动适配，不要关闭证书链或 IP 身份校验。
@@ -446,11 +446,11 @@ VERIFY
 
 ## 七、TLS 证书续签免烧录
 
-新版本固件通过可信根 CA、证书链、IP SAN 与 SNTP 自动校时验证远端，正常 Caddy 证书续签无需再次烧录。已有设备迁移须先获得可信 CA 根证书，并只更新现有头文件，不重新生成二维码或设备私钥：
+新版本固件通过可信根 CA、证书链、IP SAN 与 SNTP 自动校时验证远端，正常 Caddy 证书续签无需再次烧录。已有设备迁移须先从 [Let's Encrypt 官方证书列表](https://letsencrypt.org/certificates/) 获取并核对可信 CA 根证书，建议参考 [TLS 迁移指南](docs/TLS_TRUST.md) 生成 `$HOME/.smart-home/tls/ca-roots.pem`。只更新现有头文件，不重新生成二维码或设备私钥：
 
 ```bash
-python3 smart-soil/scripts/prepare-cloud-trust.py --ca /secure/root-ca.pem --check-only
-python3 smart-soil/scripts/prepare-cloud-trust.py --ca /secure/root-ca.pem
+python3 smart-soil/scripts/prepare-cloud-trust.py --ca  "$HOME/.smart-home/tls/ca-roots.pem" --check-only
+python3 smart-soil/scripts/prepare-cloud-trust.py --ca  "$HOME/.smart-home/tls/ca-roots.pem"
 bash smart-soil/scripts/sdk-build.sh debug
 # 断开水泵供电后再执行烧录
 bash smart-soil/scripts/sdk-build.sh debug flash /dev/cu.usbserial-110

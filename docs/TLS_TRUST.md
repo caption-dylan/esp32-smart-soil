@@ -20,13 +20,27 @@
 
 ## 已绑定设备迁移（保留所有身份）
 
-1. 先从可信独立渠道获取根 CA PEM 文件（例如 Let's Encrypt 官方证书列表的根证书），**不能把 `openssl s_client` 取得的叶证书当成受信根**。可以使用 PEM 串接文件包含多个受信任根，总长必须小于 3072 字节。
+1. 先从 [Let's Encrypt 官方证书列表](https://letsencrypt.org/certificates/) 下载 **ISRG Root X1** 和 **ISRG Root X2** 的自签根证书。不能把服务器叶证书或中间证书当成根信任锚。使用 TLS 正常校验官方 HTTPS，不要通过 `curl -k` 跳过验证：
+
+   ```bash
+   mkdir -p "$HOME/.smart-home/tls"
+   chmod 700 "$HOME/.smart-home/tls"
+   curl -fLsS https://letsencrypt.org/certs/isrgrootx1.pem -o "$HOME/.smart-home/tls/isrgrootx1.pem"
+   curl -fLsS https://letsencrypt.org/certs/isrg-root-x2.pem -o "$HOME/.smart-home/tls/isrg-root-x2.pem"
+   cat "$HOME/.smart-home/tls/isrgrootx1.pem" "$HOME/.smart-home/tls/isrg-root-x2.pem" > "$HOME/.smart-home/tls/ca-roots.pem"
+   openssl x509 -in "$HOME/.smart-home/tls/isrgrootx1.pem" -noout -subject -fingerprint -sha256
+   openssl x509 -in "$HOME/.smart-home/tls/isrg-root-x2.pem" -noout -subject -fingerprint -sha256
+   wc -c "$HOME/.smart-home/tls/ca-roots.pem"
+   ```
+
+   必须从 Let’s Encrypt 官方页面核对证书主体和 SHA-256 指纹；两个 PEM 拼接后的总字节数必须小于 3072。服务器如果切换到其他 CA，不能直接套用这个根证书包。
+
 2. 用 Mac 的系统 CA、IP 身份及证书链验证当前公网服务，随后修改**现有**私有固件头文件：
 
    ```bash
    # 项目根目录；示例 root-ca.pem 必须事先通过可信渠道下载和核对
-   python3 smart-soil/scripts/prepare-cloud-trust.py --ca /secure/root-ca.pem --check-only
-   python3 smart-soil/scripts/prepare-cloud-trust.py --ca /secure/root-ca.pem
+   python3 smart-soil/scripts/prepare-cloud-trust.py --ca $HOME/.smart-home/tls/ca-roots.pem --check-only
+   python3 smart-soil/scripts/prepare-cloud-trust.py --ca $HOME/.smart-home/tls/ca-roots.pem
    ```
 
 3. 先备份 Flash 和忽略的私有头文件；断开水泵供电，再编译/烧录，绝对不要执行 `erase`：
@@ -42,7 +56,7 @@
 
 ## 新设备制作
 
-`create-device-header.py` 不再接受 `--cloud-cert`，改为 `--cloud-ca /secure/root-ca.pem`。除该参数外，生成身份的过程不变；已有设备请使用上面的迁移脚本，不得重新生成身份。
+`create-device-header.py` 不再接受 `--cloud-cert`，改为 `--cloud-ca $HOME/.smart-home/tls/ca-roots.pem`。除该参数外，生成身份的过程不变；已有设备请使用上面的迁移脚本，不得重新生成身份。
 
 ## 远程根 CA 更新
 
