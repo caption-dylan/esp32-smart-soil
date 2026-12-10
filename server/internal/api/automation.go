@@ -366,7 +366,7 @@ func (s *Server) automationTick(t time.Time) {
                 found:=false;for _,w:=range r.Trigger.Weekdays{if w==int(local.Weekday()){found=true;break}}
                 if !found{continue}
             }
-            key:="TIME:"+local.Format("2006-01-02T15:04-0700")
+            key:="TIME:"+local.Format("2006-01-02T15:04")
             if r.LastTriggerKey!=key{s.triggerAutomation(r,"TIME",t,key)}
         case "INTERVAL":
             last:=r.CreatedAt;if r.LastTriggeredAt!=nil{last=*r.LastTriggeredAt}
