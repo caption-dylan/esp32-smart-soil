@@ -155,6 +155,15 @@ func (q *request) automation(id string) automationRule {
     return r
 }
 func (s *Server) automationRoutes(){
+    s.route("GET "+prefix+"/homes/{id}/automation-statistics",true,func(q *request)result{
+        h:=q.home(q.id())
+        tz:=q.r.URL.Query().Get("timezone")
+        if tz==""{tz="UTC"}
+        loc,e:=time.LoadLocation(tz)
+        if e!=nil{invalid("Invalid IANA timezone")}
+        logs:=list[automationLog](q.q,"automation_execution_logs",&h.ID)
+        return ok(summarizeAutomation(logs,now(),loc))
+    })
     s.route("GET "+prefix+"/homes/{id}/automations",true,func(q *request)result{
         h:=q.home(q.id());return ok(map[string]any{"items":list[automationRule](q.q,"automation_rules",&h.ID)})
     })
@@ -417,4 +426,59 @@ func (s *Server) automationRemoveHome(q *request,id string){
 func (s *Server) automationCleanup(t time.Time){
     _,e:=s.store.DB.Exec("DELETE FROM automation_execution_logs WHERE updated < ?",t.Add(-90*24*time.Hour).UnixMilli())
     if e!=nil{return}
+}
+
+
+// Statistics are computed from all retained log records, not from the
+// paginated activity feed. Multi-action scenes count as one execution.
+type automationDailyCount struct {
+    Date string `json:"date"`
+    Count int `json:"count"`
+}
+type automationStatistics struct {
+    LastSevenDays int `json:"lastSevenDays"`
+    PreviousSevenDays int `json:"previousSevenDays"`
+    Today int `json:"today"`
+    Successful int `json:"successful"`
+    Daily []automationDailyCount `json:"daily"`
+}
+func summarizeAutomation(logs []automationLog,t time.Time,loc *time.Location)automationStatistics{
+    local:=t.In(loc)
+    today:=time.Date(local.Year(),local.Month(),local.Day(),0,0,0,0,loc)
+    start:=today.AddDate(0,0,-13)
+    after:=today.AddDate(0,0,1)
+    type execution struct{time time.Time;success,failed,skipped,pending bool}
+    grouped:=map[string]*execution{}
+    for _,l:=range logs {
+        if l.CreatedAt.Before(start)||!l.CreatedAt.Before(after){continue}
+        id:=l.ExecutionID;if id==""{id=l.ID}
+        e:=grouped[id]
+        if e==nil{e=&execution{time:l.CreatedAt};grouped[id]=e}
+        switch l.Status{
+        case "SUCCESS":e.success=true
+        case "FAILED","TIMEOUT":e.failed=true
+        case "SKIPPED":e.skipped=true
+        default:e.pending=true
+        }
+    }
+    var result automationStatistics
+    result.Daily=make([]automationDailyCount,7)
+    for i:=0;i<7;i++{
+        day:=today.AddDate(0,0,i-6)
+        result.Daily[i]=automationDailyCount{Date:day.Format("2006-01-02")}
+    }
+    for _,e:=range grouped{
+        day:=e.time.In(loc).Format("2006-01-02")
+        if e.time.Before(today){
+            // Date arithmetic respects local daylight-saving transitions.
+            inWeek:=false
+            for _,d:=range result.Daily[:6]{if d.Date==day{inWeek=true;break}}
+            if !inWeek{result.PreviousSevenDays++;continue}
+        }
+        result.LastSevenDays++
+        if day==result.Daily[6].Date{result.Today++}
+        for i:=range result.Daily{if result.Daily[i].Date==day{result.Daily[i].Count++;break}}
+        if e.success&&!e.failed&&!e.skipped&&!e.pending{result.Successful++}
+    }
+    return result
 }
