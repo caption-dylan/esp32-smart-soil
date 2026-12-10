@@ -21,7 +21,22 @@ p.add_argument("--header", type=Path, default=firmware / "include/device_secrets
 p.add_argument("--check-only", action="store_true")
 args = p.parse_args()
 header = args.header.resolve()
-body = header.read_text()
+if not header.is_file():
+    p.error(
+        f"未找到固件私有配置：{header}；请先确认现有设备配置已迁移，"
+        "不要重新生成设备身份或配对二维码。"
+    )
+if not args.ca.is_file():
+    p.error(
+        f"未找到可信 CA 文件：{args.ca.expanduser()}。"
+        "请先按 docs/TLS_TRUST.md 从 Let's Encrypt 官方下载并核对"
+        " ISRG Root X1 / X2，然后生成 ~/.smart-home/tls/ca-roots.pem。"
+        " --check-only 仅校验已有文件，不会自动下载。"
+    )
+try:
+    body = header.read_text()
+except OSError as exc:
+    p.error(f"读取现有设备私有配置失败：{exc}")
 
 def macro(name):
     m = re.search(r'^#define ' + re.escape(name) + r' ("(?:\\.|[^"\\])*")\s*$', body, re.M)
@@ -31,7 +46,10 @@ def macro(name):
 
 host = macro("DEVICE_CLOUD_HOST")
 port = int(macro("DEVICE_CLOUD_PORT"))
-ca = args.ca.read_text()
+try:
+    ca = args.ca.read_text()
+except (OSError, UnicodeError) as exc:
+    p.error(f"读取可信 CA 文件失败：{exc}")
 if not (100 <= len(ca) < 3072) or ca.count("-----BEGIN CERTIFICATE-----") != ca.count("-----END CERTIFICATE-----"):
     p.error("CA PEM 长度或结构无效（最多 3071 字节）")
 try:
