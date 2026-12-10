@@ -27,7 +27,8 @@ struct AutomationEditor: View {
             result += ["soilMoisture", "sensorHealthy", "safetyLocked", "pumpEnabled", "autoMode"]
         }
         result += selectedDevice?.capabilities?.filter(\.readable).map(\.key) ?? []
-        return Array(NSOrderedSet(array: result)) as? [String] ?? result
+        var seen = Set<String>()
+        return result.filter { seen.insert($0).inserted }
     }
     private func keyName(_ key: String) -> String {
         switch key {

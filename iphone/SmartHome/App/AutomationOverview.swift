@@ -51,6 +51,18 @@ struct AutomationOverview: View {
                 Section {
                     ContentUnavailableView("尚未连接自动化服务", systemImage: "bolt.slash",
                                            description: Text("请先配置服务地址并添加家庭。"))
+                        .modifier(StudioRowTheme())
+                }
+                if !careDevices.isEmpty {
+                    Section("设备本地自动养护") {
+                        ForEach(careDevices) { card in
+                            Button { onOpen(card.id) } label: {
+                                Label(card.device.name, systemImage: "drop.circle")
+                                    .frame(minHeight: 44)
+                            }
+                            .modifier(StudioRowTheme())
+                        }
+                    }
                 }
             } else {
                 Section {
@@ -208,8 +220,8 @@ struct AutomationOverview: View {
                         HStack(alignment: .top, spacing: 12) {
                             Image(systemName: log.status == "SUCCESS" ? "checkmark.circle.fill" :
                                   log.status == "FAILED" || log.status == "TIMEOUT" ? "xmark.circle.fill" : "clock")
-                                .foregroundStyle(log.status == "SUCCESS" ? .green :
-                                                 log.status == "FAILED" || log.status == "TIMEOUT" ? .red : .secondary)
+                                .foregroundStyle(log.status == "SUCCESS" ? Color.green :
+                                                 (log.status == "FAILED" || log.status == "TIMEOUT" ? Color.red : Color.secondary))
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(log.ruleName).font(.headline)
                                 Text(logAction(log)).font(.subheadline)
@@ -345,7 +357,7 @@ struct AutomationOverview: View {
             let (r, l) = try await (newRules, newLogs)
             guard model.selectedHomeID == homeID else { return }
             rules = r; logs = l; loadedHomeID = homeID
-        } catch { error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription }
     }
     private func toggle(_ rule: AutomationRule, enabled: Bool) async {
         guard let service else { return }
@@ -354,13 +366,13 @@ struct AutomationOverview: View {
             var input = AutomationRuleInput(rule: rule); input.enabled = enabled
             _ = try await service.updateAutomation(id: rule.id, input: input)
             await load()
-        } catch { error = error.localizedDescription; await load() }
+        } catch { self.error = error.localizedDescription; await load() }
     }
     private func remove(_ id: String) async {
         guard let service else { return }
         working = true; defer { working = false }
         do { try await service.deleteAutomation(id: id); await load() }
-        catch { error = error.localizedDescription }
+        catch { self.error = error.localizedDescription }
     }
     private func run(_ id: String) async {
         guard let service else { return }
@@ -369,6 +381,6 @@ struct AutomationOverview: View {
             let results = try await service.executeAutomation(id: id)
             message = results.isEmpty ? "未执行（规则已停用）" : "场景已处理，请查看执行记录"
             await load()
-        } catch { error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription }
     }
 }
