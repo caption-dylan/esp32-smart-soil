@@ -39,12 +39,6 @@ struct HomeStudioRoot: View {
     @AppStorage("favoriteDeviceIDs.v1") private var favoritesStorage = Data()
     @State private var showingAdd = false
     @State private var refreshAfterSetup = false
-    @State private var pendingWater: WaterConfirmation?
-    private struct WaterConfirmation {
-        let id: String
-        let name: String
-        let seconds: Int
-    }
     @State private var showingCreateHome = false
     @State private var newHomeName = ""
 
@@ -102,7 +96,7 @@ struct HomeStudioRoot: View {
                 if section == .settings { settingsPath = [settingsCategory] }
             }
         }
-        .onChange(of: model.selectedHomeID) { _, _ in selectedID = nil; phonePath = []; automationPath = []; pendingWater = nil }
+        .onChange(of: model.selectedHomeID) { _, _ in selectedID = nil; phonePath = []; automationPath = [] }
         .sheet(isPresented: $showingAdd, onDismiss: {
             guard refreshAfterSetup else { return }
             refreshAfterSetup = false
@@ -129,17 +123,7 @@ struct HomeStudioRoot: View {
                 Task { await model.createHome(name: name) }
             }.disabled(!SetupInput.validName(newHomeName))
         } message: { Text(model.isDemo ? "当前为演示模式，不会创建远端家庭。" : "将在远端服务中创建家庭。") }
-        .confirmationDialog("开始浇水？", isPresented: Binding(get: { pendingWater != nil }, set: { if !$0 { pendingWater = nil } }), titleVisibility: .visible) {
-            if let confirmation = pendingWater {
-                Button("为 \(confirmation.name) 浇水 \(confirmation.seconds) 秒") {
-                    pendingWater = nil
-                    Task { await model.water(deviceID: confirmation.id, enabled: true, duration: confirmation.seconds) }
-                }
-            }
-            Button("取消", role: .cancel) { pendingWater = nil }
-        } message: {
-            Text("仅发送一次限时浇水指令，设备负责安全停止。")
-        }
+
     }
     private var phone: some View {
         TabView(selection: $section) {
@@ -229,9 +213,9 @@ struct HomeStudioRoot: View {
                          else { phonePath.append(id) }
                      }, onWater: { id in
                          if model.card(id)?.canStop == true { Task { await model.water(deviceID: id, enabled: false) } }
-                         else if model.startAllowed(id), let card = model.card(id), let config = card.appliedConfig {
-                             pendingWater = WaterConfirmation(id: id, name: card.device.name, seconds: ManualWaterDuration.resolved(for: id, maximum: config.maxPumpDurationSeconds))
-                         }
+                     }, onStartWater: { id, seconds in
+                         guard model.startAllowed(id) else { return }
+                         Task { await model.water(deviceID: id, enabled: true, duration: seconds) }
                      }, onAdd: { showingAdd = true },
                      onCreate: { newHomeName = ""; showingCreateHome = true },
                      hasService: hasService,
@@ -299,6 +283,7 @@ private struct HomeOverview: View {
     let selectedID: String?
     let onOpen: (String) -> Void
     let onWater: (String) -> Void
+    let onStartWater: (String, Int) -> Void
     let onAdd: () -> Void
     let onCreate: () -> Void
     let hasService: Bool
@@ -464,6 +449,7 @@ private struct HomeOverview: View {
                                    wateringBlockedReason: model.wateringStartBlockedReason(card.id),
                                    refreshing: model.refreshing, selected: selectedID == card.id,
                                    open: { onOpen(card.id) }, water: { onWater(card.id) },
+                                   startWater: { seconds in onStartWater(card.id, seconds) },
                                    onPower: { capability, value in Task { await model.setProperty(deviceID: card.id, capability: capability, value: value) } },
                                    powerAllowed: { capability, value in model.canSetProperty(deviceID: card.id, capability: capability, value: value) },
                                    favorite: favorite)

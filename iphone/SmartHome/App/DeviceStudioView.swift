@@ -250,14 +250,9 @@ struct DeviceStudioView: View {
             .accessibilityLabel(stopping ? "停止浇水" : "开始浇水")
             .accessibilityHint(reason ?? (stopping ? "当前正在浇水" : ""))
             .accessibilityIdentifier("detailWater." + deviceID)
-            .confirmationDialog("开始浇水？", isPresented: $confirmingWater, titleVisibility: .visible) {
-                Button("浇水 \(confirmedSeconds) 秒") {
-                    Task { await model.water(deviceID: deviceID, enabled: true, duration: confirmedSeconds) }
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("仅发送一次限时指令，以设备上报的状态为准。")
-            }
+            .modifier(WateringConfirmation(isPresented: $confirmingWater, seconds: confirmedSeconds) { seconds in
+                Task { await model.water(deviceID: deviceID, enabled: true, duration: seconds) }
+            })
             Text("手动浇水不受湿度阈值限制；设备执行安全保护与限时停止。").font(.caption).foregroundStyle(palette.secondary)
         }
     }

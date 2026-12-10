@@ -86,6 +86,22 @@ struct WateringStatusIcon: View {
 }
 
 // Manual duration is a local per-device preference, not the hardware safety limit.
+// Anchor the same native confirmation to the watering button on every screen.
+struct WateringConfirmation: ViewModifier {
+    @Binding var isPresented: Bool
+    let seconds: Int
+    let onConfirm: (Int) -> Void
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("开始浇水？", isPresented: $isPresented, titleVisibility: .visible) {
+            Button("浇水 \(seconds) 秒") { onConfirm(seconds) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("仅发送一次限时指令，以设备上报的状态为准。")
+        }
+    }
+}
+
 enum ManualWaterDuration {
     private static func key(for id: String) -> String { "manualWaterDuration.v1." + id }
 

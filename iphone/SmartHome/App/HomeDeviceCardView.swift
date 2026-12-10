@@ -12,9 +12,12 @@ struct HomeDeviceCardView: View {
     let selected: Bool
     let open: () -> Void
     let water: () -> Void
+    let startWater: (Int) -> Void
     let onPower: (Capability, JSONValue) -> Void
     let powerAllowed: (Capability, JSONValue) -> Bool
     let favorite: Bool
+    @State private var confirmingWater = false
+    @State private var confirmedSeconds = 5
 
     private var status: (String, String, Color) {
         switch card.status {
@@ -111,7 +114,14 @@ struct HomeDeviceCardView: View {
                 Divider()
                 let stopping = card.canStop
                 let reason = stopping ? nil : wateringBlockedReason
-                Button(action: water) {
+                Button {
+                    if stopping {
+                        water()
+                    } else if startAllowed, let config = card.appliedConfig {
+                        confirmedSeconds = ManualWaterDuration.resolved(for: card.id, maximum: config.maxPumpDurationSeconds)
+                        confirmingWater = true
+                    }
+                } label: {
                     WateringActionLabel(title: "浇水", running: stopping, busy: busy,
                                         reason: reason, cooldownDeadline: card.wateringCooldownDeadline,
                                         feedback: feedback, reading: card.reading)
@@ -122,6 +132,7 @@ struct HomeDeviceCardView: View {
                 .accessibilityLabel(stopping ? "停止 \(card.device.name) 浇水" : "为 \(card.device.name) 浇水")
                 .accessibilityHint(reason ?? (stopping ? "当前正在浇水" : ""))
                 .accessibilityIdentifier((favorite ? "favoriteWater." : "water.") + card.id)
+                .modifier(WateringConfirmation(isPresented: $confirmingWater, seconds: confirmedSeconds, onConfirm: startWater))
             }
         }
         .padding(16)
