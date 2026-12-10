@@ -120,7 +120,7 @@ python3 smart-soil/scripts/create-device-header.py \
   --cloud-ca /secure/root-ca.pem
 ```
 
-默认输出 `smart-soil/include/device_secrets.h` 和 `smart-soil/device-qr.json`；已有设备应保留原文件，新设备注册记录须安全合并到远端注册文件，不能直接覆盖全部旧设备注册信息。若服务不使用 `/soil` 路由，省略 `--cloud-path /soil`。证书更新时需维护可信证书指纹，不要关闭 TLS 校验。
+默认输出 `smart-soil/include/device_secrets.h` 和 `smart-soil/device-qr.json`；已有设备应保留原文件，新设备注册记录须安全合并到远端注册文件，不能直接覆盖全部旧设备注册信息。若服务不使用 `/soil` 路由，省略 `--cloud-path /soil`。证书更新由可信 CA 验证自动适配，不要关闭证书链或 IP 身份校验。
 
 ## 三、iPhone / iPad 客户端（iphone）
 
@@ -448,13 +448,13 @@ VERIFY
 
 新版本固件通过可信根 CA、证书链、IP SAN 与 SNTP 自动校时验证远端，正常 Caddy 证书续签无需再次烧录。已有设备迁移须先获得可信 CA 根证书，并只更新现有头文件，不重新生成二维码或设备私钥：
 
-\`\`\`bash
+```bash
 python3 smart-soil/scripts/prepare-cloud-trust.py --ca /secure/root-ca.pem --check-only
 python3 smart-soil/scripts/prepare-cloud-trust.py --ca /secure/root-ca.pem
 bash smart-soil/scripts/sdk-build.sh debug
 # 断开水泵供电后再执行烧录
 bash smart-soil/scripts/sdk-build.sh debug flash /dev/cu.usbserial-110
 bash smart-soil/scripts/sdk-build.sh debug monitor /dev/cu.usbserial-110
-\`\`\`
+```
 
 更换根 CA 前通过已有的受认证 WSS 通道更新版本化信任配置，详见 [TLS 信任与迁移说明](docs/TLS_TRUST.md)。

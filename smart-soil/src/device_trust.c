@@ -23,6 +23,7 @@ typedef struct {
     unsigned char digest[32];
 } trust_record_t;
 
+static uint32_t current_version;
 static bool valid_ca(const char *pem,mbedtls_x509_crt *ca)
 {
     if (!pem) return false;
@@ -60,12 +61,14 @@ static bool read_record(trust_record_t *record,bool *exists)
 }
 uint32_t device_trust_version(void)
 {
+    if (current_version) return current_version;
     trust_record_t *r=calloc(1,sizeof *r);
     if (!r) return 0;
     bool exists=false;
     bool ok=read_record(r,&exists);
     uint32_t version=ok?(exists?r->version:1):0;
     memset(r,0,sizeof *r);free(r);
+    if (version) current_version=version;
     return version;
 }
 bool device_trust_load(mbedtls_x509_crt *ca)
@@ -74,6 +77,7 @@ bool device_trust_load(mbedtls_x509_crt *ca)
     if (!r) return false;
     bool exists=false,ok=read_record(r,&exists);
     if (ok) ok=valid_ca(exists?r->pem:DEVICE_CLOUD_CA_PEM,ca);
+    if (ok) current_version=exists?r->version:1;
     if (!ok) printf("Cloud CA trust storage invalid: fail closed\r\n");
     memset(r,0,sizeof *r);free(r);
     return ok;
@@ -111,6 +115,7 @@ bool device_trust_update(uint32_t version,const char *pem,const mbedtls_x509_crt
     }
     memset(record,0,sizeof *record);free(record);
     mbedtls_x509_crt_free(&next);
+    if (good) current_version=version;
     printf("Cloud CA rotation %s, version=%lu\r\n",good?"committed":"rejected",(unsigned long)version);
     return good;
 }
