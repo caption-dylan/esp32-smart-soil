@@ -283,3 +283,43 @@ struct ToolbarSaveLabel: View {
     }
 }
 
+
+
+// Use the same surfaces for native lists/forms and the home cards.
+// Keep List's native swipe gestures instead of overlaying custom drag gestures.
+struct StudioListTheme: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    func body(content: Content) -> some View {
+        let palette = HomePalette(scheme: scheme, contrast: contrast)
+        content
+            .scrollContentBackground(.hidden)
+            .background(palette.background)
+            .tint(palette.accent)
+    }
+}
+
+struct StudioRowTheme: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    func body(content: Content) -> some View {
+        let palette = HomePalette(scheme: scheme, contrast: contrast)
+        content
+            .listRowBackground(palette.surface)
+            .listRowSeparatorTint(palette.border)
+    }
+}
+
+struct StudioCompactSheet: ViewModifier {
+    let height: CGFloat?
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    func body(content: Content) -> some View {
+        let initial: PresentationDetent = height.map { .height($0) } ?? .medium
+        content
+            .presentationDetents(dynamicType.isAccessibilitySize ? [.large] : [initial, .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(HomePalette(scheme: scheme, contrast: contrast).background)
+    }
+}

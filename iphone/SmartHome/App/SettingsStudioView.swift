@@ -33,6 +33,9 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 struct SettingsMenu: View {
     let selected: SettingsCategory?
     let onSelect: (SettingsCategory) -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var palette: HomePalette { HomePalette(scheme: scheme, contrast: contrast) }
     var body: some View {
         List {
             Section("家庭") { rows([.homes, .rooms, .devices]) }
@@ -40,6 +43,7 @@ struct SettingsMenu: View {
             Section("应用") { rows([.appearance, .about]) }
         }
         .listStyle(.insetGrouped)
+        .modifier(StudioListTheme())
         .navigationTitle("设置")
     }
     private func rows(_ categories: [SettingsCategory]) -> some View {
@@ -48,16 +52,19 @@ struct SettingsMenu: View {
                 HStack(spacing: 10) {
                     Image(systemName: category.symbol)
                         .font(.body)
+                        .foregroundStyle(palette.accent)
                         .frame(width: 24)
                         .accessibilityHidden(true)
-                    Text(category.title)
+                    Text(category.title).foregroundStyle(palette.primary)
                     Spacer(minLength: 8)
                     Image(systemName: selected == category ? "checkmark" : "chevron.right")
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
                 }
                 .frame(minHeight: 44).contentShape(Rectangle())
                 .alignmentGuide(.listRowSeparatorLeading) { _ in 34 }
-            }.buttonStyle(.plain).accessibilityIdentifier("settings.category." + category.rawValue).accessibilityAddTraits(selected == category ? .isSelected : [])
+            }.buttonStyle(.plain)
+                .modifier(StudioRowTheme())
+                .accessibilityIdentifier("settings.category." + category.rawValue).accessibilityAddTraits(selected == category ? .isSelected : [])
         }
     }
 }
@@ -105,7 +112,13 @@ struct SettingsDetail: View {
         let name: String
         let kind: Int
     }
-    private var writable: Bool { started && model.phase == .ready && !model.refreshFailed && !model.managing && !model.refreshing }
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var palette: HomePalette { HomePalette(scheme: scheme, contrast: contrast) }
+    // Do not dim/recolor all list rows when a pull-to-refresh starts and ends.
+    // The action itself still requires the stricter writable check.
+    private var rowsAvailable: Bool { started && model.phase == .ready && !model.refreshFailed }
+    private var writable: Bool { started && model.canManageResources }
     var body: some View {
         content
         .refreshable {
@@ -136,10 +149,12 @@ struct SettingsDetail: View {
                 SettingsNameEditor(title: value == nil ? "新增家庭" : "重命名家庭", name: value?.name ?? "", rooms: [], roomID: nil, showsRoom: false) { name, _ in
                     await model.manage(value.map { .renameHome($0.id, name) } ?? .createHome(name))
                 }
+                .modifier(StudioCompactSheet(height: 250))
             case .room(let home, let value):
                 SettingsNameEditor(title: value == nil ? "新增房间" : "重命名房间", name: value?.name ?? "", rooms: [], roomID: nil, showsRoom: false) { name, _ in
                     await model.manage(value.map { .renameRoom($0.id, name) } ?? .createRoom(home, name))
                 }
+                .modifier(StudioCompactSheet(height: 250))
             case .device(let value):
                 DeviceLocationEditor(model: model, device: value)
             }
@@ -154,6 +169,7 @@ struct SettingsDetail: View {
                 }
                 return result
             }
+            .modifier(StudioCompactSheet(height: target.kind == 2 ? nil : 280))
         }
         .confirmationDialog("保存服务地址？", isPresented: $confirmServer, titleVisibility: .visible) {
             Button("保存，下次启动生效") {
@@ -182,6 +198,7 @@ struct SettingsDetail: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .modifier(StudioListTheme())
         } else {
             Form {
                 // Keep feedback in a permanent row; request progress belongs to its button.
@@ -190,6 +207,7 @@ struct SettingsDetail: View {
                         Label(status ?? "操作结果将在此显示", systemImage: "info.circle")
                             .font(.subheadline).foregroundStyle(.secondary)
                             .accessibilityIdentifier("settingsFeedback")
+                        .modifier(StudioRowTheme())
                     }
                 }
                 switch category {
@@ -201,6 +219,7 @@ struct SettingsDetail: View {
                 default: EmptyView()
                 }
             }
+            .modifier(StudioListTheme())
             .transaction { $0.animation = nil }
         }
     }
@@ -245,45 +264,51 @@ struct SettingsDetail: View {
     }
 
     @ViewBuilder private var loadNotice: some View {
-        if !started { Section { Text("请先在连接与诊断中配置服务地址。").foregroundStyle(.secondary) } }
+        if !started { Section { Text("请先在连接与诊断中配置服务地址。").foregroundStyle(palette.secondary) }.modifier(StudioRowTheme()) }
         else if model.refreshFailed || model.phase != .ready {
-            Section { Text(model.refreshFailed ? "刷新失败，保留上次记录。请下拉重试。" : "下拉刷新家庭数据").foregroundStyle(.secondary) }
+            Section { Text(model.refreshFailed ? "刷新失败，保留上次记录。请下拉重试。" : "下拉刷新家庭数据").foregroundStyle(palette.secondary) }
+                .modifier(StudioRowTheme())
         }
     }
     @ViewBuilder private var homes: some View {
         loadNotice
         Section {
-            if model.homes.isEmpty { Text("暂无家庭").foregroundStyle(.secondary) }
+            if model.homes.isEmpty { Text("暂无家庭").foregroundStyle(palette.secondary).modifier(StudioRowTheme()) }
             ForEach(model.homes) { home in
-                Button { editor = .home(home) } label: {
+                Button { if writable { editor = .home(home) } } label: {
                     HStack(spacing: 12) {
                         Label(home.name, systemImage: model.selectedHomeID == home.id ? "checkmark.circle.fill" : "house")
                         Spacer(minLength: 8)
                         if model.selectedHomeID == home.id {
-                            Text("当前家庭").font(.caption).foregroundStyle(.secondary)
+                            Text("当前家庭").font(.caption).foregroundStyle(palette.secondary).contentTransition(.identity)
                         }
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                             .accessibilityHidden(true)
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(!writable)
+                .foregroundStyle(palette.primary)
+                .disabled(!rowsAvailable)
+                .modifier(StudioRowTheme())
                 .accessibilityIdentifier("settings.editHome." + home.id)
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     // A red action opens confirmation; it must not optimistically remove the row.
                     Button {
+                        guard writable, !model.rooms.contains(where: { $0.homeId == home.id }),
+                              !model.cards.contains(where: { $0.device.homeId == home.id }) else { return }
                         pendingDelete = DeleteTarget(id: home.id, name: home.name, kind: 0)
                     } label: {
-                        Label("删除", systemImage: "trash")
+                        Image(systemName: "trash")
                     }
                     .tint(.red)
                     .disabled(!writable || model.rooms.contains { $0.homeId == home.id } || model.cards.contains { $0.device.homeId == home.id })
                     .accessibilityLabel("删除家庭 " + home.name)
                     if model.selectedHomeID != home.id {
                         Button {
+                            guard writable else { return }
                             model.selectHome(home.id)
                         } label: {
-                            Label("设为当前", systemImage: "checkmark.circle")
+                            Image(systemName: "checkmark.circle")
                         }
                         .tint(.accentColor).disabled(!writable)
                         .accessibilityLabel("将 " + home.name + " 设为当前家庭")
@@ -297,7 +322,7 @@ struct SettingsDetail: View {
         ForEach(model.homes) { home in
             Section(home.name) {
                 ForEach(model.rooms.filter { $0.homeId == home.id }) { room in
-                    Button { editor = .room(home.id, room) } label: {
+                    Button { if writable { editor = .room(home.id, room) } } label: {
                         HStack {
                             Label(room.name, systemImage: "square.grid.2x2")
                             Spacer(minLength: 8)
@@ -306,13 +331,16 @@ struct SettingsDetail: View {
                         }.frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(!writable)
+                    .foregroundStyle(palette.primary)
+                    .disabled(!rowsAvailable)
+                    .modifier(StudioRowTheme())
                     .accessibilityIdentifier("settings.editRoom." + room.id)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button {
+                            guard writable, !model.cards.contains(where: { $0.device.roomId == room.id }) else { return }
                             pendingDelete = DeleteTarget(id: room.id, name: room.name, kind: 1)
                         } label: {
-                            Label("删除", systemImage: "trash")
+                            Image(systemName: "trash")
                         }
                         .tint(.red)
                         .disabled(!writable || model.cards.contains { $0.device.roomId == room.id })
@@ -320,7 +348,7 @@ struct SettingsDetail: View {
                     }
                 }
                 if !model.rooms.contains(where: { $0.homeId == home.id }) {
-                    Text("暂无房间").foregroundStyle(.secondary)
+                    Text("暂无房间").foregroundStyle(palette.secondary).modifier(StudioRowTheme())
                 }
             }
         }
@@ -334,11 +362,11 @@ struct SettingsDetail: View {
         ForEach(model.homes) { home in
             Section(home.name) {
                 ForEach(model.cards.filter { $0.device.homeId == home.id }) { card in
-                    Button { editor = .device(card.device) } label: {
+                    Button { if writable { editor = .device(card.device) } } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(card.device.name)
-                                Text(model.rooms.first { $0.id == card.device.roomId }?.name ?? "未分配房间").font(.caption).foregroundStyle(.secondary)
+                                Text(card.device.name).foregroundStyle(palette.primary)
+                                Text(model.rooms.first { $0.id == card.device.roomId }?.name ?? "未分配房间").font(.caption).foregroundStyle(palette.secondary)
                             }.frame(minHeight: 44)
                             Spacer(minLength: 8)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
@@ -346,20 +374,23 @@ struct SettingsDetail: View {
                         }.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(!writable)
+                    .foregroundStyle(palette.primary)
+                    .disabled(!rowsAvailable)
+                    .modifier(StudioRowTheme())
                     .accessibilityIdentifier("settings.editDevice." + card.id)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button {
+                            guard writable else { return }
                             pendingDelete = DeleteTarget(id: card.id, name: card.device.name, kind: 2)
                         } label: {
-                            Label("解除绑定", systemImage: "link.badge.minus")
+                            Image(systemName: "link")
                         }
                         .tint(.red).disabled(!writable)
                         .accessibilityLabel("解除绑定 " + card.device.name)
                     }
                 }
                 if !model.cards.contains(where: { $0.device.homeId == home.id }) {
-                    Text("暂无设备").foregroundStyle(.secondary)
+                    Text("暂无设备").foregroundStyle(palette.secondary).modifier(StudioRowTheme())
                 }
             }
         }
@@ -389,6 +420,7 @@ struct SettingsDetail: View {
             }.buttonStyle(StableRequestButtonStyle(busy: diagnosticAction == .remote)).disabled(diagnostics == nil || !started || diagnosticBusy)
             Text("仅检查身份认证和家庭读取，不发送设备控制指令。").font(.caption).foregroundStyle(.secondary)
         }
+        .modifier(StudioRowTheme())
         Section {
             Text("HTTPS 服务地址").font(.subheadline)
             TextField("https://公网IP/soil", text: $server.draft)
@@ -412,6 +444,7 @@ struct SettingsDetail: View {
                 Button("清除服务地址") { confirmDisconnect = true }.frame(minHeight: 44).disabled(server.checking)
             }
         } header: { Text("远端服务配置") } footer: { Text("可手动输入或扫描包含 HTTPS 地址的二维码，支持根地址及 /soil。测试连接并保存后，下次启动自动连接。") }
+        .modifier(StudioRowTheme())
         Section("局域网") {
             Button("权限检查与连接模式", action: onHelp).frame(minHeight: 44)
             if diagnostics != nil && started {
@@ -436,6 +469,7 @@ struct SettingsDetail: View {
                 Text("校验证书指纹及设备 ID 后才保存。此操作可能触发系统局域网授权提示。").font(.caption).foregroundStyle(.secondary)
             }
         }
+        .modifier(StudioRowTheme())
     }
     @ViewBuilder private var identitySection: some View {
         Section("安装实例身份") {
@@ -466,9 +500,11 @@ struct SettingsDetail: View {
                 RequestActionLabel(title: "验证当前身份", busy: diagnosticAction == .verifyIdentity)
             }.buttonStyle(StableRequestButtonStyle(busy: diagnosticAction == .verifyIdentity)).disabled(diagnostics == nil || !started || diagnosticBusy)
         }
+        .modifier(StudioRowTheme())
         Section("身份恢复") {
             Text("当前协议尚未提供身份迁移、备份或恢复机制。不要删除 App 的 Keychain 身份；丢失身份可能无法访问原家庭。").foregroundStyle(.secondary)
         }
+        .modifier(StudioRowTheme())
     }
     private var permissions: some View {
         Section("按需授权") {
@@ -476,6 +512,7 @@ struct SettingsDetail: View {
             Button("打开系统 App 设置", action: openAppSettings).frame(minHeight: 44)
             Text("摄像头仅在扫码时申请；局域网用于实际连接设备。无需位置、蓝牙或通知权限。").font(.caption).foregroundStyle(.secondary)
         }
+        .modifier(StudioRowTheme())
     }
     private var about: some View {
         Section("Smart Home") {
@@ -485,6 +522,7 @@ struct SettingsDetail: View {
             Text("智能浇水设备 · Smart Home Studio 1.0").foregroundStyle(.secondary)
             Button("使用帮助", action: onHelp).frame(minHeight: 44)
         }
+        .modifier(StudioRowTheme())
     }
     private func runDiagnostic(_ action: DiagnosticAction, refreshIfNeeded: Bool = false,
                                failure: String = "未能确认验证结果，请检查网络、权限及设备身份后重试。",
@@ -524,6 +562,7 @@ private struct AppearanceOptionsView: View {
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .modifier(StudioRowTheme())
                 .accessibilityIdentifier("appearance." + option.rawValue)
                 .accessibilityAddTraits(selection == option ? .isSelected : [])
             }
@@ -537,6 +576,7 @@ private struct AppearanceOptionsView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("当前外观")
                 .accessibilityValue(scheme == .dark ? "深色" : "浅色")
+                .modifier(StudioRowTheme())
                 .accessibilityIdentifier("appearance.effective")
         }
     }
@@ -587,6 +627,7 @@ struct DeviceLocationEditor: View {
                 }
                 if let result { Text(settingsResultText(result)).foregroundStyle(.secondary) }
             }.disabled(busy)
+                .modifier(StudioListTheme())
                 .navigationTitle("编辑设备").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
@@ -604,6 +645,7 @@ struct DeviceLocationEditor: View {
                     }
                 }
         }.interactiveDismissDisabled(busy)
+            .modifier(StudioCompactSheet(height: nil))
     }
 }
 
@@ -630,6 +672,7 @@ private struct SettingsNameEditor: View {
                 }
                 if let result { Text(settingsResultText(result)).foregroundStyle(.secondary) }
             }.disabled(busy)
+                .modifier(StudioListTheme())
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
@@ -679,6 +722,7 @@ private struct SettingsDeleteView: View {
                     RequestActionLabel(title: device ? "确认解除绑定" : "确认删除", busy: busy)
                 }.buttonStyle(StableRequestButtonStyle(busy: busy)).disabled(busy || (device && !disconnected) || result == .uncertain)
             }.disabled(busy)
+                .modifier(StudioListTheme())
                 .navigationTitle(device ? "解除绑定" : "删除确认").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) } }
         }.interactiveDismissDisabled(busy)

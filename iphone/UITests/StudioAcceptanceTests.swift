@@ -162,6 +162,7 @@ final class StudioAcceptanceTests: XCTestCase {
         XCTAssertTrue(addHome.waitForExistence(timeout: 10))
         tap(addHome, scroll: false)
         assertText("新增家庭")
+        capture("management-compact-home-editor")
         tap(app.buttons["取消"].firstMatch, scroll: false)
 
         // Return to settings root on compact screens; the split menu remains on iPad.
@@ -184,6 +185,8 @@ final class StudioAcceptanceTests: XCTestCase {
         let unbind = app.buttons["解除绑定 Smart Soil"].firstMatch
         XCTAssertFalse(unbind.exists && unbind.isHittable)
         row.swipeLeft()
+        XCTAssertTrue(unbind.waitForExistence(timeout: 10))
+        capture("management-icon-only-swipe")
         tap(unbind, scroll: false)
         XCTAssertTrue(app.switches["已断开设备及水泵电源"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["确认解除绑定"].firstMatch.isEnabled)
