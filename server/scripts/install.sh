@@ -15,4 +15,4 @@ if [[ ! -f /etc/smart-home/server.env ]]; then
   install -m 0640 -o root -g smart-home configs/server.env.example /etc/smart-home/server.env
 fi
 systemctl daemon-reload
-echo "Configure /etc/smart-home/server.env and enrollment.json; then systemctl enable --now smart-home."
+echo "Smart Home executable and systemd service installed; existing config and data preserved."
