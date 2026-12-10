@@ -122,15 +122,18 @@ static bool handshake(device_tls_t *t)
 {
     mbedtls_ssl_set_bio(&t->ssl,&t->net,mbedtls_net_send,mbedtls_net_recv,mbedtls_net_recv_timeout);
     uint32_t start=device_now_ms();
-    int rc;
-    do {
-        rc=mbedtls_ssl_handshake(&t->ssl);
+    for (;;) {
+        int rc=mbedtls_ssl_handshake(&t->ssl);
+        /* A successful handshake is complete even when its last blocking
+         * read crosses the retry deadline. Do not reject rc=0 as a timeout. */
+        if(rc==0)return true;
+        if(rc!=MBEDTLS_ERR_SSL_WANT_READ && rc!=MBEDTLS_ERR_SSL_WANT_WRITE)
+            return tls_result("handshake",rc);
         if((uint32_t)(device_now_ms()-start)>20000U){
             printf("TLS handshake deadline: rc=%d, free_heap=%u\r\n",rc,(unsigned)esp_get_free_heap_size());
             return false;
         }
-    }while(rc==MBEDTLS_ERR_SSL_WANT_READ||rc==MBEDTLS_ERR_SSL_WANT_WRITE);
-    return tls_result("handshake",rc);
+    }
 }
 bool device_tls_cloud(device_tls_t *t)
 {
