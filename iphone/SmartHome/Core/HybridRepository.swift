@@ -1,6 +1,6 @@
 import Foundation
 
-public actor HybridRepository: HomeRepository, ManagementRepository {
+public actor HybridRepository: HomeRepository, ManagementRepository, AutomationRepository {
     private let remote: any HomeRepository
     private let local: any DeviceLocalProvider
     private let accessGate: LocalAccessGate?
@@ -21,6 +21,31 @@ public actor HybridRepository: HomeRepository, ManagementRepository {
             if try await local.isPendingSetup(hardwareID: device.hardwareId) == false { devices.append(device) }
         }
         return HomeSnapshot(homes: snapshot.homes, rooms: snapshot.rooms, devices: devices)
+    }
+    private func automation() throws -> any AutomationRepository {
+        guard let value = remote as? any AutomationRepository else { throw SmartHomeError.unavailable }
+        return value
+    }
+    public func automationRules(homeID: String) async throws -> [AutomationRule] {
+        try await automation().automationRules(homeID: homeID)
+    }
+    public func automationLogs(homeID: String) async throws -> [AutomationExecutionLog] {
+        try await automation().automationLogs(homeID: homeID)
+    }
+    public func createAutomation(homeID: String, input: AutomationRuleInput) async throws -> AutomationRule {
+        try await automation().createAutomation(homeID: homeID, input: input)
+    }
+    public func updateAutomation(id: String, input: AutomationRuleInput) async throws -> AutomationRule {
+        try await automation().updateAutomation(id: id, input: input)
+    }
+    public func deleteAutomation(id: String) async throws {
+        try await automation().deleteAutomation(id: id)
+    }
+    public func executeAutomation(id: String) async throws -> [AutomationExecutionLog] {
+        try await automation().executeAutomation(id: id)
+    }
+    public func automationEvent(homeID: String, event: String) async throws -> Int {
+        try await automation().automationEvent(homeID: homeID, event: event)
     }
     private func management() throws -> any ManagementRepository {
         guard let value = remote as? any ManagementRepository else { throw SmartHomeError.unavailable }
