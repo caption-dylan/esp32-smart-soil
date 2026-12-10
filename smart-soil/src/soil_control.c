@@ -5,9 +5,44 @@
 
 static uint32_t elapsed(uint32_t now, uint32_t then) { return now - then; }
 
+soil_schedule_t soil_schedule_default(void)
+{
+    return (soil_schedule_t){
+        .morning_start=6*60, .morning_end=10*60,
+        .evening_start=17*60, .evening_end=21*60,
+        .utc_offset_minutes=480, .enabled=true
+    };
+}
+bool soil_schedule_valid(const soil_schedule_t *s)
+{
+    return s && s->morning_start<1440 && s->morning_end<1440 &&
+        s->evening_start<1440 && s->evening_end<1440 &&
+        s->morning_start!=s->morning_end && s->evening_start!=s->evening_end &&
+        s->utc_offset_minutes>=-720 && s->utc_offset_minutes<=840;
+}
+static bool in_window(uint16_t minute,uint16_t begin,uint16_t end)
+{
+    return begin<end ? minute>=begin && minute<end :
+        minute>=begin || minute<end;
+}
+bool soil_schedule_allowed(const soil_schedule_t *s,uint16_t minute)
+{
+    if (!soil_schedule_valid(s) || minute>=1440) return false;
+    if (!s->enabled) return true;
+    return in_window(minute,s->morning_start,s->morning_end) ||
+           in_window(minute,s->evening_start,s->evening_end);
+}
+static bool automatic_allowed(const soil_control_t *s)
+{
+    return s->schedule_valid && s->clock_valid &&
+           soil_schedule_allowed(&s->schedule,s->local_minute);
+}
+
 void soil_control_init(soil_control_t *s, uint32_t now)
 {
     memset(s, 0, sizeof(*s));
+    s->schedule=soil_schedule_default();
+    s->schedule_valid=true;
     s->config.version = 1;
     s->config.dry_raw = SOIL_DRY_RAW;
     s->config.wet_raw = SOIL_WET_RAW;
@@ -84,9 +119,16 @@ bool soil_control_manual(soil_control_t *s, bool enabled, uint32_t seconds, uint
     return true;
 }
 
+void soil_control_set_clock(soil_control_t *s, bool valid, uint16_t minute, uint32_t now)
+{
+    s->clock_valid=valid && minute<1440;
+    if (s->clock_valid) s->local_minute=minute;
+    if (s->running && !s->manual && !automatic_allowed(s)) soil_control_stop(s,now);
+}
 void soil_control_tick(soil_control_t *s, uint32_t now)
 {
-    if (s->running && (!s->healthy || elapsed(now, s->started_ms) >= s->duration_ms ||
+    if (s->running && (!s->healthy || (!s->manual && !automatic_allowed(s)) ||
+        elapsed(now, s->started_ms) >= s->duration_ms ||
         elapsed(now, s->started_ms) >= 30000U)) soil_control_stop(s, now);
 }
 
@@ -106,7 +148,7 @@ void soil_control_sample(soil_control_t *s, bool healthy, uint16_t raw, uint32_t
     if (s->moisture <= s->config.threshold) s->requested = true;
     else if (s->moisture >= s->config.threshold + s->config.hysteresis) s->requested = false;
     soil_control_tick(s, now);
-    if (!s->config.auto_mode || !s->requested) {
+    if (!s->config.auto_mode || !s->requested || !automatic_allowed(s)) {
         if (s->running && !s->manual) soil_control_stop(s, now);
     } else if (can_start(s, now)) start(s, s->config.max_seconds, false, now);
 }

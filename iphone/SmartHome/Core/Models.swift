@@ -93,6 +93,41 @@ public struct DeviceState: Codable, Sendable, Equatable {
     public var autoMode: Bool? { properties["autoMode"]?.bool }
     public var safetyLocked: Bool? { properties["safetyLocked"]?.bool }
 }
+public struct WateringSchedule: Codable, Sendable, Equatable {
+    public var enabled: Bool
+    public var utcOffsetMinutes: Int
+    public var morningStartMinute: Int
+    public var morningEndMinute: Int
+    public var eveningStartMinute: Int
+    public var eveningEndMinute: Int
+
+    public static let safeDefault = WateringSchedule(
+        enabled: true, utcOffsetMinutes: 480,
+        morningStartMinute: 360, morningEndMinute: 600,
+        eveningStartMinute: 1020, eveningEndMinute: 1260
+    )
+    public var valid: Bool {
+        (-720...840).contains(utcOffsetMinutes) &&
+        [morningStartMinute, morningEndMinute, eveningStartMinute, eveningEndMinute].allSatisfy { (0..<1440).contains($0) } &&
+        morningStartMinute != morningEndMinute && eveningStartMinute != eveningEndMinute
+    }
+    public func allows(minute: Int) -> Bool {
+        guard valid, (0..<1440).contains(minute) else { return false }
+        if !enabled { return true }
+        func inside(_ start: Int, _ end: Int) -> Bool {
+            start < end ? (minute >= start && minute < end) : (minute >= start || minute < end)
+        }
+        return inside(morningStartMinute,morningEndMinute) || inside(eveningStartMinute,eveningEndMinute)
+    }
+    public var offsetDescription: String {
+        let sign = utcOffsetMinutes < 0 ? "-" : "+"
+        let total = abs(utcOffsetMinutes)
+        return String(format: "UTC%@%02d:%02d", sign, total / 60, total % 60)
+    }
+    public static func clockLabel(_ minute: Int) -> String {
+        String(format: "%02d:%02d", minute / 60, minute % 60)
+    }
+}
 public struct DeviceConfig: Codable, Sendable, Equatable {
     public let deviceId: String
     public var autoMode: Bool
@@ -101,6 +136,9 @@ public struct DeviceConfig: Codable, Sendable, Equatable {
     public var maxPumpDurationSeconds: Int
     public var pumpCooldownSeconds: Int
     public var reportIntervalSeconds: Int
+    // Optional to decode older server records, which did not include a schedule.
+    public var wateringSchedule: WateringSchedule? = nil
+    public var resolvedSchedule: WateringSchedule { wateringSchedule ?? .safeDefault }
     public var dryRaw: Int?
     public var wetRaw: Int?
     public var version: Int

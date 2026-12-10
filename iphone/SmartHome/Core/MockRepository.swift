@@ -168,6 +168,24 @@ public actor MockRepository: HomeRepository, ManagementRepository {
             case "autoMode": guard let v = value.bool else { throw SmartHomeError.invalidInput }; c.autoMode = v
             case "moistureThreshold": guard let v = value.double else { throw SmartHomeError.invalidInput }; c.moistureThreshold = v
             case "moistureHysteresis": guard let v = value.double else { throw SmartHomeError.invalidInput }; c.moistureHysteresis = v
+            case "wateringSchedule":
+                guard case .object(let values) = value,
+                      let enabled = values["enabled"]?.bool,
+                      let offset = values["utcOffsetMinutes"]?.double,
+                      let a = values["morningStartMinute"]?.double,
+                      let b = values["morningEndMinute"]?.double,
+                      let x = values["eveningStartMinute"]?.double,
+                      let y = values["eveningEndMinute"]?.double,
+                      [offset,a,b,x,y].allSatisfy({ $0.isFinite && $0.rounded() == $0 }),
+                      [-720.0,840.0].contains(offset),
+                      [a,b,x,y].allSatisfy({ (0..<1440).contains(Int($0)) }) else { throw SmartHomeError.invalidInput }
+                let schedule = WateringSchedule(
+                    enabled: enabled, utcOffsetMinutes: Int(offset),
+                    morningStartMinute: Int(a), morningEndMinute: Int(b),
+                    eveningStartMinute: Int(x), eveningEndMinute: Int(y)
+                )
+                guard schedule.valid else { throw SmartHomeError.invalidInput }
+                c.wateringSchedule = schedule
             case "maxPumpDurationSeconds":
                 guard let v = value.double, (1...30).contains(v), v.rounded() == v else { throw SmartHomeError.invalidInput }; c.maxPumpDurationSeconds = Int(v)
             case "dryRaw", "wetRaw":
@@ -181,7 +199,7 @@ public actor MockRepository: HomeRepository, ManagementRepository {
             default: throw SmartHomeError.invalidInput
             }
         }
-        guard ((c.dryRaw == nil && c.wetRaw == nil) || c.calibrated), (0...95).contains(c.moistureThreshold), c.moistureHysteresis >= 1, c.stopThreshold <= 100, !c.autoMode || c.calibrated else { throw SmartHomeError.invalidInput }
+        guard ((c.dryRaw == nil && c.wetRaw == nil) || c.calibrated), (0...95).contains(c.moistureThreshold), c.moistureHysteresis >= 1, c.stopThreshold <= 100, (!c.autoMode || c.calibrated), c.resolvedSchedule.valid else { throw SmartHomeError.invalidInput }
         c.version += 1; c.updatedAt = Date(); configs[deviceID] = c
         stopTasks.removeValue(forKey: deviceID)?.cancel()
         var p = state.properties; p["autoMode"] = .bool(c.autoMode); p["pumpEnabled"] = .bool(false)

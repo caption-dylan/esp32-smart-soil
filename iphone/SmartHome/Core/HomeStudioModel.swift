@@ -511,6 +511,7 @@ public final class HomeStudioModel {
         guard draft.expectedVersion == config.version else { return .conflict }
         guard draft.valid, let changes = draft.changes(from: config), !changes.isEmpty else { return .rejected }
         if changes.keys.contains("autoMode") && !card.device.supports("autoMode", writable: true) { return .rejected }
+        if changes.keys.contains("wateringSchedule") && !card.device.supports("autoMode", writable: true) { return .rejected }
         if changes.keys.contains("moistureThreshold") && !card.device.supports("moistureThreshold", writable: true) { return .rejected }
         if (changes.keys.contains("dryRaw") || changes.keys.contains("wetRaw")) && !card.device.supports("soilMoisture") { return .rejected }
         if changes.keys.contains("maxPumpDurationSeconds") && !card.device.supports("pump", writable: true) { return .rejected }

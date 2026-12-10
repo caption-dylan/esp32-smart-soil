@@ -22,6 +22,7 @@ func parseParams(b json.RawMessage,v any){
 	if string(b)=="null"||dec.Decode(v)!=nil{invalid("Invalid command parameters")}
 }
 func validateConfig(v model.DeviceConfig){
+	if v.WateringSchedule!=nil && !v.WateringSchedule.Valid(){invalid("Invalid watering schedule") }
 	if v.MoistureThreshold<0||v.MoistureThreshold>95||v.MoistureHysteresis<1||v.MoistureThreshold+v.MoistureHysteresis>100||v.MaxPumpDurationSeconds<1||v.MaxPumpDurationSeconds>30||v.PumpCooldownSeconds<30||v.PumpCooldownSeconds>86400||v.ReportIntervalSeconds<2||v.ReportIntervalSeconds>300{invalid("Configuration outside safety bounds")}
 	if (v.DryRaw==nil)!=(v.WetRaw==nil){invalid("Both calibration values required")}
 	if v.DryRaw!=nil&&(*v.DryRaw>1023||*v.WetRaw<0||*v.DryRaw-*v.WetRaw<20){invalid("Invalid calibration range")}
@@ -142,9 +143,12 @@ func(s *Server)commandRoutes(){
 		case "moistureThreshold","moistureHysteresis":requireCapability(d,"moistureThreshold")
 		case "maxPumpDurationSeconds","pumpCooldownSeconds":requireCapability(d,"pump")
 		case "reportIntervalSeconds","dryRaw","wetRaw":
+        case "wateringSchedule":requireCapability(d,"autoMode")
 		default:invalid("Unsupported configuration field")
 		};if string(v)=="null"&&k!="dryRaw"&&k!="wetRaw"{invalid("Null configuration value")};m[k]=v}
-		if e:=json.Unmarshal(raw(m),&c);e!=nil{invalid("Invalid configuration value")};validateConfig(c);c.Version++;c.UpdatedAt=now()
+		if e:=json.Unmarshal(raw(m),&c);e!=nil{invalid("Invalid configuration value")};
+        if c.WateringSchedule==nil { s:=model.DefaultWateringSchedule();c.WateringSchedule=&s }
+        validateConfig(c);c.Version++;c.UpdatedAt=now()
 		params:=raw(map[string]any{"config":c,"expectedVersion":in.ExpectedVersion,"changes":in.Changes})
 		cmd:=s.enqueue(q,d,commandInput{CommandID:in.CommandID,Action:"CONFIG_SYNC",Params:params})
 		save(q.q,"device_configs",d.ID,d.ID,c);return accepted(map[string]any{"desiredConfigVersion":c.Version,"command":cmd})

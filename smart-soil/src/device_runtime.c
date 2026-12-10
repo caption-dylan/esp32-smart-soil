@@ -1,4 +1,5 @@
 #include "device_runtime.h"
+#include "device_time.h"
 #include "config.h"
 #include "adc.h"
 #include "pump.h"
@@ -18,6 +19,15 @@
 /* ESP-IDF NVS blob: atomic commit and CRC; no legacy raw flash sector writes. */
 #define STORE_NAMESPACE "smartsoil"
 #define STORE_KEY "binding"
+#define STORE_SCHEDULE_KEY "schedule"
+/* Keep old NVS binding layout/CRC unchanged; schedule uses an independent key.
+ * Changes to both keys are committed together for config updates. */
+#define SCHEDULE_MAGIC 0x53434844U
+typedef struct {
+    uint32_t magic, version;
+    soil_schedule_t schedule;
+    uint32_t crc;
+} schedule_record_t;
 
 typedef struct {
     uint32_t magic, format;
@@ -77,19 +87,54 @@ static void stop_locked(void)
     soil.stopped_ms = device_now_ms();
     apply_output();
 }
-static bool persist(record_t *next)
+static bool persist(record_t *next, const soil_schedule_t *schedule)
 {
     nvs_handle handle;
     if (nvs_open(STORE_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) return false;
     next->magic = STORE_MAGIC;
     next->format = STORE_FORMAT;
     next->crc = crc32(next, offsetof(record_t, crc));
-    esp_err_t result = nvs_set_blob(handle, STORE_KEY, next, sizeof(*next));
-    if (result == ESP_OK) result = nvs_commit(handle);
+    esp_err_t result=nvs_set_blob(handle,STORE_KEY,next,sizeof *next);
+    if(result==ESP_OK && schedule) {
+        schedule_record_t entry={0};
+        entry.magic=SCHEDULE_MAGIC;
+        entry.version=next->config.version;
+        entry.schedule=*schedule;
+        entry.crc=crc32(&entry,offsetof(schedule_record_t,crc));
+        result=nvs_set_blob(handle,STORE_SCHEDULE_KEY,&entry,sizeof entry);
+    }
+    if(result==ESP_OK)result=nvs_commit(handle);
     nvs_close(handle);
     if (result != ESP_OK) return false;
     record = *next;
     return true;
+}
+static void load_schedule(nvs_handle handle)
+{
+    schedule_record_t entry={0};
+    size_t size=sizeof entry;
+    esp_err_t result=nvs_get_blob(handle,STORE_SCHEDULE_KEY,&entry,&size);
+    if(result==ESP_ERR_NVS_NOT_FOUND)return; /* Existing binding keeps safe defaults */
+    if(result!=ESP_OK || size!=sizeof entry || entry.magic!=SCHEDULE_MAGIC ||
+       entry.crc!=crc32(&entry,offsetof(schedule_record_t,crc)) ||
+       !soil_schedule_valid(&entry.schedule) ||
+       entry.version>record.config.version) {
+        soil.schedule_valid=false; /* Allow connection for repair, block auto starts */
+        printf("Watering schedule invalid: automatic pump disabled\r\n");
+        return;
+    }
+    soil.schedule=entry.schedule;
+    soil.schedule_valid=true;
+}
+static void update_clock(uint32_t now)
+{
+#ifdef SMART_SOIL_PROVISIONED
+    uint16_t minute=0;
+    bool valid=device_time_local_minute(soil.schedule.utc_offset_minutes,&minute);
+    soil_control_set_clock(&soil,valid,minute,now);
+#else
+    soil_control_set_clock(&soil,false,0,now);
+#endif
 }
 bool device_runtime_init(void)
 {
@@ -106,16 +151,19 @@ bool device_runtime_init(void)
         if (result == ESP_OK) {
             size_t length = sizeof record;
             result = nvs_get_blob(handle, STORE_KEY, &record, &length);
-            nvs_close(handle);
             if (result == ESP_OK) {
                 storage_ok = length == sizeof record && record.magic == STORE_MAGIC &&
                     record.format == STORE_FORMAT && record.crc == crc32(&record, offsetof(record_t, crc)) &&
                     binding_ok(&record.binding) && soil_config_valid(&record.config);
                 for (unsigned i=0; i<DEVICE_RECENT; i++)
                     storage_ok = storage_ok && text_ok(record.starts[i], sizeof record.starts[i]);
-                if (storage_ok && record.binding.device_id[0] && !record.binding.revoked)
-                    soil.config = record.config;
+                if (storage_ok) {
+                    if(record.binding.device_id[0] && !record.binding.revoked)
+                        soil.config=record.config;
+                    load_schedule(handle);
+                }
             } else if (result != ESP_ERR_NVS_NOT_FOUND) storage_ok = false;
+            nvs_close(handle);
         } else storage_ok = false;
     }
     if (!storage_ok) printf("NVS unavailable or record invalid; networking and pump starts disabled\r\n");
@@ -132,13 +180,15 @@ void device_runtime_sample(void)
     uint16_t raw = 0;
     bool healthy = soil_adc_read(&raw);
     lock();
-    soil_control_sample(&soil, healthy, raw, device_now_ms());
+    uint32_t now=device_now_ms();
+    update_clock(now);
+    soil_control_sample(&soil, healthy, raw, now);
     apply_output();
     unlock();
 }
 void device_runtime_tick(void)
 {
-    lock(); soil_control_tick(&soil, device_now_ms()); apply_output(); unlock();
+    lock(); uint32_t now=device_now_ms(); update_clock(now); soil_control_tick(&soil,now); apply_output(); unlock();
 }
 void device_runtime_snapshot(soil_control_t *out) { lock(); *out = soil; unlock(); }
 bool device_runtime_binding(device_binding_t *out)
@@ -155,7 +205,7 @@ bool device_runtime_provision(const device_binding_t *next)
     if (storage_ok && !record.binding.device_id[0] && !record.binding.revoked) {
         stop_locked();
         record_t *n = malloc(sizeof *n);
-        if (n) { *n = record; n->binding = *next; ok = persist(n); memset(n,0,sizeof *n); free(n); }
+        if (n) { *n = record; n->binding = *next; ok = persist(n,NULL); memset(n,0,sizeof *n); free(n); }
     }
     unlock(); return ok;
 }
@@ -171,7 +221,7 @@ bool device_runtime_register(const char *id, const char *token)
             strcpy(n->binding.device_id, id); strcpy(n->binding.device_token, token);
             memset(n->binding.session_id, 0, sizeof n->binding.session_id);
             memset(n->binding.claim_token, 0, sizeof n->binding.claim_token);
-            ok = persist(n); memset(n,0,sizeof *n); free(n);
+            ok = persist(n,NULL); memset(n,0,sizeof *n); free(n);
         }
     }
     unlock(); return ok;
@@ -186,7 +236,7 @@ static bool clear_binding(bool revoke, bool only_pending)
         record_t *n = calloc(1,sizeof *n);
         if (n) {
             n->config = soil.config; n->binding.revoked = revoke;
-            ok = persist(n); memset(n,0,sizeof *n); free(n);
+            ok = persist(n,&soil.schedule); memset(n,0,sizeof *n); free(n);
         }
         if (ok) storage_ok = true;
         else { storage_ok = false; memset(&record.binding,0,sizeof record.binding); record.binding.revoked=true; }
@@ -233,7 +283,7 @@ device_result_t device_runtime_pump(const char *id, bool enabled, uint32_t secon
             if (!n) result=DEVICE_STORAGE;
             else {
                 *n=record; strcpy(n->starts[n->next_start++ % DEVICE_RECENT],id);
-                if (!persist(n)) result=DEVICE_STORAGE;
+                if (!persist(n,NULL)) result=DEVICE_STORAGE;
                 else {
                     soil=candidate; soil.started_ms=device_now_ms(); apply_output();
                     result=pump_is_running()?DEVICE_OK:DEVICE_SAFETY;
@@ -244,9 +294,9 @@ device_result_t device_runtime_pump(const char *id, bool enabled, uint32_t secon
     }
     remember(id,result); unlock(); return result;
 }
-device_result_t device_runtime_config(const char *id,const soil_config_t *cfg)
+device_result_t device_runtime_config(const char *id,const soil_config_t *cfg,const soil_schedule_t *schedule)
 {
-    if (!id_ok(id) || !soil_config_valid(cfg)) return DEVICE_INVALID;
+    if (!id_ok(id) || !soil_config_valid(cfg) || !soil_schedule_valid(schedule)) return DEVICE_INVALID;
     lock(); device_result_t result;
     if (find_locked(id,&result)) { unlock(); return result; }
     if (!storage_ok || record.binding.revoked || !record.binding.device_id[0]) result=DEVICE_STORAGE;
@@ -260,8 +310,8 @@ device_result_t device_runtime_config(const char *id,const soil_config_t *cfg)
             if (!n) result=DEVICE_STORAGE;
             else {
                 *n=record; n->config=*cfg;
-                if (!persist(n)) result=DEVICE_STORAGE;
-                else {soil=candidate; result=DEVICE_OK;}
+                if (!persist(n,schedule)) result=DEVICE_STORAGE;
+                else {soil=candidate;soil.schedule=*schedule;soil.schedule_valid=true;result=DEVICE_OK;}
                 memset(n,0,sizeof *n); free(n);
             }
         }

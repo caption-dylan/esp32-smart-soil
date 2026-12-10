@@ -156,7 +156,15 @@ func TestProvisionAndDeviceLifecycle(t *testing.T){
 	write(t,c,message("HEARTBEAT",id,map[string]any{}));readType(t,c,"HEARTBEAT_ACK")
 	v:=a.call("GET",prefix+"/commands/cmd-1",token,nil,200);if v["status"]!="SUCCESS"{t.Fatal(v)}
 	a.call("GET",base+"/commands",token,nil,200)
-	config:=map[string]any{"expectedVersion":1,"commandId":"cfg-1","changes":map[string]any{"dryRaw":712,"wetRaw":294,"autoMode":true}}
+    schedule:=model.DefaultWateringSchedule()
+    invalid:=schedule;invalid.MorningEndMinute=invalid.MorningStartMinute
+    a.call("PATCH",base+"/config",token,map[string]any{
+        "expectedVersion":1,"commandId":"bad-schedule",
+        "changes":map[string]any{"wateringSchedule":invalid},
+    },400)
+    config:=map[string]any{"expectedVersion":1,"commandId":"cfg-1","changes":map[string]any{
+        "dryRaw":712,"wetRaw":294,"autoMode":true,"wateringSchedule":schedule,
+    }}
 	a.call("PATCH",base+"/config",token,config,202);readType(t,c,"COMMAND")
 	a.call("PATCH",base+"/config",token,config,202)
 	a.call("PATCH",base+"/config",token,map[string]any{"expectedVersion":1,"commandId":"cfg-2","changes":map[string]any{"autoMode":false}},409)
