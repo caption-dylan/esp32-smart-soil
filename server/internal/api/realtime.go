@@ -163,7 +163,7 @@ func(s *Server)reportState(id string,p *peer,st model.DeviceState,hello bool)mod
 		h:=model.History{ID:fmt.Sprintf("%020d-%s-%s",bucket.Unix(),id,metric),DeviceID:id,Metric:metric,Value:value,RecordedAt:bucket}
 		var n int;check(tx.QueryRow("SELECT count(*) FROM device_history WHERE id=?",h.ID).Scan(&n));if n==0{save(tx,"device_history",h.ID,id,h)}
 	}
-	check(tx.Commit());return st
+	check(tx.Commit());s.automationOnState(id,prev,st,st.ReceivedAt);return st
 }
 func(s *Server)commandResult(id,cmdID,typ,status,errorCode string)model.Command{
 	cmd:=get[model.Command](s.store.DB,"device_commands",cmdID);if cmd.DeviceID!=id{forbidden()}
@@ -178,13 +178,13 @@ func(s *Server)commandResult(id,cmdID,typ,status,errorCode string)model.Command{
 		if status!="SUCCESS"&&status!="FAILED"{invalid("Invalid execution result")};cmd.Status=status;cmd.CompletedAt=&t
 	}
 	if cmd.Status=="FAILED"{if errorCode==""{errorCode="DEVICE_EXECUTION_FAILED"};cmd.ErrorCode=&errorCode}
-	save(s.store.DB,"device_commands",cmd.ID,id,cmd);return cmd
+	save(s.store.DB,"device_commands",cmd.ID,id,cmd);s.automationCommandUpdated(cmd);return cmd
 }
 func(s *Server)markOffline(id string){
 	v,e:=db.Get[model.DeviceState](s.store.DB,"device_states",id)
 	if e!=nil||!v.Online{return}
-	v.Online=false
-	if e=db.Put(s.store.DB,"device_states",id,id,v);e==nil{s.broadcast(id,"DEVICE_OFFLINE",v)}
+	before:=v;v.Online=false
+	if e=db.Put(s.store.DB,"device_states",id,id,v);e==nil{s.automationOnState(id,before,v,now());s.broadcast(id,"DEVICE_OFFLINE",v)}
 }
 func(s *Server)sweepLoop(){
 	ticker:=time.NewTicker(time.Second);defer ticker.Stop();lastCleanup:=time.Time{}
@@ -194,6 +194,7 @@ func(s *Server)sweepLoop(){
 			for id,p:=range s.devices{if t.Sub(p.lastSeen)>=45*time.Second||p.ctx.Err()!=nil{delete(s.devices,id);p.cancel();s.markOffline(id)}}
 			for p:=range s.clients{v,e:=db.Get[model.Session](s.store.DB,"auth_sessions",p.tokenHash);if e!=nil||!t.Before(v.AccessExpires)||p.ctx.Err()!=nil{p.cancel();delete(s.clients,p)}}
 			s.expireCommands(t)
+			if t.Unix()%5==0{s.automationTick(t)}
 			if t.Sub(lastCleanup)>=time.Hour{lastCleanup=t;s.cleanup(t)}
 		}()
 	}}
@@ -203,10 +204,11 @@ func(s *Server)expireCommands(t time.Time){
 	check(e);pending:=[]model.Command{}
 	for rows.Next(){var b []byte;var c model.Command;if e=rows.Scan(&b);e!=nil{rows.Close();check(e)};if e=json.Unmarshal(b,&c);e!=nil{rows.Close();check(e)};if !t.Before(c.ExpiresAt){pending=append(pending,c)}}
 	e=rows.Err();rows.Close();check(e)
-	for _,c:=range pending{c.Status="TIMEOUT";c.CompletedAt=&t;code:="COMMAND_TIMEOUT";c.ErrorCode=&code;save(s.store.DB,"device_commands",c.ID,c.DeviceID,c);s.broadcast(c.DeviceID,"COMMAND_CHANGED",c)}
+	for _,c:=range pending{c.Status="TIMEOUT";c.CompletedAt=&t;code:="COMMAND_TIMEOUT";c.ErrorCode=&code;save(s.store.DB,"device_commands",c.ID,c.DeviceID,c);s.automationCommandUpdated(c);s.broadcast(c.DeviceID,"COMMAND_CHANGED",c)}
 }
 func(s *Server)cleanup(t time.Time){
 	_,e:=s.store.DB.Exec("DELETE FROM device_history WHERE updated < ?",t.Add(-30*24*time.Hour).UnixMilli());check(e)
+	s.automationCleanup(t)
 	sessions:=list[model.Session](s.store.DB,"auth_sessions",nil)
 	for _,v:=range sessions{if !t.Before(v.RefreshExpires){check(db.Delete(s.store.DB,"auth_sessions",v.ID))}}
 }
