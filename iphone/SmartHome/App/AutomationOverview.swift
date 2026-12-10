@@ -50,6 +50,16 @@ struct AutomationOverview: View {
                     ContentUnavailableView("尚未连接自动化服务", systemImage: "bolt.slash",
                                            description: Text("请先配置服务地址并添加家庭。"))
                 }
+                if !careDevices.isEmpty {
+                    Section("设备本地自动养护") {
+                        ForEach(careDevices) { card in
+                            Button { onOpen(card.id) } label: {
+                                Label(card.device.name, systemImage: "drop.circle")
+                                    .frame(minHeight: 44)
+                            }
+                        }
+                    }
+                }
             } else {
                 Section {
                     HStack(spacing: 0) {
