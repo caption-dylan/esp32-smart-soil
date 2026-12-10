@@ -6,60 +6,355 @@ struct AutomationOverview: View {
     let palette: HomePalette
     let onOpen: (String) -> Void
 
+    private struct Editing: Identifiable {
+        let id = UUID()
+        let ruleID: String?
+        let input: AutomationRuleInput
+    }
+    @State private var rules: [AutomationRule] = []
+    @State private var logs: [AutomationExecutionLog] = []
+    @State private var loading = false
+    @State private var working = false
+    @State private var error: String?
+    @State private var message: String?
+    @State private var editing: Editing?
+    @State private var sceneToRun: AutomationRule?
+    @State private var ruleToDelete: AutomationRule?
+    @State private var showingLogs = false
+
+    private var service: (any AutomationRepository)? { model.automationRepository }
+    private var devices: [Device] { model.visibleCards.map(\.device) }
     private var careDevices: [HomeDeviceCard] {
         model.visibleCards.filter { $0.device.isSoil && $0.device.supports("autoMode") }
     }
+    private var scenarios: [AutomationRule] {
+        rules.filter { $0.trigger.type == "MANUAL" }.sorted { $0.name < $1.name }
+    }
+    private var automaticRules: [AutomationRule] {
+        rules.filter { $0.trigger.type != "MANUAL" }.sorted { $0.name < $1.name }
+    }
+    private var executionsToday: Int {
+        Set(logs.filter { Calendar.current.isDateInToday($0.createdAt) }.map(\.executionId)).count
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if let home = model.selectedHome {
-                    Label(home.name, systemImage: "house").font(.subheadline).foregroundStyle(palette.secondary)
+        List {
+            if model.isDemo {
+                Section {
+                    Label("演示模式不会控制真实设备", systemImage: "info.circle")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
-                if model.isDemo {
-                    Label("演示模式 · 不控制真实设备", systemImage: "info.circle")
-                        .font(.caption).foregroundStyle(palette.secondary)
+            }
+            if service == nil {
+                Section {
+                    ContentUnavailableView("尚未连接自动化服务", systemImage: "bolt.slash",
+                                           description: Text("请先配置服务地址并添加家庭。"))
                 }
-                Text("设备自动化").font(.title2.bold()).foregroundStyle(palette.primary)
-                if careDevices.isEmpty {
-                    ContentUnavailableView("暂无可用的自动养护设备", systemImage: "bolt",
-                                           description: Text("添加支持自动养护的设备后，可在这里查看与调整其设置。"))
-                } else {
-                    VStack(spacing: 0) {
+            } else {
+                Section {
+                    HStack(spacing: 0) {
+                        metric("\(rules.count)", title: "全部规则", symbol: "square.stack")
+                        Spacer(minLength: 8)
+                        metric("\(rules.filter(\.enabled).count)", title: "已启用", symbol: "checkmark.circle")
+                        Spacer(minLength: 8)
+                        metric("\(executionsToday)", title: "今日执行", symbol: "clock.arrow.circlepath")
+                    }.padding(.vertical, 9)
+                }
+                if let message {
+                    Section {
+                        Label(message, systemImage: "checkmark.circle")
+                            .foregroundStyle(.green).font(.subheadline)
+                    }
+                }
+                Section("快捷场景") {
+                    if scenarios.isEmpty {
+                        Text("添加手动场景，可一次控制多个设备。")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    ForEach(scenarios) { rule in
+                        HStack(spacing: 12) {
+                            Image(systemName: "hand.tap")
+                                .font(.title3).foregroundStyle(palette.accent)
+                                .frame(width: 34)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(rule.name).font(.headline)
+                                Text("\(rule.actions.count) 个动作")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                sceneToRun = rule
+                            } label: { Label("运行", systemImage: "play.fill") }
+                                .buttonStyle(.bordered)
+                                .disabled(working || !rule.enabled)
+                        }
+                        .padding(.vertical, 4)
+                        .swipeActions {
+                            Button("删除", role: .destructive) { ruleToDelete = rule }
+                            Button("编辑") { edit(rule) }.tint(.blue)
+                        }
+                    }
+                }
+                Section("自动化规则") {
+                    if automaticRules.isEmpty && !loading {
+                        ContentUnavailableView("暂无自动化规则", systemImage: "bolt.circle",
+                                               description: Text("点击右上角 + 添加定时或条件触发规则。"))
+                    }
+                    ForEach(automaticRules) { rule in
+                        HStack(spacing: 12) {
+                            Image(systemName: ruleSymbol(rule.trigger.type))
+                                .font(.title3).foregroundStyle(palette.accent)
+                                .frame(width: 34)
+                            Button { edit(rule) } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(rule.name).font(.headline).foregroundStyle(.primary)
+                                    Text(summary(rule)).font(.subheadline)
+                                        .foregroundStyle(.secondary).lineLimit(2)
+                                    if let ran = rule.lastTriggeredAt {
+                                        Text("上次触发 " + ran.formatted(date: .abbreviated, time: .shortened))
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }.buttonStyle(.plain)
+                            Toggle(rule.name, isOn: Binding(
+                                get: { rules.first { $0.id == rule.id }?.enabled ?? rule.enabled },
+                                set: { enabled in Task { await toggle(rule, enabled: enabled) } }
+                            )).labelsHidden().disabled(working)
+                        }
+                        .padding(.vertical, 5)
+                        .swipeActions(edge: .trailing) {
+                            Button("删除", role: .destructive) { ruleToDelete = rule }
+                            Button("编辑") { edit(rule) }.tint(.blue)
+                        }
+                    }
+                }
+                Section {
+                    Button { showingLogs = true } label: {
+                        Label("执行记录", systemImage: "clock.arrow.circlepath")
+                        Spacer()
+                    }
+                    .disabled(loading)
+                } footer: {
+                    Text("自动化在 Go 服务端执行；设备离线、传感器异常或安全锁定时不会强制启动水泵。")
+                }
+                if !careDevices.isEmpty {
+                    Section("设备本地自动养护") {
                         ForEach(careDevices) { card in
                             Button { onOpen(card.id) } label: {
                                 HStack(spacing: 12) {
-                                    Image(systemName: card.device.category.symbol)
-                                        .font(.title2).foregroundStyle(palette.accent)
-                                        .frame(width: 40)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(card.device.name).font(.headline).foregroundStyle(palette.primary)
-                                        Text(careStatus(card)).font(.subheadline).foregroundStyle(palette.secondary)
+                                    Image(systemName: "drop.circle").foregroundStyle(palette.accent)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(card.device.name).foregroundStyle(.primary)
+                                        Text(careStatus(card)).font(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(palette.secondary)
-                                }
-                                .padding(14).frame(minHeight: 60).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                                .accessibilityIdentifier("automation.device." + card.id)
-                            if card.id != careDevices.last?.id { Divider().padding(.leading, 66) }
+                                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                }.frame(minHeight: 44)
+                            }
                         }
-                    }.modifier(HomeCardSurface(palette: palette))
+                    }
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("家庭场景与联动", systemImage: "bolt.circle").font(.headline)
-                    Text("跨设备联动、定时任务和场景尚未开放。现有自动养护仍由设备独立执行。")
-                        .font(.subheadline).foregroundStyle(palette.secondary)
-                }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                    .modifier(HomeCardSurface(palette: palette))
-            }.padding(16).frame(maxWidth: 680, alignment: .leading).frame(maxWidth: .infinity)
+            }
         }
+        .listStyle(.insetGrouped)
         .background(palette.background)
-        .refreshable { await model.load() }
+        .overlay {
+            if loading && rules.isEmpty {
+                ProgressView("正在载入规则").controlSize(.large)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { create() } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("新增自动化")
+                    .disabled(service == nil || model.selectedHomeID == nil || working)
+            }
+        }
+        .task(id: model.selectedHomeID) { await load() }
+        .refreshable { await load() }
+        .sheet(item: $editing) { item in
+            NavigationStack {
+                AutomationEditor(devices: devices, input: item.input, editing: item.ruleID != nil) { draft in
+                    guard let service, let homeID = model.selectedHomeID else { throw SmartHomeError.unavailable }
+                    if let id = item.ruleID {
+                        _ = try await service.updateAutomation(id: id, input: draft)
+                    } else {
+                        _ = try await service.createAutomation(homeID: homeID, input: draft)
+                    }
+                    await load()
+                }
+            }
+        }
+        .sheet(isPresented: $showingLogs) {
+            NavigationStack {
+                List {
+                    if logs.isEmpty {
+                        ContentUnavailableView("暂无执行记录", systemImage: "clock")
+                    }
+                    ForEach(logs) { log in
+                        HStack(alignment: .top, spacing: 12) {
+                            Image(systemName: log.status == "SUCCESS" ? "checkmark.circle.fill" :
+                                  log.status == "FAILED" || log.status == "TIMEOUT" ? "xmark.circle.fill" : "clock")
+                                .foregroundStyle(log.status == "SUCCESS" ? .green :
+                                                 log.status == "FAILED" || log.status == "TIMEOUT" ? .red : .secondary)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(log.ruleName).font(.headline)
+                                Text(logAction(log)).font(.subheadline)
+                                if let reason = log.reason, !reason.isEmpty {
+                                    Text(reason).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Text(log.createdAt.formatted(date: .abbreviated, time: .standard))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(logStatus(log.status)).font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .navigationTitle("执行记录")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) {
+                    Button("关闭") { showingLogs = false }
+                }}
+                .refreshable { await load() }
+            }
+        }
+        .confirmationDialog("运行手动场景？", isPresented: Binding(
+            get: { sceneToRun != nil }, set: { if !$0 { sceneToRun = nil } }
+        ), titleVisibility: .visible) {
+            if let sceneToRun {
+                Button("执行 \(sceneToRun.name)") {
+                    let id = sceneToRun.id; self.sceneToRun = nil
+                    Task { await run(id) }
+                }
+            }
+            Button("取消", role: .cancel) { sceneToRun = nil }
+        } message: { Text("场景中的水泵动作仍受设备冷却和安全保护限制。") }
+        .confirmationDialog("删除自动化规则？", isPresented: Binding(
+            get: { ruleToDelete != nil }, set: { if !$0 { ruleToDelete = nil } }
+        ), titleVisibility: .visible) {
+            if let ruleToDelete {
+                Button("删除 \(ruleToDelete.name)", role: .destructive) {
+                    let id = ruleToDelete.id; self.ruleToDelete = nil
+                    Task { await remove(id) }
+                }
+            }
+            Button("取消", role: .cancel) { ruleToDelete = nil }
+        }
+        .alert("自动化操作失败", isPresented: Binding(
+            get: { error != nil }, set: { if !$0 { error = nil } }
+        )) {
+            Button("确定", role: .cancel) { error = nil }
+        } message: { Text(error ?? "") }
     }
 
+    private func metric(_ value: String, title: String, symbol: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(value).font(.title2.bold())
+            Label(title, systemImage: symbol).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    private func ruleSymbol(_ type: String) -> String {
+        switch type {
+        case "TIME": return "clock"
+        case "INTERVAL": return "repeat"
+        case "STATE": return "sensor.tag.radiowaves.forward"
+        case "EVENT": return "cloud"
+        default: return "hand.tap"
+        }
+    }
+    private func summary(_ rule: AutomationRule) -> String {
+        let tr = rule.trigger
+        switch tr.type {
+        case "TIME": return "每天 \(tr.at ?? "") · \(rule.actions.count) 个动作"
+        case "INTERVAL": return "每隔 \((tr.intervalSeconds ?? 0) / 60) 分钟 · \(rule.actions.count) 个动作"
+        case "STATE": return "\(tr.key ?? "状态") \(tr.op ?? "==") · \(rule.actions.count) 个动作"
+        case "EVENT": return "外部事件 \(tr.event ?? "")"
+        default: return "\(rule.actions.count) 个动作"
+        }
+    }
     private func careStatus(_ card: HomeDeviceCard) -> String {
         guard card.reading?.isLive == true, let config = card.appliedConfig else { return "状态未确认 · 查看设备" }
-        return config.autoMode ? "自动养护已开启" : "自动养护已关闭"
+        return config.autoMode ? "设备本地自动养护已开启" : "设备本地自动养护已关闭"
+    }
+    private func logAction(_ log: AutomationExecutionLog) -> String {
+        switch log.action {
+        case "SET_PUMP": return "水泵控制"
+        case "SET_PROPERTY": return "设置设备属性"
+        case "REQUEST_STATE": return "读取设备状态"
+        case "NOTIFY": return "应用内提醒"
+        default: return "自动化条件"
+        }
+    }
+    private func logStatus(_ status: String) -> String {
+        switch status {
+        case "SUCCESS": return "成功"
+        case "FAILED": return "失败"
+        case "SKIPPED": return "已跳过"
+        case "TIMEOUT": return "超时"
+        case "SENT": return "已下发"
+        case "ACKNOWLEDGED", "EXECUTING": return "执行中"
+        default: return status
+        }
+    }
+    private func create() {
+        var input = AutomationRuleInput(name: "新自动化")
+        if let device = devices.first {
+            input.trigger = AutomationTrigger(type: "STATE", deviceId: device.id,
+                                               key: "online", op: "==", value: .bool(true))
+            if let soil = devices.first(where: { $0.isSoil && $0.supports("pump", writable: true) }) {
+                input.trigger = AutomationTrigger(type: "STATE", deviceId: soil.id,
+                                                   key: "soilMoisture", op: "<=", value: .number(25))
+                input.actions = [AutomationAction(type: "SET_PUMP", deviceId: soil.id,
+                                                    params: ["enabled": .bool(true), "durationSeconds": .number(5)])]
+            } else {
+                input.actions = [AutomationAction(type: "REQUEST_STATE", deviceId: device.id, params: [:])]
+            }
+        } else {
+            input.trigger = AutomationTrigger(type: "MANUAL")
+            input.actions = [AutomationAction(type: "NOTIFY", message: "自动化已触发")]
+        }
+        editing = Editing(ruleID: nil, input: input)
+    }
+    private func edit(_ rule: AutomationRule) {
+        editing = Editing(ruleID: rule.id, input: AutomationRuleInput(rule: rule))
+    }
+    private func load() async {
+        guard let homeID = model.selectedHomeID, let service else {
+            rules = []; logs = []; return
+        }
+        loading = true; defer { loading = false }
+        do {
+            async let newRules = service.automationRules(homeID: homeID)
+            async let newLogs = service.automationLogs(homeID: homeID)
+            let (r, l) = try await (newRules, newLogs)
+            guard model.selectedHomeID == homeID else { return }
+            rules = r; logs = l
+        } catch { error = error.localizedDescription }
+    }
+    private func toggle(_ rule: AutomationRule, enabled: Bool) async {
+        guard let service else { return }
+        working = true; defer { working = false }
+        do {
+            var input = AutomationRuleInput(rule: rule); input.enabled = enabled
+            _ = try await service.updateAutomation(id: rule.id, input: input)
+            await load()
+        } catch { error = error.localizedDescription; await load() }
+    }
+    private func remove(_ id: String) async {
+        guard let service else { return }
+        working = true; defer { working = false }
+        do { try await service.deleteAutomation(id: id); await load() }
+        catch { error = error.localizedDescription }
+    }
+    private func run(_ id: String) async {
+        guard let service else { return }
+        working = true; defer { working = false }
+        do {
+            let results = try await service.executeAutomation(id: id)
+            message = results.isEmpty ? "未执行（规则已停用）" : "场景已处理，请查看执行记录"
+            await load()
+        } catch { error = error.localizedDescription }
     }
 }
