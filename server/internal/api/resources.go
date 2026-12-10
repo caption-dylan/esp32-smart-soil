@@ -67,7 +67,7 @@ func(s *Server)homeRoutes(){
 	})
 	s.route("DELETE "+prefix+"/homes/{id}",true,func(q *request)result{
 		v:=q.home(q.id());if len(list[model.Device](q.q,"devices",&v.ID))>0||len(list[model.Room](q.q,"rooms",&v.ID))>0{conflict("Move or remove devices and rooms first")}
-		check(db.DeleteChildren(q.q,"provisioning_sessions",v.ID));check(db.Delete(q.q,"homes",v.ID));return ok(map[string]bool{"deleted":true})
+		check(db.DeleteChildren(q.q,"provisioning_sessions",v.ID));s.automationRemoveHome(q,v.ID);check(db.Delete(q.q,"homes",v.ID));return ok(map[string]bool{"deleted":true})
 	})
 	s.route("GET "+prefix+"/homes/{id}/rooms",true,func(q *request)result{v:=q.home(q.id());return ok(map[string]any{"items":list[model.Room](q.q,"rooms",&v.ID)})})
 	s.route("POST "+prefix+"/homes/{id}/rooms",true,func(q *request)result{
@@ -150,6 +150,7 @@ func(s *Server)provisionRoutes(){
 	})
 }
 func(s *Server)removeDevice(q *request,d model.Device){
+	s.automationDisableRemovedDevice(q,d)
 	for _,t:=range []string{"device_credentials","device_states","device_configs","devices"}{check(db.Delete(q.q,t,d.ID))}
 	for _,t:=range []string{"device_commands","device_history"}{check(db.DeleteChildren(q.q,t,d.ID))}
 	for _,p:=range list[storedProvision](q.q,"provisioning_sessions",&d.HomeID){if p.DeviceID!=nil&&*p.DeviceID==d.ID{p.Status="CANCELLED";p.ClaimDigest="";save(q.q,"provisioning_sessions",p.ID,p.HomeID,p)}}
