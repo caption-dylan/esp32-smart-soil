@@ -21,7 +21,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .homes: return "house"
         case .rooms: return "square.grid.2x2"
         case .devices: return "sensor"
-        case .connection: return "network"
+        case .connection: return "wifi"
         case .identity: return "person.crop.circle.badge.checkmark"
         case .permissions: return "hand.raised"
         case .appearance: return "circle.lefthalf.filled"
@@ -45,12 +45,18 @@ struct SettingsMenu: View {
     private func rows(_ categories: [SettingsCategory]) -> some View {
         ForEach(categories) { category in
             Button { onSelect(category) } label: {
-                HStack {
-                    Label(category.title, systemImage: category.symbol)
+                HStack(spacing: 10) {
+                    Image(systemName: category.symbol)
+                        .font(.body)
+                        .frame(width: 24)
+                        .accessibilityHidden(true)
+                    Text(category.title)
                     Spacer(minLength: 8)
                     Image(systemName: selected == category ? "checkmark" : "chevron.right")
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
-                }.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+                .alignmentGuide(.listRowSeparatorLeading) { _ in 34 }
             }.buttonStyle(.plain).accessibilityIdentifier("settings.category." + category.rawValue).accessibilityAddTraits(selected == category ? .isSelected : [])
         }
     }
@@ -101,34 +107,19 @@ struct SettingsDetail: View {
     }
     private var writable: Bool { started && model.phase == .ready && !model.refreshFailed && !model.managing && !model.refreshing }
     var body: some View {
-        Form {
-            // Keep feedback in a permanent row; request progress belongs to its button.
-            if category == .identity || category == .connection {
-                Section {
-                    Label(status ?? "操作结果将在此显示", systemImage: "info.circle")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("settingsFeedback")
-                }
-            }
-            switch category {
-            case .homes: homes
-            case .rooms: rooms
-            case .devices: devices
-            case .connection: connection
-            case .identity: identitySection
-            case .permissions: permissions
-            case .appearance: AppearanceOptionsView(selection: $appearance)
-            case .about: about
-            }
-        }
+        content
         .refreshable {
             guard started, isManagement else { return }
             await model.load()
             if category == .devices { await pendingSetups.reload(using: diagnostics) }
         }
-        .transaction { $0.animation = nil }
         .navigationTitle(category.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                managementAddButton
+            }
+        }
         .onAppear {
             if category == .connection && server.draft.isEmpty { server.draft = configured ? savedOrigin : activeOrigin ?? "" }
         }
@@ -179,6 +170,80 @@ struct SettingsDetail: View {
             Button("取消", role: .cancel) {}
         } message: { Text("不会删除远端家庭、设备或身份。") }
     }
+    @ViewBuilder private var content: some View {
+        if isManagement {
+            // Native List provides trailing swipe actions and accessibility support.
+            List {
+                switch category {
+                case .homes: homes
+                case .rooms: rooms
+                case .devices: devices
+                default: EmptyView()
+                }
+            }
+            .listStyle(.insetGrouped)
+        } else {
+            Form {
+                // Keep feedback in a permanent row; request progress belongs to its button.
+                if category == .identity || category == .connection {
+                    Section {
+                        Label(status ?? "操作结果将在此显示", systemImage: "info.circle")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("settingsFeedback")
+                    }
+                }
+                switch category {
+                case .connection: connection
+                case .identity: identitySection
+                case .permissions: permissions
+                case .appearance: AppearanceOptionsView(selection: $appearance)
+                case .about: about
+                default: EmptyView()
+                }
+            }
+            .transaction { $0.animation = nil }
+        }
+    }
+
+    @ViewBuilder private var managementAddButton: some View {
+        switch category {
+        case .homes:
+            Button { editor = .home(nil) } label: {
+                Label("新增家庭", systemImage: "plus").labelStyle(.iconOnly)
+            }
+            .accessibilityLabel("新增家庭").accessibilityIdentifier("settings.addHome")
+            .disabled(!writable)
+        case .rooms:
+            if model.homes.count > 1 {
+                Menu {
+                    ForEach(model.homes) { home in
+                        Button(home.name) { editor = .room(home.id, nil) }
+                    }
+                } label: {
+                    Label("新增房间", systemImage: "plus").labelStyle(.iconOnly)
+                }
+                .accessibilityLabel("新增房间").accessibilityIdentifier("settings.addRoom")
+                .disabled(!writable)
+            } else {
+                Button {
+                    if let home = model.homes.first { editor = .room(home.id, nil) }
+                } label: {
+                    Label("新增房间", systemImage: "plus").labelStyle(.iconOnly)
+                }
+                .accessibilityLabel("新增房间").accessibilityIdentifier("settings.addRoom")
+                .disabled(!writable || model.homes.isEmpty)
+            }
+        case .devices:
+            Button(action: onAdd) {
+                Label("添加设备", systemImage: "plus").labelStyle(.iconOnly)
+            }
+            .accessibilityLabel("添加设备").accessibilityIdentifier("settings.addDevice")
+            .disabled(!writable || model.selectedHome == nil)
+        default:
+            EmptyView()
+        }
+    }
+
     @ViewBuilder private var loadNotice: some View {
         if !started { Section { Text("请先在连接与诊断中配置服务地址。").foregroundStyle(.secondary) } }
         else if model.refreshFailed || model.phase != .ready {
@@ -191,30 +256,72 @@ struct SettingsDetail: View {
             if model.homes.isEmpty { Text("暂无家庭").foregroundStyle(.secondary) }
             ForEach(model.homes) { home in
                 Button { editor = .home(home) } label: {
-                    Label(home.name, systemImage: model.selectedHomeID == home.id ? "checkmark.circle" : "house").frame(minHeight: 44)
-                }.disabled(!writable)
-                if model.selectedHomeID != home.id {
-                    Button("设为当前家庭") { model.selectHome(home.id) }.frame(minHeight: 44).disabled(!writable)
-                        .accessibilityLabel("将 " + home.name + " 设为当前家庭")
+                    HStack(spacing: 12) {
+                        Label(home.name, systemImage: model.selectedHomeID == home.id ? "checkmark.circle.fill" : "house")
+                        Spacer(minLength: 8)
+                        if model.selectedHomeID == home.id {
+                            Text("当前家庭").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
                 }
-                Button("删除家庭", role: .destructive) { pendingDelete = DeleteTarget(id: home.id, name: home.name, kind: 0) }
-                    .frame(minHeight: 44).disabled(!writable || model.rooms.contains { $0.homeId == home.id } || model.cards.contains { $0.device.homeId == home.id })
+                .buttonStyle(.plain)
+                .disabled(!writable)
+                .accessibilityIdentifier("settings.editHome." + home.id)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    // A red action opens confirmation; it must not optimistically remove the row.
+                    Button {
+                        pendingDelete = DeleteTarget(id: home.id, name: home.name, kind: 0)
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                    .tint(.red)
+                    .disabled(!writable || model.rooms.contains { $0.homeId == home.id } || model.cards.contains { $0.device.homeId == home.id })
                     .accessibilityLabel("删除家庭 " + home.name)
+                    if model.selectedHomeID != home.id {
+                        Button {
+                            model.selectHome(home.id)
+                        } label: {
+                            Label("设为当前", systemImage: "checkmark.circle")
+                        }
+                        .tint(.accentColor).disabled(!writable)
+                        .accessibilityLabel("将 " + home.name + " 设为当前家庭")
+                    }
+                }
             }
-            Button("新增家庭") { editor = .home(nil) }.frame(minHeight: 44).disabled(!writable)
-        } header: { Text("所有家庭") } footer: { Text("只能删除不含房间及设备的家庭。") }
+        } header: { Text("所有家庭") } footer: { Text("点击家庭可编辑，向左滑动可切换当前家庭或删除。只能删除不含房间及设备的家庭。") }
     }
     @ViewBuilder private var rooms: some View {
         loadNotice
         ForEach(model.homes) { home in
             Section(home.name) {
                 ForEach(model.rooms.filter { $0.homeId == home.id }) { room in
-                    Button { editor = .room(home.id, room) } label: { Label(room.name, systemImage: "square.grid.2x2").frame(minHeight: 44) }.disabled(!writable)
-                    Button("删除房间", role: .destructive) { pendingDelete = DeleteTarget(id: room.id, name: room.name, kind: 1) }
-                        .frame(minHeight: 44).disabled(!writable || model.cards.contains { $0.device.roomId == room.id })
+                    Button { editor = .room(home.id, room) } label: {
+                        HStack {
+                            Label(room.name, systemImage: "square.grid.2x2")
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!writable)
+                    .accessibilityIdentifier("settings.editRoom." + room.id)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button {
+                            pendingDelete = DeleteTarget(id: room.id, name: room.name, kind: 1)
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                        .tint(.red)
+                        .disabled(!writable || model.cards.contains { $0.device.roomId == room.id })
                         .accessibilityLabel("删除房间 " + room.name)
+                    }
                 }
-                Button("新增房间") { editor = .room(home.id, nil) }.frame(minHeight: 44).disabled(!writable)
+                if !model.rooms.contains(where: { $0.homeId == home.id }) {
+                    Text("暂无房间").foregroundStyle(.secondary)
+                }
             }
         }
         if model.homes.isEmpty { Section { Text("请先创建家庭。") } }
@@ -233,18 +340,30 @@ struct SettingsDetail: View {
                                 Text(card.device.name)
                                 Text(model.rooms.first { $0.id == card.device.roomId }?.name ?? "未分配房间").font(.caption).foregroundStyle(.secondary)
                             }.frame(minHeight: 44)
-                            Spacer()
-                            Image(systemName: "pencil").foregroundStyle(.secondary)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!writable)
+                    .accessibilityIdentifier("settings.editDevice." + card.id)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button {
+                            pendingDelete = DeleteTarget(id: card.id, name: card.device.name, kind: 2)
+                        } label: {
+                            Label("解除绑定", systemImage: "link.badge.minus")
                         }
-                    }.disabled(!writable)
-                        .accessibilityIdentifier("settings.editDevice." + card.id)
-                    Button("解除绑定", role: .destructive) { pendingDelete = DeleteTarget(id: card.id, name: card.device.name, kind: 2) }
-                        .frame(minHeight: 44).disabled(!writable)
+                        .tint(.red).disabled(!writable)
                         .accessibilityLabel("解除绑定 " + card.device.name)
+                    }
+                }
+                if !model.cards.contains(where: { $0.device.homeId == home.id }) {
+                    Text("暂无设备").foregroundStyle(.secondary)
                 }
             }
         }
-        Section { Button("添加设备", action: onAdd).frame(minHeight: 44).disabled(!writable || model.selectedHome == nil) }
+        if model.homes.isEmpty && started { Section { Text("请先创建家庭。").foregroundStyle(.secondary) } }
     }
     private var serverCheckMessage: String {
         switch server.state {

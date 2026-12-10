@@ -155,6 +155,41 @@ final class StudioAcceptanceTests: XCTestCase {
         tap(system)
         XCTAssertTrue(system.isSelected)
     }
+    func testManagementAddAndSwipeActions() throws {
+        openSettings()
+        tap(app.buttons["settings.category.homes"].firstMatch)
+        let addHome = app.buttons["settings.addHome"].firstMatch
+        XCTAssertTrue(addHome.waitForExistence(timeout: 10))
+        tap(addHome, scroll: false)
+        assertText("新增家庭")
+        tap(app.buttons["取消"].firstMatch, scroll: false)
+
+        // Return to settings root on compact screens; the split menu remains on iPad.
+        if !app.buttons["settings.category.devices"].firstMatch.isHittable {
+            tap(app.navigationBars.buttons["设置"].firstMatch, scroll: false)
+        }
+        tap(app.buttons["settings.category.rooms"].firstMatch)
+        XCTAssertTrue(app.buttons["settings.addRoom"].firstMatch.waitForExistence(timeout: 10))
+        tap(app.buttons["settings.addRoom"].firstMatch, scroll: false)
+        assertText("新增房间")
+        tap(app.buttons["取消"].firstMatch, scroll: false)
+
+        if !app.buttons["settings.category.devices"].firstMatch.isHittable {
+            tap(app.navigationBars.buttons["设置"].firstMatch, scroll: false)
+        }
+        tap(app.buttons["settings.category.devices"].firstMatch)
+        XCTAssertTrue(app.buttons["settings.addDevice"].firstMatch.waitForExistence(timeout: 10))
+        let row = app.buttons["settings.editDevice.mock-soil"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let unbind = app.buttons["解除绑定 Smart Soil"].firstMatch
+        XCTAssertFalse(unbind.exists && unbind.isHittable)
+        row.swipeLeft()
+        tap(unbind, scroll: false)
+        XCTAssertTrue(app.switches["已断开设备及水泵电源"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["确认解除绑定"].firstMatch.isEnabled)
+        tap(app.buttons["取消"].firstMatch, scroll: false)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+    }
     func testSettingsNavigation() throws {
         openSettings()
         tap(app.buttons["settings.category.connection"].firstMatch)

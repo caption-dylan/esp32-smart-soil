@@ -58,10 +58,15 @@ struct PendingSetupSection: View {
                         Text((homes.first { $0.id == record.homeID }?.name ?? record.homeID) + " · " + statusTitle(record.status))
                             .font(.caption).foregroundStyle(.secondary)
                         if let date = record.createdAt { Text(date, style: .date).font(.caption).foregroundStyle(.secondary) }
-                        Button("删除未完成记录", role: .destructive) {
+                    }
+                    .frame(minHeight: 44, alignment: .leading)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button {
                             disconnected = false; removalFeedback = nil; selected = record
+                        } label: {
+                            Label("删除", systemImage: "trash")
                         }
-                        .frame(minHeight: 44)
+                        .tint(.red)
                         .disabled(busy)
                         .accessibilityLabel("删除未完成记录 " + record.hardwareID)
                     }
@@ -70,9 +75,8 @@ struct PendingSetupSection: View {
         } header: {
             Text("未完成绑定")
         } footer: {
-            Text("下拉刷新记录。可清除未完成或已过期的配网会话以及对应的旧配对缓存，不会解除已完成绑定。")
+            Text("下拉刷新记录，向左滑动删除未完成或已过期的配网会话及对应的旧配对缓存，不会解除已完成绑定。")
         }
-        .transaction { $0.animation = nil }
         .task(id: started) { if started && !list.loaded { await list.reload(using: diagnostics) } }
         .sheet(item: $selected) { record in
             NavigationStack {
