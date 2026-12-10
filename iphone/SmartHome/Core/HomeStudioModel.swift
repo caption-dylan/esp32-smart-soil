@@ -126,6 +126,7 @@ public enum HomeActionFeedback: Equatable, Sendable {
 public final class HomeStudioModel {
     private let repository: any HomeRepository
     public let isDemo: Bool
+    public var automationRepository: (any AutomationRepository)? { repository as? any AutomationRepository }
     public private(set) var phase: HomeLoadPhase = .idle
     public private(set) var homes: [Home] = []
     public private(set) var rooms: [Room] = []
