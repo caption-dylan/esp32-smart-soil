@@ -159,7 +159,10 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
-COPYFILE_DISABLE=1 tar -czf "$work/smart-home.tar.gz" -C "$ROOT" \
+# Use POSIX ustar on macOS/Linux: it omits Apple provenance xattrs and
+# libarchive PAX extensions that trigger GNU tar warnings on the Linux host.
+# Every packaged path fits within ustar limits.
+COPYFILE_DISABLE=1 tar --format=ustar -czf "$work/smart-home.tar.gz" -C "$ROOT" \
     bin/smart-home scripts/install.sh scripts/deploy.sh scripts/configure-caddy.sh scripts/merge-caddy.py deploy/smart-home.service configs/server.env.example
 remote_dir="$(ssh ${ssh_opts[@]+"${ssh_opts[@]}"} "$target" 'umask 077; mktemp -d /tmp/smart-home-deploy.XXXXXXXX')"
 if [[ ! "$remote_dir" =~ ^/tmp/smart-home-deploy\.[A-Za-z0-9]{8}$ ]]; then
