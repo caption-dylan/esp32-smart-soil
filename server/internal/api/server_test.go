@@ -120,14 +120,20 @@ func TestProvisionAndDeviceLifecycle(t *testing.T){
 	a.call("PATCH",base,token,map[string]any{"name":"Garden soil","roomId":nil},200)
 	a.call("GET",base+"/capabilities",token,nil,200)
 	a.call("GET",base+"/state",token,nil,200)
-	a.call("GET",base+"/config",token,nil,200)
+    a.call("GET",base+"/config",token,nil,200)
+    // Legacy firmware must not silently accept a schedule that it cannot
+    // enforce, even if a valid user submits a versioned config update.
+    a.call("PATCH",base+"/config",token,map[string]any{
+        "expectedVersion":1,"commandId":"legacy-schedule",
+        "changes":map[string]any{"wateringSchedule":model.DefaultWateringSchedule()},
+    },422)
 	a.call("POST",prov+"/"+sid+"/complete",token,map[string]string{"deviceId":id},503)
 	command:=map[string]any{"commandId":"cmd-1","action":"SET_PUMP","params":map[string]any{"enabled":true,"durationSeconds":10}}
 	a.call("POST",base+"/commands",token,command,503)
 	client:=a.socket(prefix+"/ws/client",token,"")
 	c:=a.socket(prefix+"/ws/device",str(d,"deviceToken"),id)
 	state:=model.DeviceState{DeviceID:id,BootID:"boot-1",Sequence:1,ConfigVersion:1,Properties:json.RawMessage("{\"soilMoisture\":46,\"pumpEnabled\":false}")}
-	write(t,c,message("HELLO",id,map[string]any{"firmwareVersion":"1.0.0","state":state}))
+	write(t,c,message("HELLO",id,map[string]any{"firmwareVersion":"2.2.0-watering-hours","state":state}))
 	readType(t,c,"HEARTBEAT_ACK");readType(t,client,"DEVICE_ONLINE")
 	a.call("POST",prov+"/"+sid+"/complete",token,map[string]string{"deviceId":id},200)
 	if items:=a.call("GET",prov,token,nil,200)["items"].([]any);len(items)!=0{t.Fatal("completed session listed")}

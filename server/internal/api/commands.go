@@ -5,6 +5,7 @@ import (
     "crypto/x509"
     "encoding/pem"
 	"reflect"
+    "strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,12 @@ func parseParams(b json.RawMessage,v any){
 	if len(b)==0{b=json.RawMessage("{}")}
 	dec:=json.NewDecoder(strings.NewReader(string(b)));dec.DisallowUnknownFields()
 	if string(b)=="null"||dec.Decode(v)!=nil{invalid("Invalid command parameters")}
+}
+func firmwareHasWateringHours(version string) bool {
+    v:=strings.SplitN(version,".",3)
+    if len(v)<2 {return false}
+    major,e1:=strconv.Atoi(v[0]);minor,e2:=strconv.Atoi(v[1])
+    return e1==nil&&e2==nil&&(major>2 || (major==2&&minor>=2))
 }
 func validateConfig(v model.DeviceConfig){
 	if v.WateringSchedule!=nil && !v.WateringSchedule.Valid(){invalid("Invalid watering schedule") }
@@ -148,7 +155,16 @@ func(s *Server)commandRoutes(){
 		};if string(v)=="null"&&k!="dryRaw"&&k!="wetRaw"{invalid("Null configuration value")};m[k]=v}
 		if e:=json.Unmarshal(raw(m),&c);e!=nil{invalid("Invalid configuration value")};
         if c.WateringSchedule==nil { s:=model.DefaultWateringSchedule();c.WateringSchedule=&s }
-        validateConfig(c);c.Version++;c.UpdatedAt=now()
+        validateConfig(c)
+        if !firmwareHasWateringHours(d.FirmwareVersion) {
+            if _,found:=in.Changes["wateringSchedule"];found {
+                fail(422,"FIRMWARE_INCOMPATIBLE","Device firmware must support local watering hours")
+            }
+            if c.AutoMode {
+                fail(422,"FIRMWARE_INCOMPATIBLE","Upgrade firmware before enabling automatic watering")
+            }
+        }
+        c.Version++;c.UpdatedAt=now()
 		params:=raw(map[string]any{"config":c,"expectedVersion":in.ExpectedVersion,"changes":in.Changes})
 		cmd:=s.enqueue(q,d,commandInput{CommandID:in.CommandID,Action:"CONFIG_SYNC",Params:params})
 		save(q.q,"device_configs",d.ID,d.ID,c);return accepted(map[string]any{"desiredConfigVersion":c.Version,"command":cmd})

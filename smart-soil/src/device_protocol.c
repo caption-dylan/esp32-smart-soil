@@ -12,7 +12,7 @@
 #include <math.h>
 #include <time.h>
 
-#define FW_VERSION "2.1.0-ca-trust"
+#define FW_VERSION "2.2.0-watering-hours"
 static char boot_id[32];
 static uint32_t sequence, clock_tick;
 static uint64_t clock_epoch_ms;

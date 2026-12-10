@@ -107,7 +107,15 @@ func(s *Server)deviceMessage(id string,p *peer,m model.Message)(keep bool){
 		var hello struct{FirmwareVersion string;State model.DeviceState}
 		if json.Unmarshal(m.Payload,&hello)!=nil||hello.FirmwareVersion==""{invalid("Invalid HELLO")}
 		if !validID(hello.State.BootID){invalid("Invalid boot ID")}
-		previous:=get[model.DeviceState](s.store.DB,"device_states",id)
+        previous:=get[model.DeviceState](s.store.DB,"device_states",id)
+        // Reflashing keeps the device ID; record the authenticated HELLO
+        // firmware version to reject schedule requests to legacy firmware.
+        device:=get[model.Device](s.store.DB,"devices",id)
+        if device.FirmwareVersion!=hello.FirmwareVersion {
+            device.FirmwareVersion=hello.FirmwareVersion
+            device.UpdatedAt=now()
+            save(s.store.DB,"devices",device.ID,device.HomeID,device)
+        }
 		p.bootID=hello.State.BootID
 		st:=s.reportState(id,p,hello.State,true)
 		p.ready=true;p.lastSeen=now()
