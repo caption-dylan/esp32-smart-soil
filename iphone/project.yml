@@ -15,11 +15,21 @@ targets:
         excludes: [Info.plist]
     dependencies:
       - package: SmartHomeCore
+    preBuildScripts:
+      - name: 生成智能连接 App 图标
+        script: |
+          bash "$SRCROOT/scripts/generate-app-icon.sh"
+        inputFiles:
+          - "$(SRCROOT)/resources/app-icon-source.png"
+        outputFiles:
+          - "$(SRCROOT)/SmartHome/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.captiondylan.smartsoil
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: SmartHome/App/Info.plist
         CODE_SIGN_STYLE: Automatic
