@@ -129,6 +129,7 @@ func(s *Server)routes(){
 	s.authRoutes()
 	s.homeRoutes()
 	s.deviceRoutes()
+	s.automationRoutes()
 	s.provisionRoutes()
 	s.mux.HandleFunc("GET /api/v1/ws/device",s.deviceSocket)
 	s.mux.HandleFunc("GET /api/v1/ws/client",s.clientSocket)
