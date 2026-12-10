@@ -110,3 +110,30 @@ func TestAutomationCommandResultUpdatesExecutionLog(t *testing.T) {
     a.s.mu.Unlock()
     if e!=nil||updated.Status!="SUCCESS"||updated.CompletedAt==nil{t.Fatalf("result not reconciled: %+v %v",updated,e)}
 }
+
+func TestAutomationStatisticsRealExecutionsAndTimezone(t *testing.T) {
+    loc,e:=time.LoadLocation("Asia/Singapore")
+    if e!=nil{t.Fatal(e)}
+    ref:=time.Date(2026,12,10,3,0,0,0,time.UTC) // 11:00 Singapore
+    logs:=[]automationLog{
+        {ID:"1",ExecutionID:"same-scene",CreatedAt:ref,Status:"SUCCESS"},
+        {ID:"2",ExecutionID:"same-scene",CreatedAt:ref,Status:"SUCCESS"},
+        {ID:"3",ExecutionID:"previous-day",CreatedAt:ref.Add(-24*time.Hour),Status:"SUCCESS"},
+        {ID:"4",ExecutionID:"skipped-today",CreatedAt:ref,Status:"SKIPPED"},
+        {ID:"5",ExecutionID:"last-week",CreatedAt:ref.Add(-8*24*time.Hour),Status:"SUCCESS"},
+        {ID:"6",ExecutionID:"too-old",CreatedAt:ref.Add(-15*24*time.Hour),Status:"SUCCESS"},
+    }
+    got:=summarizeAutomation(logs,ref,loc)
+    if got.LastSevenDays!=3||got.PreviousSevenDays!=1||got.Today!=2||got.Successful!=2{
+        t.Fatalf("unexpected seven day figures: %+v",got)
+    }
+    if len(got.Daily)!=7||got.Daily[6].Date!="2026-12-10"||got.Daily[6].Count!=2||got.Daily[5].Count!=1{
+        t.Fatalf("unexpected daily buckets: %+v",got.Daily)
+    }
+    a,token,home:=newAutomationTest(t)
+    other:=str(a.login("other-stats-owner"),"accessToken")
+    url:=prefix+"/homes/"+home+"/automation-statistics?timezone=Asia%2FSingapore"
+    a.call("GET",url,other,nil,403)
+    a.call("GET",url,token,nil,200)
+    a.call("GET",prefix+"/homes/"+home+"/automation-statistics?timezone=Not_A_Zone",token,nil,400)
+}
