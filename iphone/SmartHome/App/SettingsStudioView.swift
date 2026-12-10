@@ -88,6 +88,12 @@ struct SettingsDetail: View {
     @State private var scanningServer = false
     @State private var confirmDisconnect = false
     @State private var status: String?
+    @State private var remoteFeedback: String?
+    @State private var identityFeedback: String?
+    @State private var localFeedback: String?
+    @State private var lanFeedback: String?
+    @State private var connectionEditor: ConnectionEditor?
+    private enum ConnectionEditor: String, Identifiable { case remote, lan; var id: Self { self } }
     @State private var identity: IdentitySummary?
     private enum DiagnosticAction { case remote, localIdentity, verifyIdentity, lan }
     @State private var diagnosticAction: DiagnosticAction?
@@ -136,12 +142,8 @@ struct SettingsDetail: View {
         .onAppear {
             if category == .connection && server.draft.isEmpty { server.draft = configured ? savedOrigin : activeOrigin ?? "" }
         }
-        .sheet(isPresented: $scanningServer) {
-            ServerQRScanView { value in
-                guard server.applyScannedAddress(value) else { return false }
-                status = "已识别服务地址，请测试连接后保存。"
-                return true
-            }
+        .sheet(item: $connectionEditor) { kind in
+            connectionSheet(kind)
         }
         .sheet(item: $editor) { item in
             switch item {
@@ -171,20 +173,6 @@ struct SettingsDetail: View {
             }
             .modifier(StudioCompactSheet(height: target.kind == 2 ? nil : 280))
         }
-        .confirmationDialog("保存服务地址？", isPresented: $confirmServer, titleVisibility: .visible) {
-            Button("保存，下次启动生效") {
-                guard server.canSave, let url = server.verified else { return }
-                savedOrigin = url.absoluteString; configured = true
-                status = "已保存。重新打开 App 后自动连接新服务，无需手动连接。旧服务身份和设备不会被删除。"
-            }
-            Button("取消", role: .cancel) {}
-        } message: { Text("不同服务使用独立身份。不会把现有 Token、设备或家庭迁移至新服务。") }
-        .confirmationDialog("清除服务地址？", isPresented: $confirmDisconnect, titleVisibility: .visible) {
-            Button("保存，下次启动生效") {
-                savedOrigin = ""; configured = true; status = "已清除服务地址，下次启动生效。真实服务身份仍保留。"
-            }
-            Button("取消", role: .cancel) {}
-        } message: { Text("不会删除远端家庭、设备或身份。") }
     }
     @ViewBuilder private var content: some View {
         if isManagement {
@@ -199,20 +187,20 @@ struct SettingsDetail: View {
             }
             .listStyle(.insetGrouped)
             .modifier(StudioListTheme())
+        } else if category == .connection || category == .identity {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if category == .connection { connection } else { identitySection }
+                }
+                .padding(16)
+                .frame(maxWidth: 600)
+                .frame(maxWidth: .infinity)
+            }
+            .background(palette.background)
+            .transaction { $0.animation = nil }
         } else {
             Form {
-                // Keep feedback in a permanent row; request progress belongs to its button.
-                if category == .identity || category == .connection {
-                    Section {
-                        Label(status ?? "操作结果将在此显示", systemImage: "info.circle")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                            .accessibilityIdentifier("settingsFeedback")
-                        .modifier(StudioRowTheme())
-                    }
-                }
                 switch category {
-                case .connection: connection
-                case .identity: identitySection
                 case .permissions: permissions
                 case .appearance: AppearanceOptionsView(selection: $appearance)
                 case .about: about
@@ -404,11 +392,62 @@ struct SettingsDetail: View {
         case .failed: return "连接失败，请检查地址、网络及证书"
         }
     }
+    private func studioCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12, content: content)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(HomeCardSurface(palette: palette))
+    }
+    private func studioHeading(_ title: String) -> some View {
+        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(palette.secondary)
+            .accessibilityAddTraits(.isHeader)
+    }
+    private func studioHero<Content: View>(symbol: String, caption: String, title: String, state: String,
+                                          @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: symbol).font(.title2).foregroundStyle(palette.accent)
+                    .frame(width: 48, height: 48)
+                    .background(palette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                Spacer(minLength: 8)
+                Text(state).font(.caption.weight(.medium)).foregroundStyle(palette.secondary)
+                    .padding(8).background(palette.accent.opacity(0.10), in: Capsule())
+            }
+            Text(caption).font(.caption.weight(.semibold)).foregroundStyle(palette.secondary)
+            Text(title).font(.title.bold()).foregroundStyle(palette.primary)
+            content()
+        }
+        .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 24))
+        .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(palette.accent.opacity(0.14)) }
+    }
+    private func studioLink(_ title: String, detail: String, symbol: String, action: String,
+                            perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).font(.title3).foregroundStyle(palette.accent)
+                    .frame(width: 36, height: 36)
+                    .background(palette.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 11))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(palette.primary)
+                    Text(detail).font(.caption).foregroundStyle(palette.secondary)
+                }
+                Spacer(minLength: 4)
+                Text(action).font(.subheadline.weight(.medium)).foregroundStyle(palette.accent)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(palette.secondary)
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+    private func studioFeedback(_ message: String) -> some View {
+        Text(message).font(.caption).foregroundStyle(palette.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("settingsFeedback")
+    }
     @ViewBuilder private var connection: some View {
-        Section("当前连接") {
-            LabeledContent("模式", value: model.isDemo ? "测试演示" : activeOrigin == nil ? "未配置" : "真实服务")
-            if let activeOrigin { Text(activeOrigin).font(.subheadline).textSelection(.enabled) }
-            if configured && savedOrigin != (activeOrigin ?? "") { Text("存在下次启动生效的配置").foregroundStyle(.secondary) }
+        studioHero(symbol: "wifi", caption: "当前连接 · " + (model.isDemo ? "测试演示" : activeOrigin == nil ? "未配置" : "真实服务"),
+                   title: activeOrigin == nil ? "未配置服务" : "远端服务",
+                   state: diagnosticAction == .remote ? "验证中" : remoteFeedback == "验证成功" ? "验证通过" : "待验证") {
+            if let activeOrigin { Text(activeOrigin).font(.subheadline).foregroundStyle(palette.secondary).textSelection(.enabled) }
             Button {
                 guard let diagnostics else { return }
                 runDiagnostic(.remote, refreshIfNeeded: true) {
@@ -418,10 +457,30 @@ struct SettingsDetail: View {
             } label: {
                 RequestActionLabel(title: "验证当前远端服务", busy: diagnosticAction == .remote)
             }.buttonStyle(StableRequestButtonStyle(busy: diagnosticAction == .remote)).disabled(diagnostics == nil || !started || diagnosticBusy)
-            Text("仅检查身份认证和家庭读取，不发送设备控制指令。").font(.caption).foregroundStyle(.secondary)
+
+            studioFeedback(remoteFeedback ?? "仅验证身份与家庭读取，不控制设备")
         }
-        .modifier(StudioRowTheme())
-        Section {
+        studioHeading("连接配置")
+        studioCard {
+            studioLink("远端服务地址", detail: configured && savedOrigin != (activeOrigin ?? "") ? "下次启动生效" : activeOrigin == nil ? "尚未配置" : "与当前连接一致", symbol: "server.rack", action: "编辑") { connectionEditor = .remote }
+            if let status { studioFeedback(status) }
+        }
+        studioCard {
+            studioLink("局域网设备", detail: lanFeedback ?? "校验设备 ID 与证书指纹", symbol: "network", action: "配置") { connectionEditor = .lan }
+                .disabled(diagnostics == nil || !started)
+        }
+        studioHeading("诊断与帮助")
+        studioCard {
+            studioLink("权限检查与连接模式", detail: "局域网访问 · 网络连接说明", symbol: "info.circle", action: "") { onHelp() }
+        }
+    }
+    private func connectionSheet(_ kind: ConnectionEditor) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if kind == .remote {
+                        Text("测试并保存后，下次启动生效。不会迁移现有身份或设备。").font(.subheadline).foregroundStyle(palette.secondary)
+                        studioCard {
             Text("HTTPS 服务地址").font(.subheadline)
             TextField("https://公网IP/soil", text: $server.draft)
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().frame(minHeight: 44)
@@ -443,10 +502,11 @@ struct SettingsDetail: View {
             if activeOrigin != nil || !savedOrigin.isEmpty {
                 Button("清除服务地址") { confirmDisconnect = true }.frame(minHeight: 44).disabled(server.checking)
             }
-        } header: { Text("远端服务配置") } footer: { Text("可手动输入或扫描包含 HTTPS 地址的二维码，支持根地址及 /soil。测试连接并保存后，下次启动自动连接。") }
-        .modifier(StudioRowTheme())
-        Section("局域网") {
-            Button("权限检查与连接模式", action: onHelp).frame(minHeight: 44)
+
+                        }
+                    } else {
+                        Text("校验证书指纹与设备 ID 后保存。").font(.subheadline).foregroundStyle(palette.secondary)
+                        studioCard {
             if diagnostics != nil && started {
                 Picker("设备", selection: $lanDevice) {
                     Text("选择设备").tag(String?.none)
@@ -468,28 +528,47 @@ struct SettingsDetail: View {
                 }.buttonStyle(StableRequestButtonStyle(busy: diagnosticAction == .lan)).disabled(lanDevice == nil || SetupInput.lanOrigin(lanHost) == nil || diagnosticBusy || !writable)
                 Text("校验证书指纹及设备 ID 后才保存。此操作可能触发系统局域网授权提示。").font(.caption).foregroundStyle(.secondary)
             }
+                            if let lanFeedback { studioFeedback(lanFeedback) }
+                        }
+                    }
+                }.padding(16)
+            }
+            .background(palette.background)
+            .navigationTitle(kind == .remote ? "远端服务地址" : "局域网设备")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { connectionEditor = nil }.disabled(server.checking || diagnosticBusy) } }
+            .sheet(isPresented: $scanningServer) {
+                ServerQRScanView { value in
+                    guard server.applyScannedAddress(value) else { return false }
+                    status = "已识别服务地址，请测试连接后保存。"
+                    return true
+                }
+            }
+            .alert("保存服务地址？", isPresented: $confirmServer) {
+                Button("保存，下次启动生效") {
+                    guard server.canSave, let url = server.verified else { return }
+                    savedOrigin = url.absoluteString; configured = true
+                    status = "已保存。重新打开 App 后自动连接新服务，无需手动连接。旧服务身份和设备不会被删除。"
+                    connectionEditor = nil
+                }
+                Button("取消", role: .cancel) {}
+            } message: { Text("不同服务使用独立身份。不会把现有 Token、设备或家庭迁移至新服务。") }
+            .alert("清除服务地址？", isPresented: $confirmDisconnect) {
+                Button("保存，下次启动生效", role: .destructive) {
+                    savedOrigin = ""; configured = true
+                    status = "已清除服务地址，下次启动生效。真实服务身份仍保留。"
+                    connectionEditor = nil
+                }
+                Button("取消", role: .cancel) {}
+            } message: { Text("不会删除远端家庭、设备或身份。") }
         }
-        .modifier(StudioRowTheme())
+        .presentationDetents([.large])
+        .interactiveDismissDisabled(server.checking || diagnosticBusy)
     }
     @ViewBuilder private var identitySection: some View {
-        Section("安装实例身份") {
-            Text("使用此设备 Keychain 保存的签名身份，无需传统账号登录。私钥与 Token 不展示、不导出。")
-            Text("公钥 SHA-256 指纹").font(.caption)
-            ZStack(alignment: .leading) {
-                // Reserve the space for the complete fingerprint before the first read.
-                Text(String(repeating: "0", count: 64)).hidden().accessibilityHidden(true)
-                Text(identity?.fingerprint ?? "尚未读取").textSelection(.enabled)
-            }.font(.footnote.monospaced())
-            LabeledContent("本地会话记录", value: identity.map { $0.sessionStored ? "已保存（不代表有效）" : "无" } ?? "尚未读取")
-            Button {
-                guard let diagnostics else { return }
-                runDiagnostic(.localIdentity, failure: "无法读取 Keychain 身份") {
-                    identity = try await diagnostics.identity()
-                    return identity == nil ? "尚未生成身份" : "已读取本地身份"
-                }
-            } label: {
-                RequestActionLabel(title: "查看本地身份", busy: diagnosticAction == .localIdentity)
-            }.buttonStyle(StableRequestButtonStyle(busy: diagnosticAction == .localIdentity)).disabled(diagnostics == nil || diagnosticBusy)
+        studioHero(symbol: "checkmark.shield", caption: "安装实例身份", title: "本机签名身份",
+                   state: diagnosticAction == .verifyIdentity ? "验证中" : identityFeedback == "身份验证及远端读取成功" ? "验证通过" : identity == nil ? "尚未读取" : "已读取") {
+            Text("由系统 Keychain 保存，无需账号登录").font(.subheadline).foregroundStyle(palette.secondary)
             Button {
                 guard let diagnostics else { return }
                 runDiagnostic(.verifyIdentity, failure: "身份验证失败，请检查网络或服务") {
@@ -499,12 +578,37 @@ struct SettingsDetail: View {
             } label: {
                 RequestActionLabel(title: "验证当前身份", busy: diagnosticAction == .verifyIdentity)
             }.buttonStyle(StableRequestButtonStyle(busy: diagnosticAction == .verifyIdentity)).disabled(diagnostics == nil || !started || diagnosticBusy)
+            studioFeedback(identityFeedback ?? "验证远端身份及读取权限")
         }
-        .modifier(StudioRowTheme())
-        Section("身份恢复") {
-            Text("当前协议尚未提供身份迁移、备份或恢复机制。不要删除 App 的 Keychain 身份；丢失身份可能无法访问原家庭。").foregroundStyle(.secondary)
+        studioHeading("身份凭证")
+        studioCard {
+            HStack {
+                Text("公钥 SHA-256 指纹").font(.subheadline.weight(.semibold))
+                Spacer(minLength: 8)
+            Button {
+                guard let diagnostics else { return }
+                runDiagnostic(.localIdentity, failure: "无法读取 Keychain 身份") {
+                    identity = try await diagnostics.identity()
+                    return identity == nil ? "尚未生成身份" : "已读取本地身份"
+                }
+            } label: {
+                RequestActionLabel(title: "读取", busy: diagnosticAction == .localIdentity)
+            }.buttonStyle(StableRequestButtonStyle(busy: diagnosticAction == .localIdentity)).disabled(diagnostics == nil || diagnosticBusy)
+
+            }
+            Text(identity?.fingerprint ?? "尚未读取").font(.footnote.monospaced())
+                .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12).background(palette.accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+            LabeledContent("本地会话记录", value: identity.map { $0.sessionStored ? "已保存（不代表有效）" : "无" } ?? "尚未读取")
+                .font(.subheadline)
+            studioFeedback(localFeedback ?? "私钥与 Token 不展示、不导出")
         }
-        .modifier(StudioRowTheme())
+        studioHeading("身份安全")
+        studioCard {
+            Label("身份恢复暂不可用", systemImage: "exclamationmark.shield").font(.headline).foregroundStyle(palette.warning)
+            Text("当前协议尚未提供身份迁移、备份或恢复机制。不要删除 App 的 Keychain 身份；丢失身份可能无法访问原家庭。")
+                .font(.subheadline).foregroundStyle(palette.secondary)
+        }
     }
     private var permissions: some View {
         Section("按需授权") {
@@ -524,6 +628,14 @@ struct SettingsDetail: View {
         }
         .modifier(StudioRowTheme())
     }
+    private func setDiagnosticFeedback(_ action: DiagnosticAction, _ message: String) {
+        switch action {
+        case .remote: remoteFeedback = message
+        case .localIdentity: localFeedback = message
+        case .verifyIdentity: identityFeedback = message
+        case .lan: lanFeedback = message
+        }
+    }
     private func runDiagnostic(_ action: DiagnosticAction, refreshIfNeeded: Bool = false,
                                failure: String = "未能确认验证结果，请检查网络、权限及设备身份后重试。",
                                _ work: @escaping @MainActor () async throws -> String) {
@@ -532,10 +644,11 @@ struct SettingsDetail: View {
         Task {
             defer { diagnosticAction = nil }
             do {
-                status = try await work()
+                let result = try await work()
+                setDiagnosticFeedback(action, result)
                 // Read-only diagnostics do not reload the entire home list unless recovery is needed.
                 if refreshIfNeeded && started && (model.phase != .ready || model.refreshFailed) { await model.load() }
-            } catch { status = failure }
+            } catch { setDiagnosticFeedback(action, failure) }
         }
     }
 }
