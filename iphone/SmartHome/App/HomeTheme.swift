@@ -225,18 +225,34 @@ private struct WateringRainField: View {
         let duration: Double
         let phase: Double
     }
-    private static let rain: [Drop] = (0..<34).map { i in
-        Drop(x: (Double(i) * 37.1).truncatingRemainder(dividingBy: 105) / 100,
-             length: Double(8 + i * 7 % 17), duration: 0.55 + Double(i % 7) * 0.12,
-             phase: (Double(i) * 0.173).truncatingRemainder(dividingBy: 1.5))
+    private static let rain: [Drop] = makeRain()
+
+    private static func makeRain() -> [Drop] {
+        var drops: [Drop] = []
+        drops.reserveCapacity(34)
+        for i in 0..<34 {
+            let index: Double = Double(i)
+            let offset: Double = index * 37.1
+            let x: Double = offset.truncatingRemainder(dividingBy: 105.0) / 100.0
+            let length: Double = Double(8 + (i * 7) % 17)
+            let duration: Double = 0.55 + Double(i % 7) * 0.12
+            let phaseOffset: Double = index * 0.173
+            let phase: Double = phaseOffset.truncatingRemainder(dividingBy: 1.5)
+            drops.append(Drop(x: x, length: length, duration: duration, phase: phase))
+        }
+        return drops
     }
 
     private func wave(_ x: CGFloat, _ size: CGSize, _ t: Double, _ k: Int) -> CGFloat {
         let normalized = Double(x / size.width)
-        let a = sin(normalized * 7.5 + t * (k == 1 ? 2.1 : -1.65) + Double(k)) * (k == 1 ? 7 : 9)
-        let b = sin(normalized * 15 - t * 1.8 + Double(k) * 2) * 3.5
-        let c = sin(t * 1.4 + Double(k)) * 3
-        return size.height - (k == 1 ? 19 : 27) + CGFloat(a + b + c)
+        let speed: Double = k == 1 ? 2.1 : -1.65
+        let amplitude: Double = k == 1 ? 7.0 : 9.0
+        let baseHeight: CGFloat = k == 1 ? 19 : 27
+        let phase: Double = Double(k)
+        let a: Double = sin(normalized * 7.5 + t * speed + phase) * amplitude
+        let b: Double = sin(normalized * 15.0 - t * 1.8 + phase * 2.0) * 3.5
+        let c: Double = sin(t * 1.4 + phase) * 3.0
+        return size.height - baseHeight + CGFloat(a + b + c)
     }
 
     var body: some View {
