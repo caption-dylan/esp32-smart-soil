@@ -107,9 +107,11 @@ func(s *Server)deviceMessage(id string,p *peer,m model.Message)(keep bool){
 		var hello struct{FirmwareVersion string;State model.DeviceState}
 		if json.Unmarshal(m.Payload,&hello)!=nil||hello.FirmwareVersion==""{invalid("Invalid HELLO")}
 		if !validID(hello.State.BootID){invalid("Invalid boot ID")}
+		previous:=get[model.DeviceState](s.store.DB,"device_states",id)
 		p.bootID=hello.State.BootID
 		st:=s.reportState(id,p,hello.State,true)
 		p.ready=true;p.lastSeen=now()
+		s.automationOnState(id,previous,st,now())
 		s.send(p,message("HEARTBEAT_ACK",id,map[string]any{"serverTime":now(),"heartbeatInterval":15}))
 		s.broadcast(id,"DEVICE_ONLINE",st);s.broadcast(id,"STATE_CHANGED",st)
 	case "HEARTBEAT":
@@ -163,7 +165,7 @@ func(s *Server)reportState(id string,p *peer,st model.DeviceState,hello bool)mod
 		h:=model.History{ID:fmt.Sprintf("%020d-%s-%s",bucket.Unix(),id,metric),DeviceID:id,Metric:metric,Value:value,RecordedAt:bucket}
 		var n int;check(tx.QueryRow("SELECT count(*) FROM device_history WHERE id=?",h.ID).Scan(&n));if n==0{save(tx,"device_history",h.ID,id,h)}
 	}
-	check(tx.Commit());s.automationOnState(id,prev,st,st.ReceivedAt);return st
+	check(tx.Commit());if !hello{s.automationOnState(id,prev,st,st.ReceivedAt)};return st
 }
 func(s *Server)commandResult(id,cmdID,typ,status,errorCode string)model.Command{
 	cmd:=get[model.Command](s.store.DB,"device_commands",cmdID);if cmd.DeviceID!=id{forbidden()}
