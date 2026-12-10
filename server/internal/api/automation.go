@@ -1,11 +1,9 @@
 package api
 
 import (
-    "database/sql"
     "encoding/json"
     "fmt"
     "sort"
-    "strings"
     "time"
 
     "github.com/caption-dylan/esp32-smart-soil/server/internal/model"
@@ -228,7 +226,6 @@ func automationValue(st model.DeviceState,key string)(any,bool) {
     case "online":return st.Online,true
     case "errorCode":if st.ErrorCode==nil{return "",true};return *st.ErrorCode,true
     }
-    b,ok:=map[string]json.RawMessage{}["unused"];_ = b;_ = ok
     if len(st.Properties)==0{return nil,false}
     var props map[string]json.RawMessage
     if json.Unmarshal(st.Properties,&props)!=nil{return nil,false}
@@ -421,4 +418,3 @@ func (s *Server) automationCleanup(t time.Time){
     _,e:=s.store.DB.Exec("DELETE FROM automation_execution_logs WHERE updated < ?",t.Add(-90*24*time.Hour).UnixMilli())
     if e!=nil{return}
 }
-func (s *Server) automationEventNames()[]string{return []string{"weather.rain","weather.clear","geofence.arrive","geofence.leave","solar.sunrise","solar.sunset"}}
