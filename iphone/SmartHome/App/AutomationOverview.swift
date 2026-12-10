@@ -33,28 +33,9 @@ struct AutomationOverview: View {
 
     private var deviceNames: [String: String] {
         let rooms = Dictionary(model.rooms.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        let baseNames = devices.map { device -> (Device, String) in
-            let name = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            let normalized = name.lowercased().filter { $0.isLetter || $0.isNumber }
-            let display: String
-            if device.isSoil && (name.isEmpty || ["smartsoil", "smartirrigation"].contains(normalized)) {
-                display = "智能浇水"
-            } else {
-                display = name.isEmpty ? "未命名设备" : name
-            }
+        return Dictionary(uniqueKeysWithValues: devices.map { device in
             let room = device.roomId.flatMap { rooms[$0] } ?? "未分配房间"
-            return (device, room + " · " + display)
-        }
-        let counts = Dictionary(grouping: baseNames, by: { $0.1 }).mapValues { $0.count }
-        let provisional = baseNames.map { device, name -> (Device, String) in
-            guard counts[name, default: 0] > 1 else { return (device, name) }
-            let hardware = device.hardwareId.filter { $0.isLetter || $0.isNumber }
-            let suffix = String((hardware.isEmpty ? device.id : hardware).suffix(6)).uppercased()
-            return (device, name + " · " + suffix)
-        }
-        let collisions = Dictionary(grouping: provisional, by: { $0.1 }).mapValues { $0.count }
-        return Dictionary(uniqueKeysWithValues: provisional.map { device, name in
-            (device.id, collisions[name, default: 0] > 1 ? name + " · " + device.id : name)
+            return (device.id, room + "." + device.name)
         })
     }
     private var careDevices: [HomeDeviceCard] {
