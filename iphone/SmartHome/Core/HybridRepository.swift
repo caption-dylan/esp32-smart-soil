@@ -26,6 +26,9 @@ public actor HybridRepository: HomeRepository, ManagementRepository, AutomationR
         guard let value = remote as? any AutomationRepository else { throw SmartHomeError.unavailable }
         return value
     }
+    public func automationStatistics(homeID: String, timezone: String) async throws -> AutomationStatistics {
+        try await automation().automationStatistics(homeID: homeID, timezone: timezone)
+    }
     public func automationRules(homeID: String) async throws -> [AutomationRule] {
         try await automation().automationRules(homeID: homeID)
     }
