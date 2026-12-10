@@ -201,7 +201,9 @@ struct AutomationEditor: View {
                     }
                     if !devices.isEmpty {
                         Button("读取设备状态", systemImage: "arrow.clockwise") { addAction("REQUEST_STATE") }
-                        Button("设置设备属性", systemImage: "slider.horizontal.3") { addAction("SET_PROPERTY") }
+                        if devices.contains(where: { $0.type != "SMART_IRRIGATION" && $0.capabilities?.contains(where: { $0.writable }) == true }) {
+                            Button("设置设备属性", systemImage: "slider.horizontal.3") { addAction("SET_PROPERTY") }
+                        }
                     }
                     Button("应用内提醒记录", systemImage: "bell") { addAction("NOTIFY") }
                 } label: { Label("添加动作", systemImage: "plus.circle") }
@@ -283,7 +285,8 @@ struct AutomationEditor: View {
         }
     }
     private func addAction(_ type: String) {
-        let first = (type == "SET_PUMP" ? devices.first { $0.supports("pump", writable: true) } : devices.first)?.id
+        let first = (type == "SET_PUMP" ? devices.first { $0.supports("pump", writable: true) } :
+                     type == "SET_PROPERTY" ? devices.first { $0.type != "SMART_IRRIGATION" && $0.capabilities?.contains(where: { $0.writable }) == true } : devices.first)?.id
         let action: AutomationAction
         switch type {
         case "SET_PUMP":
@@ -351,7 +354,10 @@ struct AutomationEditor: View {
                 ))
             } else {
                 Picker("设备", selection: actionDevice(index)) {
-                    ForEach(devices) { device in Text(device.name).tag(device.id) }
+                    ForEach(input.actions[index].type == "SET_PUMP" ? devices.filter { $0.supports("pump", writable: true) } :
+                            input.actions[index].type == "SET_PROPERTY" ? devices.filter { $0.type != "SMART_IRRIGATION" } : devices) { device in
+                        Text(device.name).tag(device.id)
+                    }
                 }
                 if input.actions[index].type == "SET_PUMP" {
                     Toggle("启动水泵", isOn: pumpEnabled(index))
