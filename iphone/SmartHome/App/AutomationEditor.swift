@@ -43,14 +43,75 @@ struct AutomationEditor: View {
         devices.first { $0.id == (input.trigger.deviceId ?? defaultDevice) }
     }
     private var stateKeys: [String] {
+        selectedDevice.map { monitorKeys(for: $0) } ?? []
+    }
+
+    private func monitorKeys(for device: Device) -> [String] {
         var result = ["online", "errorCode"]
-        if selectedDevice?.type == "SMART_IRRIGATION" {
+        if device.type == "SMART_IRRIGATION" {
             result += ["soilMoisture", "sensorHealthy", "safetyLocked", "pumpEnabled", "autoMode"]
         }
-        result += selectedDevice?.capabilities?.filter(\.readable).map(\.key) ?? []
+        result += device.capabilities?.filter(\.readable).map(\.key) ?? []
         var seen = Set<String>()
         return result.filter { seen.insert($0).inserted }
     }
+
+    private func availableTriggerKeys(_ device: Device) -> [String] {
+        let used = Set(input.conditions.filter { $0.deviceId == device.id }.map(\.key))
+        return monitorKeys(for: device).filter { !used.contains($0) }
+    }
+
+    private func availableConditionKeys(deviceID: String, excluding index: Int? = nil) -> [String] {
+        guard let device = devices.first(where: { $0.id == deviceID }) else { return [] }
+        var used = Set(input.conditions.enumerated().compactMap { offset, condition in
+            offset != index && condition.deviceId == deviceID ? condition.key : nil
+        })
+        if input.trigger.type == "STATE", (input.trigger.deviceId ?? defaultDevice) == deviceID {
+            used.insert(input.trigger.key ?? "online")
+        }
+        return monitorKeys(for: device).filter { !used.contains($0) }
+    }
+
+    private func conditionIsValid(_ index: Int) -> Bool {
+        let condition = input.conditions[index]
+        return availableConditionKeys(deviceID: condition.deviceId, excluding: index).contains(condition.key)
+    }
+
+    private var nextCondition: (deviceID: String, key: String)? {
+        for device in devices {
+            let keys = availableConditionKeys(deviceID: device.id)
+            if let key = (device.type == "SMART_IRRIGATION" && keys.contains("soilMoisture") ? "soilMoisture" : keys.first) {
+                return (device.id, key)
+            }
+        }
+        return nil
+    }
+
+    private func newCondition(deviceID: String, key: String) -> AutomationCondition {
+        if isBoolean(key, deviceID: deviceID) {
+            return AutomationCondition(deviceId: deviceID, key: key, op: "==", value: .bool(true))
+        }
+        if isText(key, deviceID: deviceID) {
+            return AutomationCondition(deviceId: deviceID, key: key, op: "==", value: .string(""))
+        }
+        return AutomationCondition(deviceId: deviceID, key: key, op: "<=", value: .number(30))
+    }
+
+    private func conditionDevice(_ index: Int) -> Binding<String> {
+        Binding(get: { input.conditions[index].deviceId }, set: { id in
+            guard id != input.conditions[index].deviceId else { return }
+            let keys = availableConditionKeys(deviceID: id, excluding: index)
+            guard let first = keys.first else { return }
+            focusedField = nil
+            let previous = input.conditions[index].key
+            if keys.contains(previous) {
+                input.conditions[index].deviceId = id
+            } else {
+                input.conditions[index] = newCondition(deviceID: id, key: first)
+            }
+        })
+    }
+
     private func keyName(_ key: String) -> String {
         switch key {
         case "online": return "在线状态"
@@ -133,10 +194,19 @@ struct AutomationEditor: View {
     }
     private var triggerDevice: Binding<String> {
         Binding(get: { input.trigger.deviceId ?? defaultDevice },
-                set: { input.trigger.deviceId = $0; input.trigger.key = "online"; input.trigger.op = "=="; input.trigger.value = .bool(true) })
+                set: { id in
+                    guard let device = devices.first(where: { $0.id == id }),
+                          let key = availableTriggerKeys(device).first else { return }
+                    input.trigger.deviceId = id
+                    input.trigger.key = key
+                    let condition = newCondition(deviceID: id, key: key)
+                    input.trigger.op = condition.op
+                    input.trigger.value = condition.value
+                })
     }
     private var triggerKey: Binding<String> {
         Binding(get: { input.trigger.key ?? "online" }, set: { key in
+            guard let device = selectedDevice, availableTriggerKeys(device).contains(key) else { return }
             input.trigger.key = key
             input.trigger.op = isBoolean(key) || isText(key) ? "==" : "<="
             input.trigger.value = isBoolean(key) ? .bool(true) : (isText(key) ? .string("") : .number(25))
@@ -181,7 +251,8 @@ struct AutomationEditor: View {
     private var canSave: Bool {
         !saving && !input.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !input.actions.isEmpty &&
-        (input.trigger.type != "STATE" || !defaultDevice.isEmpty)
+        input.conditions.indices.allSatisfy { conditionIsValid($0) } &&
+        (input.trigger.type != "STATE" || (selectedDevice.map { availableTriggerKeys($0).contains(input.trigger.key ?? "online") } ?? false))
     }
 
     var body: some View {
@@ -215,11 +286,12 @@ struct AutomationEditor: View {
                     switch input.trigger.type {
                     case "STATE":
                         pickerRow("监控设备", selection: triggerDevice) {
-                            ForEach(devices) { device in Text(device.name).tag(device.id) }
+                            ForEach(devices.filter { !availableTriggerKeys($0).isEmpty }) { device in Text(device.name).tag(device.id) }
                         }
                         pickerRow("监控属性", selection: triggerKey) {
                             ForEach(Array(stateKeys.enumerated()), id: \.offset) { index, key in
                                 Text(keyName(key) == "自定义属性" ? "自定义属性 \(index + 1)" : keyName(key)).tag(key)
+                                    .disabled(!(selectedDevice.map { availableTriggerKeys($0).contains(key) } ?? false))
                             }
                         }
                         comparisonField(key: input.trigger.key ?? "online", op: triggerOp,
@@ -277,12 +349,16 @@ struct AutomationEditor: View {
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel("删除条件 \(index + 1)")
                             }
-                            pickerRow("设备", selection: $input.conditions[index].deviceId) {
-                                ForEach(devices) { device in Text(device.name).tag(device.id) }
+                            pickerRow("设备", selection: conditionDevice(index)) {
+                                ForEach(devices.filter { $0.id == input.conditions[index].deviceId ||
+                                    !availableConditionKeys(deviceID: $0.id, excluding: index).isEmpty }) { device in
+                                    Text(device.name).tag(device.id)
+                                }
                             }
-                            conditionPropertyRow(selection: conditionKey(index),
-                                                 deviceID: input.conditions[index].deviceId)
-                            conditionValueFields(index)
+                            conditionPropertyRow(index)
+                            if conditionIsValid(index) {
+                                conditionValueFields(index)
+                            }
                             if let notice = conditionNotice(index) {
                                 Label(notice, systemImage: "exclamationmark.circle")
                                     .font(.caption)
@@ -293,14 +369,13 @@ struct AutomationEditor: View {
                         Divider()
                     }
                     Button {
-                        guard let first = devices.first else { return }
+                        guard let next = nextCondition else { return }
                         focusedField = nil
-                        input.conditions.append(AutomationCondition(deviceId: first.id, key: first.type == "SMART_IRRIGATION" ? "soilMoisture" : "online",
-                            op: first.type == "SMART_IRRIGATION" ? "<=" : "==", value: first.type == "SMART_IRRIGATION" ? .number(30) : .bool(true)))
+                        input.conditions.append(newCondition(deviceID: next.deviceID, key: next.key))
                     } label: { Label("添加条件", systemImage: "plus.circle") }
                     .buttonStyle(.borderless)
                     .frame(minHeight: 44)
-                    .disabled(devices.isEmpty || input.conditions.count >= 12)
+                    .disabled(nextCondition == nil || input.conditions.count >= 12)
                     Text("触发后检查，全部附加条件满足才允许执行；未添加则不额外限制。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -383,8 +458,9 @@ struct AutomationEditor: View {
         .onChange(of: input.trigger.type) { _, newType in
             switch newType {
             case "STATE":
-                input.trigger.deviceId = defaultDevice
-                input.trigger.key = "online"; input.trigger.op = "=="; input.trigger.value = .bool(true)
+                if let device = devices.first(where: { !availableTriggerKeys($0).isEmpty }) {
+                    triggerDevice.wrappedValue = device.id
+                }
             case "TIME": input.trigger.at = "08:00"
             case "INTERVAL": input.trigger.intervalSeconds = 21600
             case "EVENT": input.trigger.event = "weather.rain"
@@ -402,39 +478,14 @@ struct AutomationEditor: View {
            (condition.op == "!=" ? !value : value) == false {
             return "当前服务要求附加条件设备在线，此条件无法通过执行检查。"
         }
-        let earlier = input.conditions.prefix(index)
-        if earlier.contains(where: {
-            $0.deviceId == condition.deviceId && $0.key == condition.key &&
-            $0.op == condition.op && $0.value == condition.value
-        }) {
-            return "与前面的附加条件重复。"
-        }
-        guard input.trigger.type == "STATE",
-              (input.trigger.deviceId ?? defaultDevice) == condition.deviceId,
-              (input.trigger.key ?? "online") == condition.key,
-              let triggerValue = input.trigger.value else { return nil }
-        let triggerOp = input.trigger.op ?? "<="
-        if triggerOp == condition.op && triggerValue == condition.value {
-            return "与触发条件相同，通常无需重复添加。"
-        }
-        if let triggerBool = triggerValue.bool, let conditionBool = condition.value.bool,
-           ["==", "!="].contains(triggerOp), ["==", "!="].contains(condition.op) {
-            let triggerState = triggerOp == "!=" ? !triggerBool : triggerBool
-            let conditionState = condition.op == "!=" ? !conditionBool : conditionBool
-            return triggerState == conditionState
-                ? "与触发条件相同，通常无需重复添加。"
-                : "与触发条件要求的状态相反，可能无法执行。"
-        }
-        if triggerOp == "==" && condition.op == "==" && triggerValue != condition.value {
-            return "与触发条件要求的值不同，可能无法执行。"
-        }
         return nil
     }
 
     private func conditionKey(_ index: Int) -> Binding<String> {
         Binding(get: { input.conditions[index].key }, set: { key in
             let deviceID = input.conditions[index].deviceId
-            guard input.conditions[index].key != key else { return }
+            guard input.conditions[index].key != key,
+                  availableConditionKeys(deviceID: deviceID, excluding: index).contains(key) else { return }
             input.conditions[index].key = key
             if isBoolean(key, deviceID: deviceID) {
                 input.conditions[index].op = "=="
@@ -485,32 +536,32 @@ struct AutomationEditor: View {
         }
     }
 
-    private func conditionPropertyRow(selection: Binding<String>, deviceID: String) -> some View {
-        let device = devices.first { $0.id == deviceID }
-        let builtIn = ["online", "errorCode"] +
-            (device?.type == "SMART_IRRIGATION" ? ["soilMoisture", "sensorHealthy", "safetyLocked", "pumpEnabled", "autoMode"] : [])
-        let capabilities = device?.capabilities?.filter(\.readable).map(\.key) ?? []
-        let keys = device == nil ? [] : Array(Set(builtIn + capabilities)).sorted()
+    private func conditionPropertyRow(_ index: Int) -> some View {
+        let deviceID = input.conditions[index].deviceId
+        let selection = conditionKey(index)
+        let keys = availableConditionKeys(deviceID: deviceID, excluding: index)
+        let allKeys = devices.first(where: { $0.id == deviceID }).map { monitorKeys(for: $0) } ?? []
         return HStack(spacing: 12) {
             Text("监控属性")
                 .foregroundStyle(.primary)
             Spacer(minLength: 8)
             Menu {
-                ForEach(Array(keys.enumerated()), id: \.offset) { index, key in
+                ForEach(Array(allKeys.enumerated()), id: \.offset) { _, key in
                     Button {
                         focusedField = nil
                         selection.wrappedValue = key
                     } label: {
-                        let title = conditionPropertyName(key, in: keys)
+                        let title = conditionPropertyName(key, in: allKeys)
                         if selection.wrappedValue == key {
                             Label(title, systemImage: "checkmark")
                         } else {
                             Text(title)
                         }
                     }
+                    .disabled(!keys.contains(key))
                 }
             } label: {
-                Label(conditionPropertyName(selection.wrappedValue, in: keys),
+                Label(keys.contains(selection.wrappedValue) ? conditionPropertyName(selection.wrappedValue, in: allKeys) : "请选择",
                       systemImage: "chevron.up.chevron.down")
                     .foregroundStyle(.tint)
                     .frame(minHeight: 44)
@@ -518,7 +569,7 @@ struct AutomationEditor: View {
             .buttonStyle(.borderless)
             .disabled(keys.isEmpty)
             .accessibilityLabel("监控属性")
-            .accessibilityValue(conditionPropertyName(selection.wrappedValue, in: keys))
+            .accessibilityValue(keys.contains(selection.wrappedValue) ? conditionPropertyName(selection.wrappedValue, in: allKeys) : "请选择")
         }
         .frame(minHeight: 44)
     }
