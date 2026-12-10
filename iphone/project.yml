@@ -20,7 +20,7 @@ targets:
         script: |
           bash "$SRCROOT/scripts/generate-app-icon.sh"
         inputFiles:
-          - "$(SRCROOT)/resources/app-icon-source.png"
+          - "$(SRCROOT)/resources/app-icon-source.pdf"
           - "$(SRCROOT)/scripts/generate-app-icon.sh"
         outputFiles:
           - "$(SRCROOT)/SmartHome/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
