@@ -14,6 +14,7 @@ struct AutomationOverview: View {
     @State private var rules: [AutomationRule] = []
     @State private var logs: [AutomationExecutionLog] = []
     @State private var loading = false
+    @State private var loadedHomeID: String?
     @State private var working = false
     @State private var error: String?
     @State private var message: String?
@@ -42,13 +43,15 @@ struct AutomationOverview: View {
             if model.isDemo {
                 Section {
                     Label("演示模式不会控制真实设备", systemImage: "info.circle")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(palette.secondary)
+                        .modifier(StudioRowTheme())
                 }
             }
             if service == nil {
                 Section {
                     ContentUnavailableView("尚未连接自动化服务", systemImage: "bolt.slash",
                                            description: Text("请先配置服务地址并添加家庭。"))
+                        .modifier(StudioRowTheme())
                 }
                 if !careDevices.isEmpty {
                     Section("设备本地自动养护") {
@@ -57,6 +60,7 @@ struct AutomationOverview: View {
                                 Label(card.device.name, systemImage: "drop.circle")
                                     .frame(minHeight: 44)
                             }
+                            .modifier(StudioRowTheme())
                         }
                     }
                 }
@@ -69,6 +73,7 @@ struct AutomationOverview: View {
                         Spacer(minLength: 8)
                         metric("\(executionsToday)", title: "今日执行", symbol: "clock.arrow.circlepath")
                     }.padding(.vertical, 9)
+                        .modifier(StudioRowTheme())
                 }
                 if let message {
                     Section {
@@ -79,7 +84,8 @@ struct AutomationOverview: View {
                 Section("快捷场景") {
                     if scenarios.isEmpty {
                         Text("添加手动场景，可一次控制多个设备。")
-                            .font(.subheadline).foregroundStyle(.secondary)
+                            .font(.subheadline).foregroundStyle(palette.secondary)
+                            .modifier(StudioRowTheme())
                     }
                     ForEach(scenarios) { rule in
                         HStack(spacing: 12) {
@@ -99,16 +105,20 @@ struct AutomationOverview: View {
                                 .disabled(working || !rule.enabled)
                         }
                         .padding(.vertical, 4)
-                        .swipeActions {
-                            Button("删除", role: .destructive) { ruleToDelete = rule }
-                            Button("编辑") { edit(rule) }.tint(.blue)
+                        .modifier(StudioRowTheme())
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button { ruleToDelete = rule } label: { Image(systemName: "trash") }
+                                .tint(.red).accessibilityLabel("删除 " + rule.name)
+                            Button { edit(rule) } label: { Image(systemName: "pencil") }
+                                .tint(palette.accent).accessibilityLabel("编辑 " + rule.name)
                         }
                     }
                 }
                 Section("自动化规则") {
-                    if automaticRules.isEmpty && !loading {
+                    if automaticRules.isEmpty {
                         ContentUnavailableView("暂无自动化规则", systemImage: "bolt.circle",
                                                description: Text("点击右上角 + 添加定时或条件触发规则。"))
+                            .modifier(StudioRowTheme())
                     }
                     ForEach(automaticRules) { rule in
                         HStack(spacing: 12) {
@@ -132,9 +142,12 @@ struct AutomationOverview: View {
                             )).labelsHidden().disabled(working)
                         }
                         .padding(.vertical, 5)
-                        .swipeActions(edge: .trailing) {
-                            Button("删除", role: .destructive) { ruleToDelete = rule }
-                            Button("编辑") { edit(rule) }.tint(.blue)
+                        .modifier(StudioRowTheme())
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button { ruleToDelete = rule } label: { Image(systemName: "trash") }
+                                .tint(.red).accessibilityLabel("删除 " + rule.name)
+                            Button { edit(rule) } label: { Image(systemName: "pencil") }
+                                .tint(palette.accent).accessibilityLabel("编辑 " + rule.name)
                         }
                     }
                 }
@@ -143,7 +156,8 @@ struct AutomationOverview: View {
                         Label("执行记录", systemImage: "clock.arrow.circlepath")
                         Spacer()
                     }
-                    .disabled(loading)
+                    .disabled(loadedHomeID == nil && loading)
+                    .modifier(StudioRowTheme())
                 } footer: {
                     Text("自动化在 Go 服务端执行；设备离线、传感器异常或安全锁定时不会强制启动水泵。")
                 }
@@ -161,15 +175,16 @@ struct AutomationOverview: View {
                                     Image(systemName: "chevron.right").foregroundStyle(.secondary)
                                 }.frame(minHeight: 44)
                             }
+                            .modifier(StudioRowTheme())
                         }
                     }
                 }
             }
         }
         .listStyle(.insetGrouped)
-        .background(palette.background)
+        .modifier(StudioListTheme())
         .overlay {
-            if loading && rules.isEmpty {
+            if loading && loadedHomeID != model.selectedHomeID && rules.isEmpty {
                 ProgressView("正在载入规则").controlSize(.large)
             }
         }
@@ -222,6 +237,7 @@ struct AutomationOverview: View {
                         }
                     }
                 }
+                .modifier(StudioListTheme())
                 .navigationTitle("执行记录")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) {
@@ -332,7 +348,7 @@ struct AutomationOverview: View {
     }
     private func load() async {
         guard let homeID = model.selectedHomeID, let service else {
-            rules = []; logs = []; return
+            rules = []; logs = []; loadedHomeID = nil; return
         }
         loading = true; defer { loading = false }
         do {
@@ -340,7 +356,7 @@ struct AutomationOverview: View {
             async let newLogs = service.automationLogs(homeID: homeID)
             let (r, l) = try await (newRules, newLogs)
             guard model.selectedHomeID == homeID else { return }
-            rules = r; logs = l
+            rules = r; logs = l; loadedHomeID = homeID
         } catch { self.error = error.localizedDescription }
     }
     private func toggle(_ rule: AutomationRule, enabled: Bool) async {

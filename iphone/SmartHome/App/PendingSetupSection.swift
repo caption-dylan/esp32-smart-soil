@@ -18,7 +18,8 @@ final class PendingSetupListState {
         do {
             let next = try await diagnostics.pendingSetups()
             try Task.checkCancellation()
-            records = next; loaded = true; feedback = nil
+            if records != next { records = next }
+            loaded = true; feedback = nil
         } catch is CancellationError {} catch {
             if !Task.isCancelled {
                 feedback = loaded ? "刷新失败，保留上次记录，请重试。" : "无法读取记录，请检查网络并确认远端服务已更新。"
@@ -52,6 +53,8 @@ struct PendingSetupSection: View {
                     Spacer(minLength: 8)
                     DeferredRequestSpinner(busy: busy && !removing).frame(width: 22, height: 22)
                 }.frame(minHeight: 44)
+                    .modifier(StudioRowTheme())
+                    .contentTransition(.identity)
                 ForEach(list.records) { record in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(record.hardwareID).font(.headline)
@@ -60,11 +63,12 @@ struct PendingSetupSection: View {
                         if let date = record.createdAt { Text(date, style: .date).font(.caption).foregroundStyle(.secondary) }
                     }
                     .frame(minHeight: 44, alignment: .leading)
+                    .modifier(StudioRowTheme())
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button {
                             disconnected = false; removalFeedback = nil; selected = record
                         } label: {
-                            Label("删除", systemImage: "trash")
+                            Image(systemName: "trash")
                         }
                         .tint(.red)
                         .disabled(busy)
@@ -89,12 +93,14 @@ struct PendingSetupSection: View {
                         RequestActionLabel(title: "确认删除", busy: removing)
                     }.buttonStyle(StableRequestButtonStyle(busy: removing)).disabled(!disconnected || busy || removalFeedback != nil)
                 }
+                .modifier(StudioListTheme())
                 .navigationTitle("删除未完成记录")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { selected = nil }.disabled(busy) }
                 }
             }.interactiveDismissDisabled(busy)
+                .modifier(StudioCompactSheet(height: nil))
         }
     }
 
