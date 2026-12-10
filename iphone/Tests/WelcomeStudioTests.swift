@@ -72,7 +72,7 @@ final class WelcomeStudioTests: XCTestCase {
         XCTAssertFalse(disabled)
     }
 
-    func testHybridDoesNotContactLANBeforeExplicitChoice() async throws {
+    func testHybridPrefersFreshCloudEvenWhenLANIsEnabled() async throws {
         let remote = MockRepository()
         let provider = CountingLocalProvider()
         let gate = LocalAccessGate()
@@ -82,14 +82,16 @@ final class WelcomeStudioTests: XCTestCase {
         _ = try await hybrid.command(deviceID: "mock-soil", commandID: "state1", action: "REQUEST_STATE", params: [:])
         let initial = await provider.calls
         XCTAssertEqual(initial, 0)
+        // A fresh cloud state is authoritative and should never trigger a
+        // redundant LAN/TLS connection, even after the user opts in.
         await gate.setEnabled(true)
         _ = try await hybrid.reading(deviceID: "mock-soil")
         let enabled = await provider.calls
-        XCTAssertEqual(enabled, 1)
+        XCTAssertEqual(enabled, 0)
         await gate.setEnabled(false)
         _ = try await hybrid.reading(deviceID: "mock-soil")
         let disabled = await provider.calls
-        XCTAssertEqual(disabled, 1)
+        XCTAssertEqual(disabled, 0)
     }
 }
 private actor TestCamera: CameraPermissionService {
