@@ -297,8 +297,15 @@ struct AutomationEditor: View {
         }
     }
     private func addAction(_ type: String) {
-        let first = (type == "SET_PUMP" ? devices.first { $0.supports("pump", writable: true) } :
-                     type == "SET_PROPERTY" ? devices.first { $0.type != "SMART_IRRIGATION" && $0.capabilities?.contains(where: { $0.writable }) == true } : devices.first)?.id
+        let first: String?
+        switch type {
+        case "SET_PUMP":
+            first = devices.first(where: { $0.supports("pump", writable: true) })?.id
+        case "SET_PROPERTY":
+            first = devices.first(where: { $0.type != "SMART_IRRIGATION" && $0.capabilities?.contains(where: { $0.writable }) == true })?.id
+        default:
+            first = devices.first?.id
+        }
         let action: AutomationAction
         switch type {
         case "SET_PUMP":
@@ -313,6 +320,13 @@ struct AutomationEditor: View {
             action = AutomationAction(type: "REQUEST_STATE", deviceId: first, params: [:])
         }
         input.actions.append(action)
+    }
+    private func eligibleDevices(for type: String) -> [Device] {
+        switch type {
+        case "SET_PUMP": return devices.filter { $0.supports("pump", writable: true) }
+        case "SET_PROPERTY": return devices.filter { $0.type != "SMART_IRRIGATION" }
+        default: return devices
+        }
     }
     private func actionDevice(_ index: Int) -> Binding<String> {
         Binding(get: { input.actions[index].deviceId ?? defaultDevice },
@@ -366,8 +380,7 @@ struct AutomationEditor: View {
                 ))
             } else {
                 Picker("设备", selection: actionDevice(index)) {
-                    ForEach(input.actions[index].type == "SET_PUMP" ? devices.filter { $0.supports("pump", writable: true) } :
-                            input.actions[index].type == "SET_PROPERTY" ? devices.filter { $0.type != "SMART_IRRIGATION" } : devices) { device in
+                    ForEach(eligibleDevices(for: input.actions[index].type)) { device in
                         Text(device.name).tag(device.id)
                     }
                 }
