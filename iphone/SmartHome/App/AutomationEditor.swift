@@ -55,12 +55,12 @@ struct AutomationEditor: View {
         switch key {
         case "online": return "在线状态"
         case "soilMoisture": return "土壤湿度（%）"
-        case "sensorHealthy": return "传感器正常"
-        case "safetyLocked": return "安全锁定"
-        case "pumpEnabled": return "水泵运行中"
-        case "autoMode": return "自动养护"
+        case "sensorHealthy": return "传感器健康状态"
+        case "safetyLocked": return "安全锁定状态"
+        case "pumpEnabled": return "水泵运行状态"
+        case "autoMode": return "自动养护状态"
         case "errorCode": return "设备错误码"
-        case "pump": return "水泵控制"
+        case "pump": return "水泵控制状态"
         case "durationSeconds": return "运行时长（秒）"
         case "temperature": return "温度"
         case "humidity": return "湿度"
@@ -71,8 +71,8 @@ struct AutomationEditor: View {
         case "moistureThreshold": return "湿度阈值（%）"
         case "wifiRssi": return "无线网络信号强度"
         case "maxPumpDuration": return "最长浇水时长（秒）"
-        case "wateringRequested": return "浇水请求"
-        case "wateringTimeAllowed": return "允许浇水时段"
+        case "wateringRequested": return "浇水请求状态"
+        case "wateringTimeAllowed": return "浇水时段许可状态"
         case "trustVersion": return "信任配置版本"
         case "pumpRunningSeconds": return "已浇水时长（秒）"
         case "pumpRemainingSeconds": return "剩余浇水时长（秒）"
@@ -106,7 +106,8 @@ struct AutomationEditor: View {
         case "online": return ("在线", "离线")
         case "sensorHealthy": return ("正常", "异常")
         case "safetyLocked": return ("已锁定", "未锁定")
-        case "pump", "pumpEnabled": return ("运行中", "已停止")
+        case "pumpEnabled": return ("运行中", "已停止")
+        case "pump", "power": return ("已开启", "已关闭")
         case "autoMode": return ("已开启", "已关闭")
         case "wateringRequested": return ("有浇水请求", "无浇水请求")
         case "wateringTimeAllowed": return ("允许浇水", "禁止浇水")
@@ -203,7 +204,7 @@ struct AutomationEditor: View {
                     Divider()
                     Toggle("启用规则", isOn: $input.enabled)
                 }
-                editorSection("触发条件", detail: "当") {
+                editorSection("触发条件", detail: "何时触发") {
                     pickerRow("触发方式", selection: $input.trigger.type) {
                         Text("设备状态").tag("STATE")
                         Text("定时执行").tag("TIME")
@@ -223,6 +224,8 @@ struct AutomationEditor: View {
                         }
                         comparisonField(key: input.trigger.key ?? "online", op: triggerOp,
                                         number: triggerNumber, boolean: triggerBool, text: triggerText)
+                        Text("设备状态从不满足变为满足时触发，持续满足不会反复触发。")
+                            .font(.caption).foregroundStyle(.secondary)
                     case "TIME":
                         timeSelectionRow("执行时间", value: triggerAt.wrappedValue, field: .schedule)
                         Text("重复周期").font(.body)
@@ -259,7 +262,7 @@ struct AutomationEditor: View {
                             .font(.subheadline)
                     }
                 }
-                editorSection("附加条件（全部满足）", detail: "仅当 · 可选") {
+                editorSection("附加条件", detail: "执行前检查 · 可选") {
                     ForEach(input.conditions.indices, id: \.self) { index in
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
@@ -280,6 +283,11 @@ struct AutomationEditor: View {
                             conditionPropertyRow(selection: conditionKey(index),
                                                  deviceID: input.conditions[index].deviceId)
                             conditionValueFields(index)
+                            if let notice = conditionNotice(index) {
+                                Label(notice, systemImage: "exclamationmark.circle")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                         .padding(.vertical, 4)
                         Divider()
@@ -293,7 +301,7 @@ struct AutomationEditor: View {
                     .buttonStyle(.borderless)
                     .frame(minHeight: 44)
                     .disabled(devices.isEmpty || input.conditions.count >= 12)
-                    Text("多个条件同时满足时才执行；未添加条件则不额外限制。")
+                    Text("触发后检查，全部附加条件满足才允许执行；未添加则不额外限制。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 editorSection("执行动作", detail: "则") {
@@ -383,6 +391,44 @@ struct AutomationEditor: View {
             default: break
             }
         }
+    }
+
+    // Advisory only: do not alter saved comparisons or prevent saving a rule.
+    private func conditionNotice(_ index: Int) -> String? {
+        let condition = input.conditions[index]
+        if condition.key == "online",
+           let value = condition.value.bool,
+           ["==", "!="].contains(condition.op),
+           (condition.op == "!=" ? !value : value) == false {
+            return "当前服务要求附加条件设备在线，此条件无法通过执行检查。"
+        }
+        let earlier = input.conditions.prefix(index)
+        if earlier.contains(where: {
+            $0.deviceId == condition.deviceId && $0.key == condition.key &&
+            $0.op == condition.op && $0.value == condition.value
+        }) {
+            return "与前面的附加条件重复。"
+        }
+        guard input.trigger.type == "STATE",
+              (input.trigger.deviceId ?? defaultDevice) == condition.deviceId,
+              (input.trigger.key ?? "online") == condition.key,
+              let triggerValue = input.trigger.value else { return nil }
+        let triggerOp = input.trigger.op ?? "<="
+        if triggerOp == condition.op && triggerValue == condition.value {
+            return "与触发条件相同，通常无需重复添加。"
+        }
+        if let triggerBool = triggerValue.bool, let conditionBool = condition.value.bool,
+           ["==", "!="].contains(triggerOp), ["==", "!="].contains(condition.op) {
+            let triggerState = triggerOp == "!=" ? !triggerBool : triggerBool
+            let conditionState = condition.op == "!=" ? !conditionBool : conditionBool
+            return triggerState == conditionState
+                ? "与触发条件相同，通常无需重复添加。"
+                : "与触发条件要求的状态相反，可能无法执行。"
+        }
+        if triggerOp == "==" && condition.op == "==" && triggerValue != condition.value {
+            return "与触发条件要求的值不同，可能无法执行。"
+        }
+        return nil
     }
 
     private func conditionKey(_ index: Int) -> Binding<String> {
