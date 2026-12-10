@@ -104,7 +104,25 @@ public struct AutomationExecutionLog: Codable, Sendable, Identifiable, Equatable
     public let createdAt: Date
     public let completedAt: Date?
 }
+public struct AutomationDailyCount: Codable, Sendable, Equatable, Identifiable {
+    public let date: String
+    public let count: Int
+    public var id: String { date }
+}
+public struct AutomationStatistics: Codable, Sendable, Equatable {
+    public let lastSevenDays: Int
+    public let previousSevenDays: Int
+    public let today: Int
+    public let successful: Int
+    public let daily: [AutomationDailyCount]
+    public var successRate: Int? {
+        guard lastSevenDays > 0 else { return nil }
+        return Int((Double(successful) / Double(lastSevenDays) * 100).rounded())
+    }
+}
+
 public protocol AutomationRepository: Sendable {
+    func automationStatistics(homeID: String, timezone: String) async throws -> AutomationStatistics
     func automationRules(homeID: String) async throws -> [AutomationRule]
     func automationLogs(homeID: String) async throws -> [AutomationExecutionLog]
     func createAutomation(homeID: String, input: AutomationRuleInput) async throws -> AutomationRule
