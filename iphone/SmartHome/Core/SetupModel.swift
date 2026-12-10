@@ -115,6 +115,23 @@ public enum SetupInput {
         url.scheme = "https"; url.host = host; url.port = 8443
         return url.url
     }
+    public static func deviceLocationPrefix(homeName: String, roomName: String?) -> String {
+        homeName + "." + (roomName ?? "未分配房间") + "."
+    }
+
+    public static func defaultDeviceName(homeName: String, roomName: String?, deviceName: String) -> String {
+        deviceLocationPrefix(homeName: homeName, roomName: roomName) + deviceName
+    }
+
+    // Replace only the known old location prefix, preserving the device-name suffix.
+    public static func relocatedDeviceName(_ name: String, oldHome: String, oldRoom: String?,
+                                           newHome: String, newRoom: String?) -> String {
+        let oldPrefix = deviceLocationPrefix(homeName: oldHome, roomName: oldRoom)
+        guard name.hasPrefix(oldPrefix), name.count > oldPrefix.count else { return name }
+        return defaultDeviceName(homeName: newHome, roomName: newRoom,
+                                 deviceName: String(name.dropFirst(oldPrefix.count)))
+    }
+
     public static func validName(_ name: String) -> Bool {
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return !value.isEmpty && value.utf8.count <= 80 && !value.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
@@ -142,10 +159,24 @@ public final class SetupModel {
     public var ssid = ""
     public var secured = true
     public var name = ""
-    public var roomID: String?
+    public var roomID: String? {
+        didSet {
+            guard oldValue != roomID, step == .finish, let homeName else { return }
+            name = SetupInput.relocatedDeviceName(name, oldHome: homeName, oldRoom: roomName(oldValue),
+                                                  newHome: homeName, newRoom: roomName(roomID))
+        }
+    }
+    private let homeName: String?
+    private let rooms: [Room]
 
-    public init(service: any SetupService, homeID: String, isDemo: Bool) {
+    public init(service: any SetupService, homeID: String, isDemo: Bool,
+                homeName: String? = nil, rooms: [Room] = []) {
         self.service = service; self.homeID = homeID; self.isDemo = isDemo
+        self.homeName = homeName; self.rooms = rooms
+    }
+
+    private func roomName(_ id: String?) -> String? {
+        rooms.first { $0.id == id }?.name
     }
     private func run(_ work: () async throws -> Void) async {
         guard !busy else { return }
@@ -286,7 +317,16 @@ public final class SetupModel {
                 try Task.checkCancellation()
                 switch try await service.registration() {
                 case .waiting: try await Task.sleep(for: .seconds(2))
-                case .ready(let value), .completed(let value):
+                case .ready(let value):
+                    device = value; roomID = value.roomId
+                    if let homeName {
+                        let prefix = SetupInput.deviceLocationPrefix(homeName: homeName, roomName: roomName(roomID))
+                        name = value.name.hasPrefix(prefix) ? value.name :
+                            SetupInput.defaultDeviceName(homeName: homeName, roomName: roomName(roomID), deviceName: value.name)
+                    } else { name = value.name }
+                    step = .finish; return
+                case .completed(let value):
+                    // A resumed completed binding may already have a user-defined name.
                     device = value; name = value.name; roomID = value.roomId; step = .finish; return
                 }
             }

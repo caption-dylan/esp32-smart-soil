@@ -109,7 +109,7 @@ struct HomeStudioRoot: View {
             Task { await model.load() }
         }) {
             if let home = model.selectedHome, let setupFactory {
-                SetupStudioView(service: setupFactory(), homeID: home.id, rooms: model.rooms, isDemo: model.isDemo) {
+                SetupStudioView(service: setupFactory(), homeID: home.id, homeName: home.name, rooms: model.rooms, isDemo: model.isDemo) {
                     refreshAfterSetup = true
                 }
                 .presentationDetents([.large])

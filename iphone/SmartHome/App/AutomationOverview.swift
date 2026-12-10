@@ -31,13 +31,6 @@ struct AutomationOverview: View {
     private var service: (any AutomationRepository)? { model.automationRepository }
     private var devices: [Device] { model.visibleCards.map(\.device) }
 
-    private var deviceNames: [String: String] {
-        let rooms = Dictionary(model.rooms.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        return Dictionary(uniqueKeysWithValues: devices.map { device in
-            let room = device.roomId.flatMap { rooms[$0] } ?? "未分配房间"
-            return (device.id, room + "." + device.name)
-        })
-    }
     private var careDevices: [HomeDeviceCard] {
         model.visibleCards.filter { $0.device.isSoil && $0.device.supports("autoMode") }
     }
@@ -70,7 +63,7 @@ struct AutomationOverview: View {
                     Section("设备本地自动养护") {
                         ForEach(careDevices) { card in
                             Button { onOpen(card.id) } label: {
-                                Label(deviceName(card.id) ?? card.device.name, systemImage: "drop.circle")
+                                Label(card.device.name, systemImage: "drop.circle")
                                     .frame(minHeight: 44)
                             }
                             .modifier(StudioRowTheme())
@@ -192,7 +185,7 @@ struct AutomationOverview: View {
                                 HStack(spacing: 12) {
                                     Image(systemName: "drop.circle").foregroundStyle(palette.accent)
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(deviceName(card.id) ?? card.device.name).foregroundStyle(.primary)
+                                        Text(card.device.name).foregroundStyle(.primary)
                                         Text(careStatus(card)).font(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
@@ -223,7 +216,7 @@ struct AutomationOverview: View {
         .refreshable { await load() }
         .sheet(item: $editing) { item in
             NavigationStack {
-                AutomationEditor(devices: devices, deviceNames: deviceNames, input: item.input, editing: item.ruleID != nil) { draft in
+                AutomationEditor(devices: devices, input: item.input, editing: item.ruleID != nil) { draft in
                     guard let service, let homeID = model.selectedHomeID else { throw SmartHomeError.unavailable }
                     if let id = item.ruleID {
                         _ = try await service.updateAutomation(id: id, input: draft)
@@ -314,7 +307,7 @@ struct AutomationOverview: View {
     }
     private func deviceName(_ id: String?) -> String? {
         guard let id else { return nil }
-        return deviceNames[id]
+        return devices.first(where: { $0.id == id })?.name
     }
 
     private func ruleSymbol(_ type: String) -> String {

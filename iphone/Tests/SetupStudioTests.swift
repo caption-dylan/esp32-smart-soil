@@ -2,6 +2,17 @@ import XCTest
 @testable import SmartHomeCore
 
 final class SetupStudioTests: XCTestCase {
+    func testDeviceLocationNaming() {
+        XCTAssertEqual(SetupInput.defaultDeviceName(homeName: "我的家", roomName: nil, deviceName: "Smart Soil"),
+                       "我的家.未分配房间.Smart Soil")
+        XCTAssertEqual(SetupInput.relocatedDeviceName("我的家.阳台.Smart Soil", oldHome: "我的家", oldRoom: "阳台",
+                                                      newHome: "新家", newRoom: "客厅"), "新家.客厅.Smart Soil")
+        XCTAssertEqual(SetupInput.relocatedDeviceName("我的家.阳台.兰花.养护", oldHome: "我的家", oldRoom: "阳台",
+                                                      newHome: "我的家", newRoom: nil), "我的家.未分配房间.兰花.养护")
+        XCTAssertEqual(SetupInput.relocatedDeviceName("兰花养护", oldHome: "我的家", oldRoom: "阳台",
+                                                      newHome: "新家", newRoom: "客厅"), "兰花养护")
+    }
+
     func testPairingDiagnosticContainsOnlyStageAndSafeErrorCode() {
         let timeout = PairingVerificationFailure(stage: .info, error: URLError(.timedOut))
         XCTAssertTrue(timeout.message.contains("info"))

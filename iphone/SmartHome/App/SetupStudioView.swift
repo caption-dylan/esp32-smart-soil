@@ -27,8 +27,9 @@ struct SetupStudioView: View {
     @State private var lanHost = ""
     @Environment(\.scenePhase) private var scenePhase
 
-    init(service: any SetupService, homeID: String, rooms: [Room], isDemo: Bool, onFinish: @escaping () -> Void) {
-        _model = State(initialValue: SetupModel(service: service, homeID: homeID, isDemo: isDemo))
+    init(service: any SetupService, homeID: String, homeName: String, rooms: [Room], isDemo: Bool, onFinish: @escaping () -> Void) {
+        _model = State(initialValue: SetupModel(service: service, homeID: homeID, isDemo: isDemo, homeName: homeName,
+                                               rooms: rooms.filter { $0.homeId == homeID }))
         self.rooms = rooms.filter { $0.homeId == homeID }; self.onFinish = onFinish
     }
     private var palette: HomePalette { HomePalette(scheme: scheme, contrast: contrast) }

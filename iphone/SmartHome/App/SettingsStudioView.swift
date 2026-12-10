@@ -716,6 +716,29 @@ struct DeviceLocationEditor: View {
     private var availableRooms: [Room] {
         model.rooms.filter { $0.homeId == homeID }.sorted { ($0.sortOrder, $0.id) < ($1.sortOrder, $1.id) }
     }
+    private func homeName(_ id: String) -> String {
+        model.homes.first { $0.id == id }?.name ?? "未分配家庭"
+    }
+
+    private func roomName(_ id: String?) -> String? {
+        model.rooms.first { $0.id == id }?.name
+    }
+
+    private func changeHome(_ newID: String) {
+        guard newID != homeID else { return }
+        name = SetupInput.relocatedDeviceName(name, oldHome: homeName(homeID), oldRoom: roomName(roomID),
+                                              newHome: homeName(newID), newRoom: nil)
+        homeID = newID
+        roomID = nil
+    }
+
+    private func changeRoom(_ newID: String?) {
+        guard newID != roomID else { return }
+        name = SetupInput.relocatedDeviceName(name, oldHome: homeName(homeID), oldRoom: roomName(roomID),
+                                              newHome: homeName(homeID), newRoom: roomName(newID))
+        roomID = newID
+    }
+
     private var canSave: Bool {
         !busy && result != .uncertain && model.canManageResources && SetupInput.validName(name) &&
         model.homes.contains { $0.id == homeID } &&
@@ -726,11 +749,10 @@ struct DeviceLocationEditor: View {
             Form {
                 Section {
                     TextField("设备名称", text: $name).frame(minHeight: 44)
-                    Picker("所属家庭", selection: $homeID) {
+                    Picker("所属家庭", selection: Binding(get: { homeID }, set: changeHome)) {
                         ForEach(model.homes) { Text($0.name).tag($0.id) }
                     }.frame(minHeight: 44).accessibilityIdentifier("deviceLocation.home")
-                    .onChange(of: homeID) { _, _ in roomID = nil }
-                    Picker("所属房间", selection: $roomID) {
+                    Picker("所属房间", selection: Binding(get: { roomID }, set: changeRoom)) {
                         Text("未分配房间").tag(String?.none)
                         ForEach(availableRooms) { Text($0.name).tag(Optional($0.id)) }
                     }.frame(minHeight: 44).accessibilityIdentifier("deviceLocation.room")
