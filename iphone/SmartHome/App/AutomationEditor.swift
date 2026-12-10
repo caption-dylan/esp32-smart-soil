@@ -175,17 +175,29 @@ struct AutomationEditor: View {
                         Picker("比较", selection: $input.conditions[index].op) {
                             comparatorOptions
                         }
-                        TextField("目标值（数值）", text: Binding(
-                            get: { String(input.conditions[index].value.double ?? 0) },
-                            set: { input.conditions[index].value = .number(Double($0) ?? 0) }
-                        )).keyboardType(.decimalPad)
+                        if isBoolean(input.conditions[index].key) {
+                            Toggle("目标状态", isOn: Binding(
+                                get: { input.conditions[index].value.bool ?? true },
+                                set: { input.conditions[index].value = .bool($0) }
+                            ))
+                        } else if input.conditions[index].key == "errorCode" {
+                            TextField("错误码", text: Binding(
+                                get: { input.conditions[index].value.string ?? "" },
+                                set: { input.conditions[index].value = .string($0) }
+                            ))
+                        } else {
+                            TextField("目标值（数值）", text: Binding(
+                                get: { String(input.conditions[index].value.double ?? 0) },
+                                set: { input.conditions[index].value = .number(Double($0) ?? 0) }
+                            )).keyboardType(.decimalPad)
+                        }
                     }
                     .padding(.vertical, 4)
                 }
                 Button {
                     guard let first = devices.first else { return }
                     input.conditions.append(AutomationCondition(deviceId: first.id, key: first.type == "SMART_IRRIGATION" ? "soilMoisture" : "online",
-                        op: "<=", value: .number(30)))
+                        op: first.type == "SMART_IRRIGATION" ? "<=" : "==", value: first.type == "SMART_IRRIGATION" ? .number(30) : .bool(true)))
                 } label: { Label("添加条件", systemImage: "plus.circle") }
                 .disabled(devices.isEmpty || input.conditions.count >= 12)
                 Text("多个条件同时满足时才执行；未添加条件则不额外限制。")
