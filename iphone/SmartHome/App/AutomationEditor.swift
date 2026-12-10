@@ -67,11 +67,68 @@ struct AutomationEditor: View {
         case "power": return "电源状态"
         case "brightness": return "亮度"
         case "batteryLevel": return "电池电量"
+        case "soilRaw": return "土壤传感器原始值"
+        case "moistureThreshold": return "湿度阈值（%）"
+        case "wifiRssi": return "无线网络信号强度"
+        case "maxPumpDuration": return "最长浇水时长（秒）"
+        case "wateringRequested": return "浇水请求"
+        case "wateringTimeAllowed": return "允许浇水时段"
+        case "trustVersion": return "信任配置版本"
+        case "pumpRunningSeconds": return "已浇水时长（秒）"
+        case "pumpRemainingSeconds": return "剩余浇水时长（秒）"
+        case "cooldownRemainingSeconds": return "剩余冷却时长（秒）"
+        case "pumpSafetyReason": return "水泵安全限制原因"
+        case "uptimeSeconds": return "设备运行时长（秒）"
+        case "configVersion": return "配置版本"
+        case "sequence": return "状态序号"
+        case "bootId": return "启动标识"
         default: return "自定义属性"
         }
     }
-    private func isBoolean(_ key: String) -> Bool {
-        ["online", "sensorHealthy", "safetyLocked", "pumpEnabled", "autoMode"].contains(key)
+    private func isBoolean(_ key: String, deviceID: String? = nil) -> Bool {
+        if ["online", "sensorHealthy", "safetyLocked", "pumpEnabled", "autoMode",
+            "pump", "wateringRequested", "wateringTimeAllowed"].contains(key) { return true }
+        return capabilityType(key, deviceID: deviceID) == "boolean"
+    }
+
+    private func capabilityType(_ key: String, deviceID: String?) -> String? {
+        let device = deviceID.flatMap { id in devices.first { $0.id == id } } ?? selectedDevice
+        return device?.capabilities?.first { $0.key == key }?.type.lowercased()
+    }
+
+    private func isText(_ key: String, deviceID: String? = nil) -> Bool {
+        ["errorCode", "pumpSafetyReason", "bootId"].contains(key) ||
+            ["string", "text", "enum"].contains(capabilityType(key, deviceID: deviceID) ?? "")
+    }
+
+    private func stateLabels(_ key: String) -> (String, String) {
+        switch key {
+        case "online": return ("在线", "离线")
+        case "sensorHealthy": return ("正常", "异常")
+        case "safetyLocked": return ("已锁定", "未锁定")
+        case "pump", "pumpEnabled": return ("运行中", "已停止")
+        case "autoMode": return ("已开启", "已关闭")
+        case "wateringRequested": return ("有浇水请求", "无浇水请求")
+        case "wateringTimeAllowed": return ("允许浇水", "禁止浇水")
+        default: return ("是", "否")
+        }
+    }
+
+    // The UI presents a single effective Boolean state. Preserve legacy != rules
+    // by inverting their displayed value, and only normalize when the user edits.
+    private func booleanStateRow(_ key: String, op: Binding<String>, value: Binding<Bool>) -> some View {
+        let labels = stateLabels(key)
+        let effective = Binding<Bool>(
+            get: { op.wrappedValue == "!=" ? !value.wrappedValue : value.wrappedValue },
+            set: { selected in
+                op.wrappedValue = "=="
+                value.wrappedValue = selected
+            }
+        )
+        return pickerRow("目标状态", selection: effective) {
+            Text(labels.0).tag(true)
+            Text(labels.1).tag(false)
+        }
     }
     private var triggerDevice: Binding<String> {
         Binding(get: { input.trigger.deviceId ?? defaultDevice },
@@ -80,8 +137,8 @@ struct AutomationEditor: View {
     private var triggerKey: Binding<String> {
         Binding(get: { input.trigger.key ?? "online" }, set: { key in
             input.trigger.key = key
-            input.trigger.op = isBoolean(key) || key == "errorCode" ? "==" : "<="
-            input.trigger.value = isBoolean(key) ? .bool(true) : (key == "errorCode" ? .string("") : .number(25))
+            input.trigger.op = isBoolean(key) || isText(key) ? "==" : "<="
+            input.trigger.value = isBoolean(key) ? .bool(true) : (isText(key) ? .string("") : .number(25))
         })
     }
     private var triggerOp: Binding<String> {
@@ -220,29 +277,9 @@ struct AutomationEditor: View {
                             pickerRow("设备", selection: $input.conditions[index].deviceId) {
                                 ForEach(devices) { device in Text(device.name).tag(device.id) }
                             }
-                            conditionPropertyRow(selection: $input.conditions[index].key,
+                            conditionPropertyRow(selection: conditionKey(index),
                                                  deviceID: input.conditions[index].deviceId)
-                            pickerRow("比较", selection: $input.conditions[index].op) {
-                                comparatorOptions
-                            }
-                            if isBoolean(input.conditions[index].key) {
-                                Toggle("目标状态", isOn: Binding(
-                                    get: { input.conditions[index].value.bool ?? true },
-                                    set: { input.conditions[index].value = .bool($0) }
-                                ))
-                            } else if input.conditions[index].key == "errorCode" {
-                                TextField("错误码", text: Binding(
-                                    get: { input.conditions[index].value.string ?? "" },
-                                    set: { input.conditions[index].value = .string($0) }
-                                ))
-                                .focused($focusedField, equals: .conditionValue(index))
-                            } else {
-                                TextField("目标值（数值）", text: Binding(
-                                    get: { String(input.conditions[index].value.double ?? 0) },
-                                    set: { input.conditions[index].value = .number(Double($0) ?? 0) }
-                                )).keyboardType(.decimalPad)
-                                    .focused($focusedField, equals: .conditionValue(index))
-                            }
+                            conditionValueFields(index)
                         }
                         .padding(.vertical, 4)
                         Divider()
@@ -344,6 +381,60 @@ struct AutomationEditor: View {
             case "INTERVAL": input.trigger.intervalSeconds = 21600
             case "EVENT": input.trigger.event = "weather.rain"
             default: break
+            }
+        }
+    }
+
+    private func conditionKey(_ index: Int) -> Binding<String> {
+        Binding(get: { input.conditions[index].key }, set: { key in
+            let deviceID = input.conditions[index].deviceId
+            guard input.conditions[index].key != key else { return }
+            input.conditions[index].key = key
+            if isBoolean(key, deviceID: deviceID) {
+                input.conditions[index].op = "=="
+                input.conditions[index].value = .bool(true)
+            } else if isText(key, deviceID: deviceID) {
+                input.conditions[index].op = "=="
+                input.conditions[index].value = .string("")
+            } else {
+                input.conditions[index].op = "<="
+                input.conditions[index].value = .number(30)
+            }
+        })
+    }
+
+    @ViewBuilder
+    private func conditionValueFields(_ index: Int) -> some View {
+        let key = input.conditions[index].key
+        let deviceID = input.conditions[index].deviceId
+        let op = $input.conditions[index].op
+        if isBoolean(key, deviceID: deviceID) {
+            booleanStateRow(key, op: op, value: Binding(
+                get: { input.conditions[index].value.bool ?? true },
+                set: { input.conditions[index].value = .bool($0) }
+            ))
+        } else if isText(key, deviceID: deviceID) {
+            pickerRow("比较方式", selection: op) {
+                Text("等于").tag("==")
+                Text("不等于").tag("!=")
+            }
+            TextField(key == "errorCode" ? "错误码（空代表无错误）" : "目标文本", text: Binding(
+                get: { input.conditions[index].value.string ?? "" },
+                set: { input.conditions[index].value = .string($0) }
+            ))
+            .focused($focusedField, equals: .conditionValue(index))
+        } else {
+            pickerRow("比较方式", selection: op) { comparatorOptions }
+            HStack(spacing: 12) {
+                Text("目标数值")
+                Spacer(minLength: 8)
+                TextField("输入数值", text: Binding(
+                    get: { String(input.conditions[index].value.double ?? 0) },
+                    set: { input.conditions[index].value = .number(Double($0) ?? 0) }
+                ))
+                .multilineTextAlignment(.trailing)
+                .keyboardType(.decimalPad)
+                .focused($focusedField, equals: .conditionValue(index))
             }
         }
     }
@@ -521,19 +612,25 @@ struct AutomationEditor: View {
     @ViewBuilder
     private func comparisonField(key: String, op: Binding<String>,
                                  number: Binding<String>, boolean: Binding<Bool>, text: Binding<String>) -> some View {
-        pickerRow("比较", selection: op) {
-            if isBoolean(key) || key == "errorCode" {
-                Text("等于").tag("=="); Text("不等于").tag("!=")
-            } else { comparatorOptions }
-        }
         if isBoolean(key) {
-            Toggle("目标状态", isOn: boolean)
-        } else if key == "errorCode" {
-            TextField("错误码（空代表无错误）", text: text)
+            booleanStateRow(key, op: op, value: boolean)
+        } else if isText(key) {
+            pickerRow("比较方式", selection: op) {
+                Text("等于").tag("==")
+                Text("不等于").tag("!=")
+            }
+            TextField(key == "errorCode" ? "错误码（空代表无错误）" : "目标文本", text: text)
                 .focused($focusedField, equals: .triggerText)
         } else {
-            TextField("目标数值", text: number).keyboardType(.decimalPad)
-                .focused($focusedField, equals: .triggerNumber)
+            pickerRow("比较方式", selection: op) { comparatorOptions }
+            HStack(spacing: 12) {
+                Text("目标数值")
+                Spacer(minLength: 8)
+                TextField("输入数值", text: number)
+                    .multilineTextAlignment(.trailing)
+                    .keyboardType(.decimalPad)
+                    .focused($focusedField, equals: .triggerNumber)
+            }
         }
     }
     private func addAction(_ type: String) {
