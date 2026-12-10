@@ -4,6 +4,7 @@ import SmartHomeCore
 // Shared rule editor: one set of trigger/condition/action controls for every home device.
 struct AutomationEditor: View {
     let devices: [Device]
+    let deviceNames: [String: String]
     let editing: Bool
     let onSave: (AutomationRuleInput) async throws -> Void
     @Environment(\.dismiss) private var dismiss
@@ -32,10 +33,14 @@ struct AutomationEditor: View {
         }
     }
 
-    init(devices: [Device], input: AutomationRuleInput, editing: Bool,
+    init(devices: [Device], deviceNames: [String: String] = [:], input: AutomationRuleInput, editing: Bool,
          onSave: @escaping (AutomationRuleInput) async throws -> Void) {
-        self.devices = devices; self.editing = editing; self.onSave = onSave
+        self.devices = devices; self.deviceNames = deviceNames; self.editing = editing; self.onSave = onSave
         _input = State(initialValue: input)
+    }
+
+    private func displayName(_ device: Device) -> String {
+        deviceNames[device.id] ?? device.name
     }
 
     private var defaultDevice: String { devices.first?.id ?? "" }
@@ -215,7 +220,7 @@ struct AutomationEditor: View {
                     switch input.trigger.type {
                     case "STATE":
                         pickerRow("监控设备", selection: triggerDevice) {
-                            ForEach(devices) { device in Text(device.name).tag(device.id) }
+                            ForEach(devices) { device in Text(displayName(device)).tag(device.id) }
                         }
                         pickerRow("监控属性", selection: triggerKey) {
                             ForEach(Array(stateKeys.enumerated()), id: \.offset) { index, key in
@@ -278,7 +283,7 @@ struct AutomationEditor: View {
                                 .accessibilityLabel("删除条件 \(index + 1)")
                             }
                             pickerRow("设备", selection: $input.conditions[index].deviceId) {
-                                ForEach(devices) { device in Text(device.name).tag(device.id) }
+                                ForEach(devices) { device in Text(displayName(device)).tag(device.id) }
                             }
                             conditionPropertyRow(selection: conditionKey(index),
                                                  deviceID: input.conditions[index].deviceId)
@@ -761,7 +766,7 @@ struct AutomationEditor: View {
     private func actionDeviceSelector(_ index: Int) -> some View {
         let candidates = eligibleDevices(for: input.actions[index].type)
         let selection = actionDevice(index)
-        let name = candidates.first(where: { $0.id == selection.wrappedValue })?.name
+        let name = candidates.first(where: { $0.id == selection.wrappedValue }).map { displayName($0) }
         return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("设备").font(.caption).foregroundStyle(.secondary)
@@ -776,9 +781,9 @@ struct AutomationEditor: View {
                         selection.wrappedValue = device.id
                     } label: {
                         if device.id == selection.wrappedValue {
-                            Label(device.name, systemImage: "checkmark")
+                            Label(displayName(device), systemImage: "checkmark")
                         } else {
-                            Text(device.name)
+                            Text(displayName(device))
                         }
                     }
                 }

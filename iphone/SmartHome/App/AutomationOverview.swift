@@ -30,6 +30,33 @@ struct AutomationOverview: View {
 
     private var service: (any AutomationRepository)? { model.automationRepository }
     private var devices: [Device] { model.visibleCards.map(\.device) }
+
+    private var deviceNames: [String: String] {
+        let rooms = Dictionary(model.rooms.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let baseNames = devices.map { device -> (Device, String) in
+            let name = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalized = name.lowercased().filter { $0.isLetter || $0.isNumber }
+            let display: String
+            if device.isSoil && (name.isEmpty || ["smartsoil", "smartirrigation"].contains(normalized)) {
+                display = "智能浇水"
+            } else {
+                display = name.isEmpty ? "未命名设备" : name
+            }
+            let room = device.roomId.flatMap { rooms[$0] } ?? "未分配房间"
+            return (device, room + " · " + display)
+        }
+        let counts = Dictionary(grouping: baseNames, by: { $0.1 }).mapValues { $0.count }
+        let provisional = baseNames.map { device, name -> (Device, String) in
+            guard counts[name, default: 0] > 1 else { return (device, name) }
+            let hardware = device.hardwareId.filter { $0.isLetter || $0.isNumber }
+            let suffix = String((hardware.isEmpty ? device.id : hardware).suffix(6)).uppercased()
+            return (device, name + " · " + suffix)
+        }
+        let collisions = Dictionary(grouping: provisional, by: { $0.1 }).mapValues { $0.count }
+        return Dictionary(uniqueKeysWithValues: provisional.map { device, name in
+            (device.id, collisions[name, default: 0] > 1 ? name + " · " + device.id : name)
+        })
+    }
     private var careDevices: [HomeDeviceCard] {
         model.visibleCards.filter { $0.device.isSoil && $0.device.supports("autoMode") }
     }
@@ -62,7 +89,7 @@ struct AutomationOverview: View {
                     Section("设备本地自动养护") {
                         ForEach(careDevices) { card in
                             Button { onOpen(card.id) } label: {
-                                Label(card.device.name, systemImage: "drop.circle")
+                                Label(deviceName(card.id) ?? card.device.name, systemImage: "drop.circle")
                                     .frame(minHeight: 44)
                             }
                             .modifier(StudioRowTheme())
@@ -184,7 +211,7 @@ struct AutomationOverview: View {
                                 HStack(spacing: 12) {
                                     Image(systemName: "drop.circle").foregroundStyle(palette.accent)
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(card.device.name).foregroundStyle(.primary)
+                                        Text(deviceName(card.id) ?? card.device.name).foregroundStyle(.primary)
                                         Text(careStatus(card)).font(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
@@ -215,7 +242,7 @@ struct AutomationOverview: View {
         .refreshable { await load() }
         .sheet(item: $editing) { item in
             NavigationStack {
-                AutomationEditor(devices: devices, input: item.input, editing: item.ruleID != nil) { draft in
+                AutomationEditor(devices: devices, deviceNames: deviceNames, input: item.input, editing: item.ruleID != nil) { draft in
                     guard let service, let homeID = model.selectedHomeID else { throw SmartHomeError.unavailable }
                     if let id = item.ruleID {
                         _ = try await service.updateAutomation(id: id, input: draft)
@@ -306,7 +333,7 @@ struct AutomationOverview: View {
     }
     private func deviceName(_ id: String?) -> String? {
         guard let id else { return nil }
-        return devices.first(where: { $0.id == id })?.name
+        return deviceNames[id]
     }
 
     private func ruleSymbol(_ type: String) -> String {
