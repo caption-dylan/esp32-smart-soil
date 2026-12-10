@@ -44,9 +44,17 @@ struct DeviceConfigEditor: View {
             }
         )
     }
+    private var supportsLocalSchedule: Bool {
+        if model.isDemo { return true }
+        guard let firmware = model.card(deviceID)?.device.firmwareVersion else { return false }
+        let parts = firmware.split(separator: ".")
+        guard parts.count >= 2, let major = Int(parts[0]), let minor = Int(parts[1]) else { return false }
+        return major > 2 || (major == 2 && minor >= 2)
+    }
     private var versionChanged: Bool { model.card(deviceID)?.config?.version != draft.expectedVersion }
     private var canSave: Bool {
         calibrationInputValid && candidate.valid && candidate.changes(from: original)?.isEmpty == false &&
+        (supportsLocalSchedule || (candidate.changes(from: original)?["wateringSchedule"] == nil && !candidate.autoMode)) &&
         model.canEditConfig(deviceID) && !model.refreshing && !saving && result != .conflict && !versionChanged
     }
     var body: some View {
@@ -67,13 +75,19 @@ struct DeviceConfigEditor: View {
                     if allowAuto {
                         Section("自动养护") {
                             Toggle("开启自动养护", isOn: $draft.autoMode).frame(minHeight: 44)
-                                .disabled(!draft.calibrated && !draft.autoMode)
+                                .disabled((!draft.calibrated && !draft.autoMode) ||
+                                          (!supportsLocalSchedule && !draft.autoMode))
                             if !draft.calibrated { Text("启用前必须校准传感器。").font(.caption) }
                         }
                     }
                     if allowAuto {
                         Section {
+                            if !supportsLocalSchedule {
+                                Label("设备固件尚不支持本地时段控制，请先升级至 2.2 或更高版本，并刷新设备状态。", systemImage: "exclamationmark.triangle")
+                                    .foregroundStyle(.orange).font(.subheadline)
+                            }
                             Toggle("限制自动浇水时段", isOn: $draft.schedule.enabled)
+                                .disabled(!supportsLocalSchedule)
                             if draft.schedule.enabled {
                                 DatePicker("早间开始", selection: scheduleTime(\.morningStartMinute), displayedComponents: .hourAndMinute)
                                 DatePicker("早间结束", selection: scheduleTime(\.morningEndMinute), displayedComponents: .hourAndMinute)
