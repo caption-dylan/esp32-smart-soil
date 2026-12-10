@@ -127,6 +127,10 @@ public actor RemoteRepository: HomeRepository, ProvisioningRepository, Managemen
         let data = try Wire.encoder().encode(input)
         return try JSONDecoder().decode([String: JSONValue].self, from: data)
     }
+    public func automationStatistics(homeID: String, timezone: String) async throws -> AutomationStatistics {
+        try await get("/homes/" + (try Wire.id(homeID)) + "/automation-statistics",
+                      query: [URLQueryItem(name: "timezone", value: timezone)])
+    }
     public func automationRules(homeID: String) async throws -> [AutomationRule] {
         let result: Items<AutomationRule> = try await get("/homes/" + (try Wire.id(homeID)) + "/automations")
         return result.items ?? []
