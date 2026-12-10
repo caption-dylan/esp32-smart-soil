@@ -16,7 +16,7 @@ struct AutomationEditor: View {
 
     private enum Field: Hashable {
         case name, triggerNumber, triggerText
-        case conditionKey(Int), conditionValue(Int)
+        case conditionValue(Int)
         case actionMessage(Int), propertyKey(Int), propertyValue(Int)
     }
 
@@ -220,9 +220,8 @@ struct AutomationEditor: View {
                             pickerRow("设备", selection: $input.conditions[index].deviceId) {
                                 ForEach(devices) { device in Text(device.name).tag(device.id) }
                             }
-                            propertyIdentifierRow("监控属性", selection: $input.conditions[index].key,
-                                                  deviceID: input.conditions[index].deviceId,
-                                                  writable: false, field: .conditionKey(index))
+                            conditionPropertyRow(selection: $input.conditions[index].key,
+                                                 deviceID: input.conditions[index].deviceId)
                             pickerRow("比较", selection: $input.conditions[index].op) {
                                 comparatorOptions
                             }
@@ -347,6 +346,51 @@ struct AutomationEditor: View {
             default: break
             }
         }
+    }
+
+    private func conditionPropertyRow(selection: Binding<String>, deviceID: String) -> some View {
+        let device = devices.first { $0.id == deviceID }
+        let builtIn = ["online", "errorCode"] +
+            (device?.type == "SMART_IRRIGATION" ? ["soilMoisture", "sensorHealthy", "safetyLocked", "pumpEnabled", "autoMode"] : [])
+        let capabilities = device?.capabilities?.filter(\.readable).map(\.key) ?? []
+        let keys = device == nil ? [] : Array(Set(builtIn + capabilities)).sorted()
+        return HStack(spacing: 12) {
+            Text("监控属性")
+                .foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            Menu {
+                ForEach(Array(keys.enumerated()), id: \.offset) { index, key in
+                    Button {
+                        focusedField = nil
+                        selection.wrappedValue = key
+                    } label: {
+                        let title = conditionPropertyName(key, in: keys)
+                        if selection.wrappedValue == key {
+                            Label(title, systemImage: "checkmark")
+                        } else {
+                            Text(title)
+                        }
+                    }
+                }
+            } label: {
+                Label(conditionPropertyName(selection.wrappedValue, in: keys),
+                      systemImage: "chevron.up.chevron.down")
+                    .foregroundStyle(.tint)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .disabled(keys.isEmpty)
+            .accessibilityLabel("监控属性")
+            .accessibilityValue(conditionPropertyName(selection.wrappedValue, in: keys))
+        }
+        .frame(minHeight: 44)
+    }
+
+    private func conditionPropertyName(_ key: String, in keys: [String]) -> String {
+        guard !key.isEmpty else { return "请选择" }
+        guard let index = keys.firstIndex(of: key) else { return "请重新选择属性" }
+        let name = keyName(key)
+        return name == "自定义属性" ? "自定义属性 \(index + 1)" : name
     }
 
     private func propertyIdentifierRow(
