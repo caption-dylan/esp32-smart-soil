@@ -6,6 +6,9 @@ struct AutomationOverview: View {
     let palette: HomePalette
     let onOpen: (String) -> Void
 
+    private enum LogFilter: String, CaseIterable {
+        case all, success, issues
+    }
     private struct Editing: Identifiable {
         let id = UUID()
         let ruleID: String?
@@ -13,6 +16,8 @@ struct AutomationOverview: View {
     }
     @State private var rules: [AutomationRule] = []
     @State private var logs: [AutomationExecutionLog] = []
+    @State private var statistics: AutomationStatistics?
+    @State private var logFilter: LogFilter = .all
     @State private var loading = false
     @State private var loadedHomeID: String?
     @State private var working = false
@@ -66,14 +71,10 @@ struct AutomationOverview: View {
                 }
             } else {
                 Section {
-                    HStack(spacing: 0) {
-                        metric("\(rules.count)", title: "全部规则", symbol: "square.stack")
-                        Spacer(minLength: 8)
-                        metric("\(rules.filter(\.enabled).count)", title: "已启用", symbol: "checkmark.circle")
-                        Spacer(minLength: 8)
-                        metric("\(executionsToday)", title: "今日执行", symbol: "clock.arrow.circlepath")
-                    }.padding(.vertical, 9)
-                        .modifier(StudioRowTheme())
+                    AutomationStatsDashboard(rules: rules, statistics: statistics, palette: palette)
+                        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 6, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
                 if let message {
                     Section {
@@ -152,14 +153,29 @@ struct AutomationOverview: View {
                     }
                 }
                 Section {
-                    Button { showingLogs = true } label: {
-                        Label("执行记录", systemImage: "clock.arrow.circlepath")
-                        Spacer()
+                    if logs.isEmpty {
+                        Text("暂无执行记录")
+                            .font(.subheadline).foregroundStyle(palette.secondary)
+                            .modifier(StudioRowTheme())
+                    } else {
+                        ForEach(Array(logs.prefix(2))) { log in
+                            Button { showingLogs = true } label: {
+                                AutomationExecutionRow(log: log, deviceName: deviceName(log.deviceId),
+                                                      palette: palette)
+                            }
+                            .buttonStyle(.plain)
+                            .modifier(StudioRowTheme())
+                        }
                     }
-                    .disabled(loadedHomeID == nil && loading)
-                    .modifier(StudioRowTheme())
+                } header: {
+                    HStack {
+                        Text("执行记录")
+                        Spacer()
+                        Button("查看全部") { showingLogs = true }
+                            .font(.caption.weight(.medium))
+                    }
                 } footer: {
-                    Text("自动化在 Go 服务端执行；设备离线、传感器异常或安全锁定时不会强制启动水泵。")
+                    Text("自动化在 Go 服务端执行；设备离线或安全锁定时不会强制启动水泵。")
                 }
                 if !careDevices.isEmpty {
                     Section("设备本地自动养护") {
@@ -213,36 +229,39 @@ struct AutomationOverview: View {
         .sheet(isPresented: $showingLogs) {
             NavigationStack {
                 List {
-                    if logs.isEmpty {
-                        ContentUnavailableView("暂无执行记录", systemImage: "clock")
+                    Section {
+                        Picker("执行状态", selection: $logFilter) {
+                            Text("全部").tag(LogFilter.all)
+                            Text("成功").tag(LogFilter.success)
+                            Text("异常 / 跳过").tag(LogFilter.issues)
+                        }
+                        .pickerStyle(.segmented)
+                        .listRowBackground(Color.clear)
                     }
-                    ForEach(logs) { log in
-                        HStack(alignment: .top, spacing: 12) {
-                            Image(systemName: log.status == "SUCCESS" ? "checkmark.circle.fill" :
-                                  log.status == "FAILED" || log.status == "TIMEOUT" ? "xmark.circle.fill" : "clock")
-                                .foregroundStyle(log.status == "SUCCESS" ? Color.green :
-                                                 (log.status == "FAILED" || log.status == "TIMEOUT" ? Color.red : Color.secondary))
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(log.ruleName).font(.headline)
-                                Text(logAction(log)).font(.subheadline)
-                                if let reason = log.reason, !reason.isEmpty {
-                                    Text(reason).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Text(log.createdAt.formatted(date: .abbreviated, time: .standard))
-                                    .font(.caption).foregroundStyle(.secondary)
+                    if filteredLogs.isEmpty {
+                        Section {
+                            ContentUnavailableView("暂无对应记录", systemImage: "clock")
+                                .modifier(StudioRowTheme())
+                        }
+                    }
+                    ForEach(logDays, id: \.self) { day in
+                        Section(day.formatted(.dateTime.year().month().day())) {
+                            ForEach(filteredLogs.filter { Calendar.current.isDate($0.createdAt, inSameDayAs: day) }) { log in
+                                AutomationExecutionRow(log: log, deviceName: deviceName(log.deviceId),
+                                                      palette: palette)
+                                    .modifier(StudioRowTheme())
                             }
-                            Spacer()
-                            Text(logStatus(log.status)).font(.caption)
-                                .foregroundStyle(.secondary)
                         }
                     }
                 }
                 .modifier(StudioListTheme())
                 .navigationTitle("执行记录")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) {
-                    Button("关闭") { showingLogs = false }
-                }}
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("关闭") { showingLogs = false }
+                    }
+                }
                 .refreshable { await load() }
             }
         }
@@ -275,12 +294,21 @@ struct AutomationOverview: View {
         } message: { Text(error ?? "") }
     }
 
-    private func metric(_ value: String, title: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(value).font(.title2.bold())
-            Label(title, systemImage: symbol).font(.caption).foregroundStyle(.secondary)
+    private var filteredLogs: [AutomationExecutionLog] {
+        switch logFilter {
+        case .all: return logs
+        case .success: return logs.filter { $0.status == "SUCCESS" }
+        case .issues: return logs.filter { ["FAILED", "TIMEOUT", "SKIPPED"].contains($0.status) }
         }
     }
+    private var logDays: [Date] {
+        Set(filteredLogs.map { Calendar.current.startOfDay(for: $0.createdAt) }).sorted(by: >)
+    }
+    private func deviceName(_ id: String?) -> String? {
+        guard let id else { return nil }
+        return devices.first(where: { $0.id == id })?.name
+    }
+
     private func ruleSymbol(_ type: String) -> String {
         switch type {
         case "TIME": return "clock"
@@ -348,15 +376,20 @@ struct AutomationOverview: View {
     }
     private func load() async {
         guard let homeID = model.selectedHomeID, let service else {
-            rules = []; logs = []; loadedHomeID = nil; return
+            rules = []; logs = []; statistics = nil; loadedHomeID = nil; return
+        }
+        if loadedHomeID != homeID {
+            rules = []; logs = []; statistics = nil; loadedHomeID = nil
         }
         loading = true; defer { loading = false }
         do {
+            async let newStatistics = service.automationStatistics(homeID: homeID, timezone: TimeZone.current.identifier)
             async let newRules = service.automationRules(homeID: homeID)
             async let newLogs = service.automationLogs(homeID: homeID)
             let (r, l) = try await (newRules, newLogs)
+            let summary = try? await newStatistics
             guard model.selectedHomeID == homeID else { return }
-            rules = r; logs = l; loadedHomeID = homeID
+            rules = r; logs = l; statistics = summary; loadedHomeID = homeID
         } catch { self.error = error.localizedDescription }
     }
     private func toggle(_ rule: AutomationRule, enabled: Bool) async {
