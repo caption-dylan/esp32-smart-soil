@@ -2,8 +2,7 @@
 #ifdef SMART_SOIL_PROVISIONED
 #include "device_runtime.h"
 #include "nvs.h"
-#include "lwip/apps/sntp.h"
-#include "apps/sntp/sntp.h"
+#include "esp_sntp.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
