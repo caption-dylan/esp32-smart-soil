@@ -1,6 +1,6 @@
 import Foundation
 
-public actor RemoteRepository: HomeRepository, ProvisioningRepository, ManagementRepository {
+public actor RemoteRepository: HomeRepository, ProvisioningRepository, ManagementRepository, AutomationRepository {
     private let client: HTTPClient
     private let auth: InstallationAuth
     public init(client: HTTPClient, auth: InstallationAuth) {
@@ -122,6 +122,40 @@ public actor RemoteRepository: HomeRepository, ProvisioningRepository, Managemen
     public func cancel(sessionID: String) async throws {
         let result: Acknowledgement = try await write("DELETE", "/provisioning/sessions/" + Wire.id(sessionID))
         guard result.cancelled == true else { throw SmartHomeError.invalidResponse }
+    }
+    private func automationBody(_ input: AutomationRuleInput) throws -> [String: JSONValue] {
+        let data = try Wire.encoder().encode(input)
+        return try JSONDecoder().decode([String: JSONValue].self, from: data)
+    }
+    public func automationRules(homeID: String) async throws -> [AutomationRule] {
+        let result: Items<AutomationRule> = try await get("/homes/" + (try Wire.id(homeID)) + "/automations")
+        return result.items ?? []
+    }
+    public func automationLogs(homeID: String) async throws -> [AutomationExecutionLog] {
+        let result: Items<AutomationExecutionLog> = try await get("/homes/" + (try Wire.id(homeID)) + "/automation-logs")
+        return result.items ?? []
+    }
+    public func createAutomation(homeID: String, input: AutomationRuleInput) async throws -> AutomationRule {
+        try await write("POST", "/homes/" + (try Wire.id(homeID)) + "/automations", body: try automationBody(input))
+    }
+    public func updateAutomation(id: String, input: AutomationRuleInput) async throws -> AutomationRule {
+        var body = try automationBody(input)
+        if input.window == nil { body["window"] = .null }
+        return try await write("PATCH", "/automations/" + (try Wire.id(id)), body: body)
+    }
+    public func deleteAutomation(id: String) async throws {
+        let response: Acknowledgement = try await write("DELETE", "/automations/" + (try Wire.id(id)))
+        guard response.deleted == true else { throw SmartHomeError.invalidResponse }
+    }
+    public func executeAutomation(id: String) async throws -> [AutomationExecutionLog] {
+        let result: Items<AutomationExecutionLog> = try await write("POST", "/automations/" + (try Wire.id(id)) + "/execute")
+        return result.items ?? []
+    }
+    private struct EventMatch: Decodable { let matched: Int }
+    public func automationEvent(homeID: String, event: String) async throws -> Int {
+        let result: EventMatch = try await write("POST", "/homes/" + (try Wire.id(homeID)) + "/automation-events",
+                                                 body: ["event": .string(event)])
+        return result.matched
     }
     // One connection lifetime. Caller cancels on background and reconnects with fresh snapshots.
     public func events() -> AsyncThrowingStream<DeviceEvent, Error> {
