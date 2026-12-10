@@ -5,6 +5,7 @@ import (
     "crypto/x509"
     "encoding/pem"
 	"reflect"
+    "strconv"
 	"strings"
 	"time"
 
@@ -21,7 +22,14 @@ func parseParams(b json.RawMessage,v any){
 	dec:=json.NewDecoder(strings.NewReader(string(b)));dec.DisallowUnknownFields()
 	if string(b)=="null"||dec.Decode(v)!=nil{invalid("Invalid command parameters")}
 }
+func firmwareHasWateringHours(version string) bool {
+    v:=strings.SplitN(version,".",3)
+    if len(v)<2 {return false}
+    major,e1:=strconv.Atoi(v[0]);minor,e2:=strconv.Atoi(v[1])
+    return e1==nil&&e2==nil&&(major>2 || (major==2&&minor>=2))
+}
 func validateConfig(v model.DeviceConfig){
+	if v.WateringSchedule!=nil && !v.WateringSchedule.Valid(){invalid("Invalid watering schedule") }
 	if v.MoistureThreshold<0||v.MoistureThreshold>95||v.MoistureHysteresis<1||v.MoistureThreshold+v.MoistureHysteresis>100||v.MaxPumpDurationSeconds<1||v.MaxPumpDurationSeconds>30||v.PumpCooldownSeconds<30||v.PumpCooldownSeconds>86400||v.ReportIntervalSeconds<2||v.ReportIntervalSeconds>300{invalid("Configuration outside safety bounds")}
 	if (v.DryRaw==nil)!=(v.WetRaw==nil){invalid("Both calibration values required")}
 	if v.DryRaw!=nil&&(*v.DryRaw>1023||*v.WetRaw<0||*v.DryRaw-*v.WetRaw<20){invalid("Invalid calibration range")}
@@ -142,9 +150,21 @@ func(s *Server)commandRoutes(){
 		case "moistureThreshold","moistureHysteresis":requireCapability(d,"moistureThreshold")
 		case "maxPumpDurationSeconds","pumpCooldownSeconds":requireCapability(d,"pump")
 		case "reportIntervalSeconds","dryRaw","wetRaw":
+        case "wateringSchedule":requireCapability(d,"autoMode")
 		default:invalid("Unsupported configuration field")
 		};if string(v)=="null"&&k!="dryRaw"&&k!="wetRaw"{invalid("Null configuration value")};m[k]=v}
-		if e:=json.Unmarshal(raw(m),&c);e!=nil{invalid("Invalid configuration value")};validateConfig(c);c.Version++;c.UpdatedAt=now()
+		if e:=json.Unmarshal(raw(m),&c);e!=nil{invalid("Invalid configuration value")};
+        if c.WateringSchedule==nil { s:=model.DefaultWateringSchedule();c.WateringSchedule=&s }
+        validateConfig(c)
+        if !firmwareHasWateringHours(d.FirmwareVersion) {
+            if _,found:=in.Changes["wateringSchedule"];found {
+                fail(422,"FIRMWARE_INCOMPATIBLE","Device firmware must support local watering hours")
+            }
+            if c.AutoMode {
+                fail(422,"FIRMWARE_INCOMPATIBLE","Upgrade firmware before enabling automatic watering")
+            }
+        }
+        c.Version++;c.UpdatedAt=now()
 		params:=raw(map[string]any{"config":c,"expectedVersion":in.ExpectedVersion,"changes":in.Changes})
 		cmd:=s.enqueue(q,d,commandInput{CommandID:in.CommandID,Action:"CONFIG_SYNC",Params:params})
 		save(q.q,"device_configs",d.ID,d.ID,c);return accepted(map[string]any{"desiredConfigVersion":c.Version,"command":cmd})

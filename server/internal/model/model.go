@@ -87,6 +87,33 @@ type DeviceState struct {
 	Properties json.RawMessage `json:"properties"`
 }
 
+// WateringSchedule is evaluated on the device; the server does not schedule
+// individual pump commands. Each range is [start, end) minutes since local
+// midnight. Start > end means the interval crosses midnight.
+type WateringSchedule struct {
+    Enabled bool `json:"enabled"`
+    UTCOffsetMinutes int `json:"utcOffsetMinutes"`
+    MorningStartMinute int `json:"morningStartMinute"`
+    MorningEndMinute int `json:"morningEndMinute"`
+    EveningStartMinute int `json:"eveningStartMinute"`
+    EveningEndMinute int `json:"eveningEndMinute"`
+}
+func DefaultWateringSchedule() WateringSchedule {
+    return WateringSchedule{
+        Enabled:true, UTCOffsetMinutes:480,
+        MorningStartMinute:360, MorningEndMinute:600,
+        EveningStartMinute:1020, EveningEndMinute:1260,
+    }
+}
+func (s WateringSchedule) Valid() bool {
+    return s.UTCOffsetMinutes>=-720 && s.UTCOffsetMinutes<=840 &&
+        s.MorningStartMinute>=0 && s.MorningStartMinute<1440 &&
+        s.MorningEndMinute>=0 && s.MorningEndMinute<1440 &&
+        s.EveningStartMinute>=0 && s.EveningStartMinute<1440 &&
+        s.EveningEndMinute>=0 && s.EveningEndMinute<1440 &&
+        s.MorningStartMinute!=s.MorningEndMinute &&
+        s.EveningStartMinute!=s.EveningEndMinute
+}
 type DeviceConfig struct {
 	DeviceID string `json:"deviceId"`
 	AutoMode bool `json:"autoMode"`
@@ -95,6 +122,7 @@ type DeviceConfig struct {
 	MaxPumpDurationSeconds int64 `json:"maxPumpDurationSeconds"`
 	PumpCooldownSeconds int64 `json:"pumpCooldownSeconds"`
 	ReportIntervalSeconds int64 `json:"reportIntervalSeconds"`
+	WateringSchedule *WateringSchedule `json:"wateringSchedule,omitempty"`
 	DryRaw *int64 `json:"dryRaw"`
 	WetRaw *int64 `json:"wetRaw"`
 	Version int64 `json:"version"`
@@ -153,5 +181,6 @@ type Enrollment struct {
 }
 
 func DefaultConfig(id string) DeviceConfig {
-	return DeviceConfig{DeviceID:id, MoistureThreshold:30, MoistureHysteresis:10, MaxPumpDurationSeconds:10, PumpCooldownSeconds:60, ReportIntervalSeconds:5, Version:1, UpdatedAt:time.Now().UTC()}
+	s:=DefaultWateringSchedule()
+	return DeviceConfig{DeviceID:id, MoistureThreshold:30, MoistureHysteresis:10, MaxPumpDurationSeconds:10, PumpCooldownSeconds:60, ReportIntervalSeconds:5, WateringSchedule:&s, Version:1, UpdatedAt:time.Now().UTC()}
 }

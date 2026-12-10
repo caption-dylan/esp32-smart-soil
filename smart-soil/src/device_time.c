@@ -10,6 +10,7 @@
 #define MIN_UNIX_TIME 1735689600UL /* 2025-01-01 */
 #define MAX_UNIX_TIME 2145916800UL /* 2038-01-01; ESP8266 32-bit time_t */
 #define TIME_STALE_MS (12U*60U*60U*1000U)
+#define WATERING_TIME_STALE_MS (72U*60U*60U*1000U)
 #define TRUST_TIME_NAMESPACE "cloudtrust"
 static volatile bool synced;
 static volatile uint32_t last_sync_ms;
@@ -61,6 +62,21 @@ bool device_time_ready(void)
     if (now<(time_t)MIN_UNIX_TIME || (uint64_t)now>=MAX_UNIX_TIME) return false;
     /* Reject clock rollback past the last authenticated server time (24h margin). */
     return (uint64_t)now+86400ULL>=trusted_floor;
+}
+bool device_time_local_minute(int16_t offset, uint16_t *minute)
+{
+    if (!minute || !started || !synced || !floor_ok ||
+        (uint32_t)(device_now_ms()-last_sync_ms)>WATERING_TIME_STALE_MS ||
+        offset < -720 || offset > 840) return false;
+    time_t utc=time(NULL);
+    if (utc<(time_t)MIN_UNIX_TIME || (uint64_t)utc>=MAX_UNIX_TIME ||
+        (uint64_t)utc+86400ULL<trusted_floor) return false;
+    /* Positive modulo so negative UTC offsets and midnight work. */
+    int64_t local=(int64_t)utc+(int64_t)offset*60;
+    int64_t day=local%86400;
+    if(day<0) day+=86400;
+    *minute=(uint16_t)(day/60);
+    return true;
 }
 void device_time_authenticated(uint64_t seconds)
 {

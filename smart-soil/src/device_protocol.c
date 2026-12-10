@@ -12,7 +12,7 @@
 #include <math.h>
 #include <time.h>
 
-#define FW_VERSION "2.1.0-ca-trust"
+#define FW_VERSION "2.2.0-watering-hours"
 static char boot_id[32];
 static uint32_t sequence, clock_tick;
 static uint64_t clock_epoch_ms;
@@ -161,6 +161,7 @@ cJSON *device_state_json(const char *id,bool online)
     cJSON_AddBoolToObject(p,"pumpEnabled",s.running);
     cJSON_AddBoolToObject(p,"wateringRequested",s.requested);
     cJSON_AddBoolToObject(p,"autoMode",s.config.auto_mode);
+    cJSON_AddBoolToObject(p,"wateringTimeAllowed",s.schedule_valid && s.clock_valid && soil_schedule_allowed(&s.schedule,s.local_minute));
     cJSON_AddNumberToObject(p,"trustVersion",device_trust_version());
     cJSON_AddNumberToObject(p,"moistureThreshold",s.config.threshold);
     cJSON_AddNumberToObject(p,"pumpRunningSeconds",s.running?(uint32_t)(device_now_ms()-s.started_ms)/1000U:0);
@@ -180,6 +181,15 @@ cJSON *device_config_json(const char *id)
     cJSON *o=cJSON_CreateObject();if(!o)return NULL;
     cJSON_AddStringToObject(o,"deviceId",id);
     cJSON_AddBoolToObject(o,"autoMode",c->auto_mode);
+    cJSON *schedule=cJSON_CreateObject();
+    if(!schedule){cJSON_Delete(o);return NULL;}
+    cJSON_AddBoolToObject(schedule,"enabled",s.schedule.enabled);
+    cJSON_AddNumberToObject(schedule,"utcOffsetMinutes",s.schedule.utc_offset_minutes);
+    cJSON_AddNumberToObject(schedule,"morningStartMinute",s.schedule.morning_start);
+    cJSON_AddNumberToObject(schedule,"morningEndMinute",s.schedule.morning_end);
+    cJSON_AddNumberToObject(schedule,"eveningStartMinute",s.schedule.evening_start);
+    cJSON_AddNumberToObject(schedule,"eveningEndMinute",s.schedule.evening_end);
+    cJSON_AddItemToObject(o,"wateringSchedule",schedule);
     cJSON_AddNumberToObject(o,"moistureThreshold",c->threshold);
     cJSON_AddNumberToObject(o,"moistureHysteresis",c->hysteresis);
     cJSON_AddNumberToObject(o,"maxPumpDurationSeconds",c->max_seconds);
@@ -225,7 +235,7 @@ const char *device_result_code(device_result_t r)
     case DEVICE_SAFETY:return "SAFETY_LIMIT_REACHED";case DEVICE_STORAGE:return "STORAGE_ERROR";
     default:return "INVALID_ARGUMENT";}
 }
-static bool config_parse(cJSON *p,soil_config_t *cfg)
+static bool config_parse(cJSON *p,soil_config_t *cfg,soil_schedule_t *schedule)
 {
     cJSON *o=item(p,"config");uint32_t v,max,cool,report,dry,wet,expected;
     if(!device_json_uint(p,"expectedVersion",UINT32_MAX-1,&expected)||
@@ -243,7 +253,29 @@ static bool config_parse(cJSON *p,soil_config_t *cfg)
         if(!device_json_uint(o,"dryRaw",1023,&dry)||!device_json_uint(o,"wetRaw",1023,&wet))return false;
         cfg->dry_raw=(uint16_t)dry;cfg->wet_raw=(uint16_t)wet;cfg->calibrated=true;
     }
-    return soil_config_valid(cfg);
+    *schedule=soil_schedule_default();
+    cJSON *window=item(o,"wateringSchedule");
+    if(window){
+        uint32_t a,b,c,d;
+        bool enabled;
+        cJSON *offsetValue=item(window,"utcOffsetMinutes");
+        if(!offsetValue || (offsetValue->type&255)!=cJSON_Number ||
+           !isfinite(offsetValue->valuedouble) ||
+           offsetValue->valuedouble<-720 || offsetValue->valuedouble>840 ||
+           floor(offsetValue->valuedouble)!=offsetValue->valuedouble ||
+           !device_json_bool(window,"enabled",&enabled) ||
+           !device_json_uint(window,"morningStartMinute",1439,&a) ||
+           !device_json_uint(window,"morningEndMinute",1439,&b) ||
+           !device_json_uint(window,"eveningStartMinute",1439,&c) ||
+           !device_json_uint(window,"eveningEndMinute",1439,&d))return false;
+        schedule->enabled=enabled;
+        schedule->utc_offset_minutes=(int16_t)offsetValue->valuedouble;
+        schedule->morning_start=(uint16_t)a;
+        schedule->morning_end=(uint16_t)b;
+        schedule->evening_start=(uint16_t)c;
+        schedule->evening_end=(uint16_t)d;
+    }
+    return soil_config_valid(cfg) && soil_schedule_valid(schedule);
 }
 device_result_t device_execute(cJSON *cmd,bool remote,bool *reboot,bool *config_changed)
 {
@@ -259,8 +291,9 @@ device_result_t device_execute(cJSON *cmd,bool remote,bool *reboot,bool *config_
     }
     if(!strcmp(action,"CONFIG_SYNC")&&remote){
         soil_config_t cfg;memset(&cfg,0,sizeof cfg);
-        if(!config_parse(params,&cfg))return DEVICE_INVALID;
-        device_result_t r=device_runtime_config(id,&cfg);*config_changed=r==DEVICE_OK;return r;
+        soil_schedule_t schedule;
+        if(!config_parse(params,&cfg,&schedule))return DEVICE_INVALID;
+        device_result_t r=device_runtime_config(id,&cfg,&schedule);*config_changed=r==DEVICE_OK;return r;
     }
     if(!strcmp(action,"REQUEST_STATE"))return DEVICE_OK;
     if(!strcmp(action,"REBOOT")&&remote){device_runtime_stop();*reboot=true;return DEVICE_OK;}

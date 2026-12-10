@@ -239,6 +239,13 @@ struct DeviceStudioView: View {
                     Text("启动 ≤ \(config.moistureThreshold.formatted())% · 停止 ≥ \(config.stopThreshold.formatted())%")
                         .font(.subheadline).foregroundStyle(palette.secondary)
                 }
+                let schedule = config.resolvedSchedule
+                if schedule.enabled {
+                    Text("自动时间：\(WateringSchedule.clockLabel(schedule.morningStartMinute))–\(WateringSchedule.clockLabel(schedule.morningEndMinute))、\(WateringSchedule.clockLabel(schedule.eveningStartMinute))–\(WateringSchedule.clockLabel(schedule.eveningEndMinute))（\(schedule.offsetDescription)）")
+                        .font(.caption).foregroundStyle(palette.secondary)
+                } else {
+                    Text("自动浇水时间限制已关闭").font(.caption).foregroundStyle(palette.warning)
+                }
             } else {
                 Label("设备应用配置尚未确认", systemImage: "clock").foregroundStyle(palette.warning)
                 if let config = card.config {

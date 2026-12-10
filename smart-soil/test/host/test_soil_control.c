@@ -22,6 +22,7 @@ int main(void)
     soil_config_t c = s.config; c.version++; c.auto_mode = true;
     assert(!soil_control_configure(&s, &c, 70002));
     c.calibrated = true; assert(soil_control_configure(&s, &c, 70002));
+    soil_control_set_clock(&s,true,8*60,130000);
     soil_control_sample(&s, true, 712, 130000); assert(s.running);
     soil_control_sample(&s, true, 294, 130500); assert(!s.running && s.moisture == 100);
     soil_control_sample(&s, true, 712, 190500); assert(s.running);
@@ -40,6 +41,39 @@ int main(void)
     soil_control_sample(&s, true, 712, UINT32_MAX - 500);
     assert(soil_control_manual(&s, true, 1, UINT32_MAX - 500));
     soil_control_tick(&s, 600); assert(!s.running);
+    /* Automatic watering must never start at noon, even when dry. */
+    soil_control_init(&s,0);
+    soil_config_t cfg=s.config;cfg.version++;cfg.auto_mode=true;cfg.calibrated=true;
+    assert(soil_control_configure(&s,&cfg,0));
+    soil_control_set_clock(&s,true,12*60,61000);
+    soil_control_sample(&s,true,712,61000);
+    assert(s.requested && !s.running);
+    soil_control_set_clock(&s,true,8*60,61001);
+    soil_control_sample(&s,true,712,61001);
+    assert(s.running);
+    /* At the end of the allowed interval stop automatic watering immediately. */
+    soil_control_set_clock(&s,true,10*60,62000);
+    assert(!s.running);
+    /* Manual watering is still allowed outside the schedule. */
+    soil_control_sample(&s,true,712,122000);
+    assert(soil_control_manual(&s,true,1,122000));
+    soil_control_set_clock(&s,false,0,122100);
+    assert(s.running); /* A missing clock does not stop manual watering. */
+    soil_control_tick(&s,123000);assert(!s.running);
+    /* A missing clock must block all automatic starts, including on reboot. */
+    soil_control_sample(&s,true,712,200000);
+    assert(!s.running);
+    soil_schedule_t schedule=soil_schedule_default();
+    assert(soil_schedule_allowed(&schedule,6*60));
+    assert(!soil_schedule_allowed(&schedule,12*60));
+    assert(!soil_schedule_allowed(&schedule,21*60));
+    schedule.morning_start=22*60;schedule.morning_end=2*60;
+    assert(soil_schedule_allowed(&schedule,23*60));
+    assert(soil_schedule_allowed(&schedule,1*60));
+    schedule.enabled=false;
+    assert(soil_schedule_allowed(&schedule,12*60));
+    schedule.enabled=true;schedule.evening_start=schedule.evening_end;
+    assert(!soil_schedule_valid(&schedule));
     puts("soil safety tests passed");
     return 0;
 }

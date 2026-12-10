@@ -32,9 +32,29 @@ struct DeviceConfigEditor: View {
     private var calibrationInputValid: Bool {
         !calibration || (Int(dryText) != nil && Int(wetText) != nil)
     }
+    private func scheduleTime(_ key: WritableKeyPath<WateringSchedule, Int>) -> Binding<Date> {
+        Binding<Date>(
+            get: {
+                let day = Calendar.current.startOfDay(for: Date())
+                return Calendar.current.date(byAdding: .minute, value: draft.schedule[keyPath: key], to: day) ?? day
+            },
+            set: { newValue in
+                let time = Calendar.current.dateComponents([.hour, .minute], from: newValue)
+                draft.schedule[keyPath: key] = (time.hour ?? 0) * 60 + (time.minute ?? 0)
+            }
+        )
+    }
+    private var supportsLocalSchedule: Bool {
+        if model.isDemo { return true }
+        guard let firmware = model.card(deviceID)?.device.firmwareVersion else { return false }
+        let parts = firmware.split(separator: ".")
+        guard parts.count >= 2, let major = Int(parts[0]), let minor = Int(parts[1]) else { return false }
+        return major > 2 || (major == 2 && minor >= 2)
+    }
     private var versionChanged: Bool { model.card(deviceID)?.config?.version != draft.expectedVersion }
     private var canSave: Bool {
         calibrationInputValid && candidate.valid && candidate.changes(from: original)?.isEmpty == false &&
+        (supportsLocalSchedule || (candidate.changes(from: original)?["wateringSchedule"] == nil && !candidate.autoMode)) &&
         model.canEditConfig(deviceID) && !model.refreshing && !saving && result != .conflict && !versionChanged
     }
     var body: some View {
@@ -55,8 +75,38 @@ struct DeviceConfigEditor: View {
                     if allowAuto {
                         Section("自动养护") {
                             Toggle("开启自动养护", isOn: $draft.autoMode).frame(minHeight: 44)
-                                .disabled(!draft.calibrated && !draft.autoMode)
+                                .disabled((!draft.calibrated && !draft.autoMode) ||
+                                          (!supportsLocalSchedule && !draft.autoMode))
                             if !draft.calibrated { Text("启用前必须校准传感器。").font(.caption) }
+                        }
+                    }
+                    if allowAuto {
+                        Section {
+                            if !supportsLocalSchedule {
+                                Label("设备固件尚不支持本地时段控制，请先升级至 2.2 或更高版本，并刷新设备状态。", systemImage: "exclamationmark.triangle")
+                                    .foregroundStyle(.orange).font(.subheadline)
+                            }
+                            Toggle("限制自动浇水时段", isOn: $draft.schedule.enabled)
+                                .disabled(!supportsLocalSchedule)
+                            if draft.schedule.enabled {
+                                DatePicker("早间开始", selection: scheduleTime(\.morningStartMinute), displayedComponents: .hourAndMinute)
+                                DatePicker("早间结束", selection: scheduleTime(\.morningEndMinute), displayedComponents: .hourAndMinute)
+                                DatePicker("晚间开始", selection: scheduleTime(\.eveningStartMinute), displayedComponents: .hourAndMinute)
+                                DatePicker("晚间结束", selection: scheduleTime(\.eveningEndMinute), displayedComponents: .hourAndMinute)
+                            }
+                            HStack {
+                                Label("设备时区", systemImage: "clock")
+                                Spacer()
+                                Text(draft.schedule.offsetDescription).foregroundStyle(.secondary)
+                            }
+                            Button("使用手机当前时区") {
+                                draft.schedule.utcOffsetMinutes = TimeZone.current.secondsFromGMT(for: Date()) / 60
+                            }
+                            .disabled(!(-720...840).contains(TimeZone.current.secondsFromGMT(for: Date()) / 60))
+                        } header: {
+                            Text("允许自动浇水的时间")
+                        } footer: {
+                            Text("默认 06:00–10:00、17:00–21:00；正午不自动启动。设备本地执行，跨午夜时间段也有效。若设备断电后无法校时，将暂停自动浇水。夏令时切换后请重新设置时区偏移。手动浇水不受时间段限制。")
                         }
                     }
                     if allowThreshold {
@@ -79,7 +129,7 @@ struct DeviceConfigEditor: View {
                     }
                 }
                 if !candidate.valid || !calibrationInputValid {
-                    Text("参数无效，请检查校准、湿度阈值及运行上限。").foregroundStyle(.secondary)
+                    Text("参数无效，请检查校准、湿度阈值、时间段及运行上限。").foregroundStyle(.secondary)
                 }
                 if versionChanged {
                     Text("配置已改变。关闭后重新打开编辑器。").foregroundStyle(.secondary)

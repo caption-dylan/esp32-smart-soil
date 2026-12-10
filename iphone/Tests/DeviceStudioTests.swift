@@ -26,6 +26,31 @@ final class DeviceStudioTests: XCTestCase {
         XCTAssertEqual(draft.changes(from: config)?["dryRaw"], .number(720))
     }
     @MainActor
+    func testWateringScheduleDefaultsAndEdits() async throws {
+        let model = HomeStudioModel(repository: MockRepository(), isDemo: true)
+        await model.load()
+        let config = try XCTUnwrap(model.card("mock-soil")?.config)
+        var draft = DeviceConfigDraft(config: config)
+        let schedule = draft.schedule
+        XCTAssertTrue(schedule.enabled)
+        XCTAssertTrue(schedule.allows(minute: 8 * 60))
+        XCTAssertFalse(schedule.allows(minute: 12 * 60))
+        XCTAssertTrue(schedule.allows(minute: 18 * 60))
+        XCTAssertFalse(schedule.allows(minute: 21 * 60))
+        draft.schedule.morningStartMinute = 22 * 60
+        draft.schedule.morningEndMinute = 2 * 60
+        XCTAssertTrue(draft.schedule.allows(minute: 23 * 60))
+        XCTAssertTrue(draft.schedule.allows(minute: 1 * 60))
+        XCTAssertFalse(draft.schedule.allows(minute: 3 * 60))
+        draft.schedule.morningEndMinute = draft.schedule.morningStartMinute
+        XCTAssertFalse(draft.valid)
+        draft.schedule.morningEndMinute = 2 * 60
+        let result = await model.saveConfig(deviceID: "mock-soil", draft: draft)
+        XCTAssertEqual(result, .applied)
+        XCTAssertEqual(model.card("mock-soil")?.config?.resolvedSchedule.morningStartMinute, 22 * 60)
+        XCTAssertEqual(model.card("mock-soil")?.config?.resolvedSchedule.morningEndMinute, 2 * 60)
+    }
+    @MainActor
     func testSaveReconcilesAppliedVersionAndSharedState() async throws {
         let model = HomeStudioModel(repository: MockRepository(), isDemo: true)
         await model.load()

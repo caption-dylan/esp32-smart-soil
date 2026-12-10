@@ -31,7 +31,7 @@ bool device_runtime_cancel(void);
 void device_runtime_revoke(void);
 bool device_runtime_reset(void);
 device_result_t device_runtime_pump(const char *id, bool enabled, uint32_t seconds);
-device_result_t device_runtime_config(const char *id, const soil_config_t *cfg);
+device_result_t device_runtime_config(const char *id, const soil_config_t *cfg, const soil_schedule_t *schedule);
 bool device_runtime_command_status(const char *id, device_result_t *out);
 void device_runtime_stop(void);
 #endif
