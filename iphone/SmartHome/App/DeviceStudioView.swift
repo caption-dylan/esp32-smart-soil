@@ -229,10 +229,13 @@ struct DeviceStudioView: View {
                 } label: {
                     Text(durationSaved ? "已保存" : "保存")
                         .font(.subheadline.weight(.medium))
-                        .frame(minWidth: 54, minHeight: 44)
+                        .frame(minWidth: 54, minHeight: 30)
+                        .background(palette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.bordered)
-                .tint(palette.accent)
+                .buttonStyle(.plain)
+                .foregroundStyle(canEditDuration && seconds != savedWaterSeconds ? palette.accent : palette.secondary)
                 .disabled(!canEditDuration || seconds == savedWaterSeconds)
                 .accessibilityIdentifier("detail.saveWaterDuration." + deviceID)
             }
