@@ -10,6 +10,19 @@ struct AutomationEditor: View {
     @State private var input: AutomationRuleInput
     @State private var saving = false
     @State private var failure: String?
+    @State private var timeSheet: TimeField?
+
+    private enum TimeField: String, Identifiable {
+        case schedule, from, to
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .schedule: return "执行时间"
+            case .from: return "开始时间"
+            case .to: return "结束时间"
+            }
+        }
+    }
 
     init(devices: [Device], input: AutomationRuleInput, editing: Bool,
          onSave: @escaping (AutomationRuleInput) async throws -> Void) {
@@ -123,8 +136,7 @@ struct AutomationEditor: View {
                     comparisonField(key: input.trigger.key ?? "online", op: triggerOp,
                                     number: triggerNumber, boolean: triggerBool, text: triggerText)
                 case "TIME":
-                    TextField("时间 HH:mm", text: triggerAt).textInputAutocapitalization(.never)
-                        .keyboardType(.numbersAndPunctuation)
+                    timeSelectionRow("执行时间", value: triggerAt.wrappedValue, field: .schedule)
                     Text("按当前规则时区执行，星期全部不选代表每天。").font(.caption).foregroundStyle(.secondary)
                     HStack(spacing: 4) {
                         ForEach(0..<7, id: \.self) { day in
@@ -224,8 +236,8 @@ struct AutomationEditor: View {
             Section("执行限制") {
                 Toggle("限制执行时间段", isOn: hasWindow)
                 if input.window != nil {
-                    TextField("开始 HH:mm", text: fromTime)
-                    TextField("结束 HH:mm", text: toTime)
+                    timeSelectionRow("开始时间", value: fromTime.wrappedValue, field: .from)
+                    timeSelectionRow("结束时间", value: toTime.wrappedValue, field: .to)
                 }
                 Stepper("每天最多 \(input.maxPerDay) 次", value: $input.maxPerDay, in: 1...30)
                 Stepper("至少间隔 \(input.cooldownSeconds) 秒", value: $input.cooldownSeconds, in: 0...3600, step: 30)
@@ -237,6 +249,15 @@ struct AutomationEditor: View {
                 Section {
                     Label(failure, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.red)
+                }
+            }
+        }
+        .sheet(item: $timeSheet) { field in
+            AutomationTimeWheel(title: field.title, initialTime: timeValue(field)) { value in
+                switch field {
+                case .schedule: triggerAt.wrappedValue = value
+                case .from: fromTime.wrappedValue = value
+                case .to: toTime.wrappedValue = value
                 }
             }
         }
@@ -268,6 +289,38 @@ struct AutomationEditor: View {
             default: break
             }
         }
+    }
+
+    private func timeValue(_ field: TimeField) -> String {
+        switch field {
+        case .schedule: return triggerAt.wrappedValue
+        case .from: return fromTime.wrappedValue
+        case .to: return toTime.wrappedValue
+        }
+    }
+    private func timeSelectionRow(_ title: String, value: String, field: TimeField) -> some View {
+        Button { timeSheet = field } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "clock")
+                    .font(.body)
+                    .foregroundStyle(.tint)
+                    .frame(width: 28, height: 32)
+                Text(title).foregroundStyle(.primary)
+                Spacer(minLength: 12)
+                Text(value).monospacedDigit()
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.tint)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+        .accessibilityHint("打开时间滚轮")
     }
 
     private var comparatorOptions: some View {
@@ -385,11 +438,37 @@ struct AutomationEditor: View {
                     }
                 }
                 if input.actions[index].type == "SET_PUMP" {
-                    Toggle("启动水泵", isOn: pumpEnabled(index))
-                    if pumpEnabled(index).wrappedValue {
-                        Stepper("浇水 \(pumpSeconds(index).wrappedValue) 秒",
-                                value: pumpSeconds(index), in: 1...30)
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "drop.fill")
+                                .foregroundStyle(.tint)
+                                .frame(width: 28)
+                            Toggle("启动水泵", isOn: pumpEnabled(index))
+                        }
+                        .frame(minHeight: 48)
+                        .padding(.vertical, 10)
+                        if pumpEnabled(index).wrappedValue {
+                            Divider()
+                                .padding(.vertical, 14)
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("浇水持续时间")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                Stepper(value: pumpSeconds(index), in: 1...30) {
+                                    Text("\(pumpSeconds(index).wrappedValue) 秒")
+                                        .font(.headline)
+                                        .monospacedDigit()
+                                }
+                                .frame(minHeight: 44)
+                            }
+                            .padding(16)
+                            .background(Color(uiColor: .tertiarySystemGroupedBackground),
+                                        in: RoundedRectangle(cornerRadius: 14))
+                            .padding(.top, 2)
+                            .padding(.bottom, 10)
+                        }
                     }
+                    .padding(.top, 8)
                 } else if input.actions[index].type == "SET_PROPERTY" {
                     TextField("可写属性名称", text: propertyKey(index)).textInputAutocapitalization(.never)
                     TextField("属性值（数值、true、false 或文本）", text: propertyValue(index))
