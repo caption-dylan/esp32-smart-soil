@@ -12,6 +12,8 @@ bool device_network_start(void)
 #include "device_secrets.h"
 #include "device_runtime.h"
 #include "device_transport.h"
+#include "device_time.h"
+#include "device_trust.h"
 #include "device_protocol.h"
 #include "device_local.h"
 #include "device_mdns.h"
@@ -71,7 +73,7 @@ static bool provision_ready(void)
        device_decode64(DEVICE_PUBLIC_KEY,b,32)&&device_decode64(DEVICE_PRIVATE_SEED,b,32)&&
        device_decode64(DEVICE_OWNERSHIP_PROOF,b,32)&&strlen(DEVICE_AP_SSID)>0&&strlen(DEVICE_AP_SSID)<=32&&
        strlen(DEVICE_AP_PASSWORD)>=16&&strlen(DEVICE_AP_PASSWORD)<=63&&DEVICE_CLOUD_HOST[0]&&
-       strlen(DEVICE_CLOUD_CERT_SHA256)==64&&DEVICE_LOCAL_CERT[0]&&DEVICE_LOCAL_KEY[0];
+       DEVICE_CLOUD_CA_PEM[0]&&DEVICE_LOCAL_CERT[0]&&DEVICE_LOCAL_KEY[0];
     memset(b,0,sizeof b);return ok;
 }
 static bool register_cloud(const device_binding_t *b)
@@ -202,7 +204,14 @@ static void network_task(void *arg)
                 }
             }
         }
-        if(online&&!bound&&b->session_id[0]&&elapsed(last_register,5000U)){
+        if(online)device_time_start();
+        if(online&&!device_time_ready()){
+            static uint32_t last_time_log;
+            if(elapsed(last_time_log,10000U)){
+                last_time_log=device_now_ms();
+                printf("Cloud TLS waiting for valid SNTP UTC\r\n");
+            }
+        }else if(online&&!bound&&b->session_id[0]&&elapsed(last_register,5000U)){
             last_register=device_now_ms();
             if(register_cloud(b)){
                 listener_close();device_local_reset_session();

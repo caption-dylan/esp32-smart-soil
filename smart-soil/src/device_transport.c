@@ -2,11 +2,13 @@
 #ifdef SMART_SOIL_PROVISIONED
 #include "device_secrets.h"
 #include "device_runtime.h"
+#include "device_trust.h"
+#include "device_trust_san.h"
+#include "device_time.h"
 #include "esp_system.h"
 #include "sdkconfig.h"
 #include "mbedtls/ssl_ciphersuites.h"
 #include "mbedtls/base64.h"
-#include "mbedtls/sha256.h"
 #include "monocypher-ed25519.h"
 #include <stdio.h>
 #include <string.h>
@@ -92,12 +94,12 @@ done:
 void device_tls_init(device_tls_t *t)
 {
     mbedtls_net_init(&t->net);mbedtls_ssl_init(&t->ssl);mbedtls_ssl_config_init(&t->config);
-    mbedtls_x509_crt_init(&t->certificate);mbedtls_pk_init(&t->key);
+    mbedtls_x509_crt_init(&t->certificate);mbedtls_x509_crt_init(&t->trust);mbedtls_pk_init(&t->key);
 }
 void device_tls_close(device_tls_t *t)
 {
     mbedtls_net_free(&t->net);mbedtls_ssl_free(&t->ssl);mbedtls_ssl_config_free(&t->config);
-    mbedtls_x509_crt_free(&t->certificate);mbedtls_pk_free(&t->key);
+    mbedtls_x509_crt_free(&t->certificate);mbedtls_x509_crt_free(&t->trust);mbedtls_pk_free(&t->key);
 }
 static bool tls_result(const char *stage,int rc)
 {
@@ -130,30 +132,31 @@ static bool handshake(device_tls_t *t)
     }while(rc==MBEDTLS_ERR_SSL_WANT_READ||rc==MBEDTLS_ERR_SSL_WANT_WRITE);
     return tls_result("handshake",rc);
 }
-static bool pinned(const mbedtls_x509_crt *crt)
-{
-    if(!crt||!crt->raw.p||strlen(DEVICE_CLOUD_CERT_SHA256)!=64)return false;
-    unsigned char hash[32]; char hex[65];
-    static const char digits[]="0123456789abcdef";
-    if(mbedtls_sha256_ret(crt->raw.p,crt->raw.len,hash,0)!=0)return false;
-    for(unsigned i=0;i<32;i++){hex[i*2]=digits[hash[i]>>4];hex[i*2+1]=digits[hash[i]&15];}
-    hex[64]=0;
-    return device_equal(hex,DEVICE_CLOUD_CERT_SHA256);
-}
 bool device_tls_cloud(device_tls_t *t)
 {
-    if(!DEVICE_CLOUD_HOST[0]||strlen(DEVICE_CLOUD_CERT_SHA256)!=64)return false;
-    if(!config_tls(t,MBEDTLS_SSL_IS_CLIENT))return false;
-    /* Direct leaf pin is the trust anchor. No application data is sent unless it matches. */
-    mbedtls_ssl_conf_authmode(&t->config,MBEDTLS_SSL_VERIFY_OPTIONAL);
-    if(!tls_result("cloud setup",mbedtls_ssl_setup(&t->ssl,&t->config))||
-       !tls_result("cloud hostname",mbedtls_ssl_set_hostname(&t->ssl,DEVICE_CLOUD_HOST))||
-       !tls_result("cloud connect",mbedtls_net_connect(&t->net,DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,MBEDTLS_NET_PROTO_TCP))||
-       !handshake(t))return false;
-    if(!pinned(mbedtls_ssl_get_peer_cert(&t->ssl))){
-        printf("TLS cloud leaf pin mismatch\r\n");return false;
+    if (!DEVICE_CLOUD_HOST[0] || !device_time_ready()) {
+        printf("Cloud TLS waiting for synchronized UTC or host\r\n");return false;
     }
-    printf("TLS cloud handshake and pin OK: cipher=%s, free_heap=%u\r\n",mbedtls_ssl_get_ciphersuite(&t->ssl),(unsigned)esp_get_free_heap_size());
+    if (!config_tls(t,MBEDTLS_SSL_IS_CLIENT) || !device_trust_load(&t->trust))return false;
+    /* CA chain, key usage and dates are mandatory.
+     * SDK mbedTLS 2.16 only matches DNS SAN. For an IP literal, don't
+     * request DNS name matching; check iPAddress SAN after REQUIRED CA TLS. */
+    mbedtls_ssl_conf_ca_chain(&t->config,&t->trust,NULL);
+    mbedtls_ssl_conf_authmode(&t->config,MBEDTLS_SSL_VERIFY_REQUIRED);
+    uint8_t ip[4];bool is_ip=device_parse_ipv4(DEVICE_CLOUD_HOST,ip);
+    if (!tls_result("cloud setup",mbedtls_ssl_setup(&t->ssl,&t->config)) ||
+        (!is_ip && !tls_result("cloud hostname",mbedtls_ssl_set_hostname(&t->ssl,DEVICE_CLOUD_HOST))) ||
+        !tls_result("cloud connect",mbedtls_net_connect(&t->net,DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,MBEDTLS_NET_PROTO_TCP)) ||
+        !handshake(t))return false;
+    uint32_t flags=mbedtls_ssl_get_verify_result(&t->ssl);
+    const mbedtls_x509_crt *peer=mbedtls_ssl_get_peer_cert(&t->ssl);
+    if (flags!=0 || !peer || !peer->raw.p ||
+        (is_ip && !device_ip_san_matches(peer->v3_ext.p,peer->v3_ext.len,DEVICE_CLOUD_HOST))) {
+        printf("Cloud TLS identity/CA verify failed: flags=0x%08lx\r\n",(unsigned long)flags);
+        return false;
+    }
+    printf("Cloud TLS CA and identity OK: cipher=%s, free_heap=%u\r\n",
+           mbedtls_ssl_get_ciphersuite(&t->ssl),(unsigned)esp_get_free_heap_size());
     return true;
 }
 bool device_tls_local(device_tls_t *t,mbedtls_net_context *accepted)

@@ -10,7 +10,7 @@
 #define DEVICE_CLOUD_HOST ""
 #define DEVICE_CLOUD_PORT "443"
 #define DEVICE_CLOUD_PATH "/soil"
-#define DEVICE_CLOUD_CERT_SHA256 ""
+#define DEVICE_CLOUD_CA_PEM "" /* trusted CA PEM bundle, not a leaf pin */
 #define DEVICE_LOCAL_CERT ""
 #define DEVICE_LOCAL_KEY ""
 #endif
