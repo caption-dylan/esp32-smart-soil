@@ -11,6 +11,13 @@ struct AutomationEditor: View {
     @State private var saving = false
     @State private var failure: String?
     @State private var timeSheet: TimeField?
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable {
+        case name, triggerNumber, triggerText
+        case conditionKey(Int), conditionValue(Int)
+        case actionMessage(Int), propertyKey(Int), propertyValue(Int)
+    }
 
     private enum TimeField: String, Identifiable {
         case schedule, from, to
@@ -112,146 +119,181 @@ struct AutomationEditor: View {
     }
 
     var body: some View {
-        Form {
-            Section("基本信息") {
-                TextField("名称", text: $input.name)
-                Toggle("启用规则", isOn: $input.enabled)
-            }
-            Section("触发方式") {
-                Picker("当以下事件发生", selection: $input.trigger.type) {
-                    Text("设备状态").tag("STATE")
-                    Text("定时执行").tag("TIME")
-                    Text("固定间隔").tag("INTERVAL")
-                    Text("手动场景").tag("MANUAL")
-                    Text("外部事件").tag("EVENT")
-                }
-                switch input.trigger.type {
-                case "STATE":
-                    Picker("监控设备", selection: triggerDevice) {
-                        ForEach(devices) { device in Text(device.name).tag(device.id) }
-                    }
-                    Picker("监控属性", selection: triggerKey) {
-                        ForEach(stateKeys, id: \.self) { key in Text(keyName(key)).tag(key) }
-                    }
-                    comparisonField(key: input.trigger.key ?? "online", op: triggerOp,
-                                    number: triggerNumber, boolean: triggerBool, text: triggerText)
-                case "TIME":
-                    timeSelectionRow("执行时间", value: triggerAt.wrappedValue, field: .schedule)
-                    Text("按当前规则时区执行，星期全部不选代表每天。").font(.caption).foregroundStyle(.secondary)
-                    HStack(spacing: 4) {
-                        ForEach(0..<7, id: \.self) { day in
-                            let selected = input.trigger.weekdays?.contains(day) == true
-                            Button(["日", "一", "二", "三", "四", "五", "六"][day]) {
-                                var days = input.trigger.weekdays ?? []
-                                if selected { days.removeAll { $0 == day } } else { days.append(day) }
-                                input.trigger.weekdays = days.sorted()
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(selected ? .accentColor : .secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                editorSection("基本信息") {
+                    HStack(alignment: .center, spacing: 12) {
+                        Image(systemName: "bolt.circle.fill")
+                            .font(.largeTitle)
+                            .foregroundStyle(.tint)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("自动化名称").font(.caption).foregroundStyle(.secondary)
+                            TextField("输入名称", text: $input.name)
+                                .font(.title3.weight(.semibold))
+                                .focused($focusedField, equals: .name)
+                                .submitLabel(.done)
                         }
                     }
-                case "INTERVAL":
-                    Stepper("每隔 \(max(1, triggerInterval.wrappedValue / 60)) 分钟检查一次",
-                            value: triggerInterval, in: 60...86400, step: 60)
-                case "EVENT":
-                    Picker("事件来源", selection: triggerEvent) {
-                        Text("开始下雨").tag("weather.rain")
-                        Text("天气转晴").tag("weather.clear")
-                        Text("回到家").tag("geofence.arrive")
-                        Text("离开家").tag("geofence.leave")
-                        Text("日出").tag("solar.sunrise")
-                        Text("日落").tag("solar.sunset")
-                    }
-                    Text("外部事件需由可信客户端或天气／位置服务上报。未连接事件来源前不会自动触发。")
-                        .font(.caption).foregroundStyle(.secondary)
-                default:
-                    Label("在自动化列表中点击运行场景。", systemImage: "hand.tap")
-                        .font(.subheadline)
+                    Divider()
+                    Toggle("启用规则", isOn: $input.enabled)
                 }
-            }
-            Section {
-                ForEach(input.conditions.indices, id: \.self) { index in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("条件 \(index + 1)").font(.subheadline.bold())
-                            Spacer()
-                            Button(role: .destructive) { input.conditions.remove(at: index) } label: {
-                                Image(systemName: "minus.circle.fill")
-                            }.buttonStyle(.borderless)
-                        }
-                        Picker("设备", selection: $input.conditions[index].deviceId) {
+                editorSection("触发条件", detail: "当") {
+                    Picker("触发方式", selection: $input.trigger.type) {
+                        Text("设备状态").tag("STATE")
+                        Text("定时执行").tag("TIME")
+                        Text("固定间隔").tag("INTERVAL")
+                        Text("手动场景").tag("MANUAL")
+                        Text("外部事件").tag("EVENT")
+                    }
+                    switch input.trigger.type {
+                    case "STATE":
+                        Picker("监控设备", selection: triggerDevice) {
                             ForEach(devices) { device in Text(device.name).tag(device.id) }
                         }
-                        TextField("属性（如 soilMoisture）", text: $input.conditions[index].key)
-                            .textInputAutocapitalization(.never)
-                        Picker("比较", selection: $input.conditions[index].op) {
-                            comparatorOptions
+                        Picker("监控属性", selection: triggerKey) {
+                            ForEach(stateKeys, id: \.self) { key in Text(keyName(key)).tag(key) }
                         }
-                        if isBoolean(input.conditions[index].key) {
-                            Toggle("目标状态", isOn: Binding(
-                                get: { input.conditions[index].value.bool ?? true },
-                                set: { input.conditions[index].value = .bool($0) }
-                            ))
-                        } else if input.conditions[index].key == "errorCode" {
-                            TextField("错误码", text: Binding(
-                                get: { input.conditions[index].value.string ?? "" },
-                                set: { input.conditions[index].value = .string($0) }
-                            ))
-                        } else {
-                            TextField("目标值（数值）", text: Binding(
-                                get: { String(input.conditions[index].value.double ?? 0) },
-                                set: { input.conditions[index].value = .number(Double($0) ?? 0) }
-                            )).keyboardType(.decimalPad)
+                        comparisonField(key: input.trigger.key ?? "online", op: triggerOp,
+                                        number: triggerNumber, boolean: triggerBool, text: triggerText)
+                    case "TIME":
+                        timeSelectionRow("执行时间", value: triggerAt.wrappedValue, field: .schedule)
+                        Text("按当前规则时区执行，星期全部不选代表每天。").font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 4) {
+                            ForEach(0..<7, id: \.self) { day in
+                                let selected = input.trigger.weekdays?.contains(day) == true
+                                Button(["日", "一", "二", "三", "四", "五", "六"][day]) {
+                                    var days = input.trigger.weekdays ?? []
+                                    if selected { days.removeAll { $0 == day } } else { days.append(day) }
+                                    input.trigger.weekdays = days.sorted()
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(selected ? .accentColor : .secondary)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                            }
                         }
-                    }
-                    .padding(.vertical, 4)
-                }
-                Button {
-                    guard let first = devices.first else { return }
-                    input.conditions.append(AutomationCondition(deviceId: first.id, key: first.type == "SMART_IRRIGATION" ? "soilMoisture" : "online",
-                        op: first.type == "SMART_IRRIGATION" ? "<=" : "==", value: first.type == "SMART_IRRIGATION" ? .number(30) : .bool(true)))
-                } label: { Label("添加条件", systemImage: "plus.circle") }
-                .disabled(devices.isEmpty || input.conditions.count >= 12)
-                Text("多个条件同时满足时才执行；未添加条件则不额外限制。")
-                    .font(.caption).foregroundStyle(.secondary)
-            } header: { Text("附加条件（全部满足）") }
-            Section("执行动作") {
-                ForEach(input.actions.indices, id: \.self) { index in
-                    actionEditor(index)
-                }
-                Menu {
-                    if devices.contains(where: { $0.type == "SMART_IRRIGATION" && $0.supports("pump", writable: true) }) {
-                        Button("浇水／停止水泵", systemImage: "drop") { addAction("SET_PUMP") }
-                    }
-                    if !devices.isEmpty {
-                        Button("读取设备状态", systemImage: "arrow.clockwise") { addAction("REQUEST_STATE") }
-                        if devices.contains(where: { $0.type != "SMART_IRRIGATION" && $0.capabilities?.contains(where: { $0.writable }) == true }) {
-                            Button("设置设备属性", systemImage: "slider.horizontal.3") { addAction("SET_PROPERTY") }
+                    case "INTERVAL":
+                        Stepper("每隔 \(max(1, triggerInterval.wrappedValue / 60)) 分钟检查一次",
+                                value: triggerInterval, in: 60...86400, step: 60)
+                    case "EVENT":
+                        Picker("事件来源", selection: triggerEvent) {
+                            Text("开始下雨").tag("weather.rain")
+                            Text("天气转晴").tag("weather.clear")
+                            Text("回到家").tag("geofence.arrive")
+                            Text("离开家").tag("geofence.leave")
+                            Text("日出").tag("solar.sunrise")
+                            Text("日落").tag("solar.sunset")
                         }
+                        Text("外部事件需由可信客户端或天气／位置服务上报。未连接事件来源前不会自动触发。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    default:
+                        Label("在自动化列表中点击运行场景。", systemImage: "hand.tap")
+                            .font(.subheadline)
                     }
-                    Button("应用内提醒记录", systemImage: "bell") { addAction("NOTIFY") }
-                } label: { Label("添加动作", systemImage: "plus.circle") }
-                    .disabled(input.actions.count >= 12)
-            }
-            Section("执行限制") {
-                Toggle("限制执行时间段", isOn: hasWindow)
-                if input.window != nil {
-                    timeSelectionRow("开始时间", value: fromTime.wrappedValue, field: .from)
-                    timeSelectionRow("结束时间", value: toTime.wrappedValue, field: .to)
                 }
-                Stepper("每天最多 \(input.maxPerDay) 次", value: $input.maxPerDay, in: 1...30)
-                Stepper("至少间隔 \(input.cooldownSeconds) 秒", value: $input.cooldownSeconds, in: 0...3600, step: 30)
-                LabeledContent("时区", value: input.timezone)
-                Text("开启水泵的规则至少间隔 60 秒、每天最多执行 3 次（未设置时），并且继续遵守设备固件的独立安全限制。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if let failure {
-                Section {
+                editorSection("附加条件（全部满足）", detail: "仅当 · 可选") {
+                    ForEach(input.conditions.indices, id: \.self) { index in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("条件 \(index + 1)").font(.subheadline.bold())
+                                Spacer()
+                                Button(role: .destructive) {
+                                    focusedField = nil
+                                    input.conditions.remove(at: index)
+                                } label: {
+                                    Image(systemName: "trash").frame(minWidth: 44, minHeight: 44)
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("删除条件 \(index + 1)")
+                            }
+                            Picker("设备", selection: $input.conditions[index].deviceId) {
+                                ForEach(devices) { device in Text(device.name).tag(device.id) }
+                            }
+                            TextField("属性（如 soilMoisture）", text: $input.conditions[index].key)
+                                .textInputAutocapitalization(.never)
+                                .focused($focusedField, equals: .conditionKey(index))
+                            Picker("比较", selection: $input.conditions[index].op) {
+                                comparatorOptions
+                            }
+                            if isBoolean(input.conditions[index].key) {
+                                Toggle("目标状态", isOn: Binding(
+                                    get: { input.conditions[index].value.bool ?? true },
+                                    set: { input.conditions[index].value = .bool($0) }
+                                ))
+                            } else if input.conditions[index].key == "errorCode" {
+                                TextField("错误码", text: Binding(
+                                    get: { input.conditions[index].value.string ?? "" },
+                                    set: { input.conditions[index].value = .string($0) }
+                                ))
+                                .focused($focusedField, equals: .conditionValue(index))
+                            } else {
+                                TextField("目标值（数值）", text: Binding(
+                                    get: { String(input.conditions[index].value.double ?? 0) },
+                                    set: { input.conditions[index].value = .number(Double($0) ?? 0) }
+                                )).keyboardType(.decimalPad)
+                                    .focused($focusedField, equals: .conditionValue(index))
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        Divider()
+                    }
+                    Button {
+                        guard let first = devices.first else { return }
+                        focusedField = nil
+                        input.conditions.append(AutomationCondition(deviceId: first.id, key: first.type == "SMART_IRRIGATION" ? "soilMoisture" : "online",
+                            op: first.type == "SMART_IRRIGATION" ? "<=" : "==", value: first.type == "SMART_IRRIGATION" ? .number(30) : .bool(true)))
+                    } label: { Label("添加条件", systemImage: "plus.circle") }
+                    .buttonStyle(.borderless)
+                    .frame(minHeight: 44)
+                    .disabled(devices.isEmpty || input.conditions.count >= 12)
+                    Text("多个条件同时满足时才执行；未添加条件则不额外限制。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                editorSection("执行动作", detail: "则") {
+                    ForEach(input.actions.indices, id: \.self) { index in
+                        actionEditor(index)
+                        Divider()
+                    }
+                    Menu {
+                        if devices.contains(where: { $0.type == "SMART_IRRIGATION" && $0.supports("pump", writable: true) }) {
+                            Button("浇水／停止水泵", systemImage: "drop") { addAction("SET_PUMP") }
+                        }
+                        if !devices.isEmpty {
+                            Button("读取设备状态", systemImage: "arrow.clockwise") { addAction("REQUEST_STATE") }
+                            if devices.contains(where: { $0.type != "SMART_IRRIGATION" && $0.capabilities?.contains(where: { $0.writable }) == true }) {
+                                Button("设置设备属性", systemImage: "slider.horizontal.3") { addAction("SET_PROPERTY") }
+                            }
+                        }
+                        Button("应用内提醒记录", systemImage: "bell") { addAction("NOTIFY") }
+                    } label: { Label("添加动作", systemImage: "plus.circle").frame(minHeight: 44) }
+                        .buttonStyle(.borderless)
+                        .disabled(input.actions.count >= 12)
+                }
+                editorSection("执行限制") {
+                    Toggle("限制执行时间段", isOn: hasWindow)
+                    if input.window != nil {
+                        timeSelectionRow("开始时间", value: fromTime.wrappedValue, field: .from)
+                        timeSelectionRow("结束时间", value: toTime.wrappedValue, field: .to)
+                    }
+                    Stepper("每天最多 \(input.maxPerDay) 次", value: $input.maxPerDay, in: 1...30)
+                    Stepper("至少间隔 \(input.cooldownSeconds) 秒", value: $input.cooldownSeconds, in: 0...3600, step: 30)
+                    LabeledContent("时区", value: input.timezone)
+                    Text("开启水泵的规则至少间隔 60 秒、每天最多执行 3 次（未设置时），并且继续遵守设备固件的独立安全限制。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let failure {
                     Label(failure, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.red)
                 }
             }
+            .padding(16)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
         }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .pickerStyle(.menu)
+        .scrollDismissesKeyboard(.interactively)
+        .onSubmit { focusedField = nil }
         .sheet(item: $timeSheet) { field in
             AutomationTimeWheel(title: field.title, initialTime: timeValue(field)) { value in
                 switch field {
@@ -264,11 +306,17 @@ struct AutomationEditor: View {
         .navigationTitle(editing ? "编辑自动化" : "新增自动化")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("完成") { focusedField = nil }
+                    .fontWeight(.semibold)
+            }
             ToolbarItem(placement: .cancellationAction) {
                 Button("取消") { dismiss() }.disabled(saving)
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button(saving ? "保存中" : "保存") {
+                    focusedField = nil
                     saving = true; failure = nil
                     Task {
                         do { try await onSave(input); dismiss() }
@@ -291,6 +339,28 @@ struct AutomationEditor: View {
         }
     }
 
+    private func editorSection<Content: View>(
+        _ title: String, detail: String? = nil, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                if let detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { focusedField = nil }
+            VStack(alignment: .leading, spacing: 12, content: content)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(Color(uiColor: .secondarySystemGroupedBackground),
+                            in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
     private func timeValue(_ field: TimeField) -> String {
         switch field {
         case .schedule: return triggerAt.wrappedValue
@@ -299,7 +369,7 @@ struct AutomationEditor: View {
         }
     }
     private func timeSelectionRow(_ title: String, value: String, field: TimeField) -> some View {
-        Button { timeSheet = field } label: {
+        Button { focusedField = nil; timeSheet = field } label: {
             HStack(spacing: 12) {
                 Image(systemName: "clock")
                     .font(.body)
@@ -345,11 +415,14 @@ struct AutomationEditor: View {
             Toggle("目标状态", isOn: boolean)
         } else if key == "errorCode" {
             TextField("错误码（空代表无错误）", text: text)
+                .focused($focusedField, equals: .triggerText)
         } else {
             TextField("目标数值", text: number).keyboardType(.decimalPad)
+                .focused($focusedField, equals: .triggerNumber)
         }
     }
     private func addAction(_ type: String) {
+        focusedField = nil
         let first: String?
         switch type {
         case "SET_PUMP":
@@ -408,71 +481,117 @@ struct AutomationEditor: View {
             else { input.actions[index].params?["value"] = .string($0) }
         })
     }
+    private func actionTitle(_ type: String) -> String {
+        switch type {
+        case "SET_PUMP": return "控制水泵"
+        case "SET_PROPERTY": return "设置属性"
+        case "NOTIFY": return "应用内提醒"
+        default: return "读取状态"
+        }
+    }
+
+    private func actionIcon(_ type: String) -> String {
+        switch type {
+        case "SET_PUMP": return "drop"
+        case "SET_PROPERTY": return "slider.horizontal.3"
+        case "NOTIFY": return "bell"
+        default: return "arrow.clockwise"
+        }
+    }
+
+    private func actionDeviceSelector(_ index: Int) -> some View {
+        let candidates = eligibleDevices(for: input.actions[index].type)
+        let selection = actionDevice(index)
+        let name = candidates.first(where: { $0.id == selection.wrappedValue })?.name
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("设备").font(.caption).foregroundStyle(.secondary)
+                Text(name ?? "未选择设备")
+                    .font(.body.weight(.medium))
+            }
+            Spacer(minLength: 0)
+            Menu {
+                ForEach(candidates) { device in
+                    Button {
+                        focusedField = nil
+                        selection.wrappedValue = device.id
+                    } label: {
+                        if device.id == selection.wrappedValue {
+                            Label(device.name, systemImage: "checkmark")
+                        } else {
+                            Text(device.name)
+                        }
+                    }
+                }
+            } label: {
+                Label(name == nil ? "选择" : "更换", systemImage: "chevron.up.chevron.down")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .disabled(candidates.isEmpty)
+            .accessibilityLabel("选择设备")
+            .accessibilityValue(name ?? "未选择设备")
+        }
+    }
+
     @ViewBuilder
     private func actionEditor(_ index: Int) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("动作 \(index + 1)").font(.subheadline.bold())
-                Spacer()
-                Button(role: .destructive) { input.actions.remove(at: index) } label: {
-                    Image(systemName: "minus.circle.fill")
-                }.buttonStyle(.borderless)
-            }
-            LabeledContent("类型", value: {
-                switch input.actions[index].type {
-                case "SET_PUMP": return "控制水泵"
-                case "SET_PROPERTY": return "设置属性"
-                case "NOTIFY": return "应用内提醒"
-                default: return "读取状态"
+        let type = input.actions[index].type
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: actionIcon(type))
+                    .font(.title3)
+                    .foregroundStyle(.tint)
+                    .frame(width: 32)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(actionTitle(type)).font(.body.weight(.semibold))
+                    Text("动作 \(index + 1)").font(.caption).foregroundStyle(.secondary)
                 }
-            }())
-            if input.actions[index].type == "NOTIFY" {
+                Spacer(minLength: 0)
+                Button(role: .destructive) {
+                    focusedField = nil
+                    input.actions.remove(at: index)
+                } label: {
+                    Image(systemName: "trash").frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("删除动作 \(index + 1)")
+            }
+            if type == "NOTIFY" {
                 TextField("提醒内容", text: Binding(
                     get: { input.actions[index].message ?? "" },
                     set: { input.actions[index].message = $0 }
                 ))
+                .focused($focusedField, equals: .actionMessage(index))
             } else {
-                Picker("设备", selection: actionDevice(index)) {
-                    ForEach(eligibleDevices(for: input.actions[index].type)) { device in
-                        Text(device.name).tag(device.id)
-                    }
-                }
-                if input.actions[index].type == "SET_PUMP" {
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack(spacing: 12) {
-                            Image(systemName: "drop.fill")
-                                .foregroundStyle(.tint)
-                                .frame(width: 28)
-                            Toggle("启动水泵", isOn: pumpEnabled(index))
-                        }
-                        .frame(minHeight: 48)
-                        .padding(.vertical, 10)
-                        if pumpEnabled(index).wrappedValue {
-                            Divider()
-                                .padding(.vertical, 14)
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("浇水持续时间")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                Stepper(value: pumpSeconds(index), in: 1...30) {
-                                    Text("\(pumpSeconds(index).wrappedValue) 秒")
-                                        .font(.headline)
-                                        .monospacedDigit()
-                                }
-                                .frame(minHeight: 44)
+                actionDeviceSelector(index)
+                if type == "SET_PUMP" {
+                    Divider()
+                    Toggle("启动水泵", isOn: pumpEnabled(index))
+                        .frame(minHeight: 44)
+                    if pumpEnabled(index).wrappedValue {
+                        Divider()
+                        Stepper(value: pumpSeconds(index), in: 1...30) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("浇水持续时间").font(.subheadline)
+                                Text("\(pumpSeconds(index).wrappedValue) 秒")
+                                    .font(.headline)
+                                    .monospacedDigit()
                             }
-                            .padding(16)
-                            .background(Color(uiColor: .tertiarySystemGroupedBackground),
-                                        in: RoundedRectangle(cornerRadius: 14))
-                            .padding(.top, 2)
-                            .padding(.bottom, 10)
                         }
+                        .frame(minHeight: 44)
                     }
-                    .padding(.top, 8)
-                } else if input.actions[index].type == "SET_PROPERTY" {
-                    TextField("可写属性名称", text: propertyKey(index)).textInputAutocapitalization(.never)
+                } else if type == "SET_PROPERTY" {
+                    Divider()
+                    TextField("可写属性名称", text: propertyKey(index))
+                        .textInputAutocapitalization(.never)
+                        .focused($focusedField, equals: .propertyKey(index))
+                    Divider()
                     TextField("属性值（数值、true、false 或文本）", text: propertyValue(index))
                         .textInputAutocapitalization(.never)
+                        .focused($focusedField, equals: .propertyValue(index))
                 }
             }
         }
