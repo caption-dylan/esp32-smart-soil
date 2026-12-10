@@ -12,6 +12,7 @@ struct AutomationEditor: View {
     @State private var failure: String?
     @State private var timeSheet: TimeField?
     @FocusState private var focusedField: Field?
+    @State private var customFields: Set<Field> = []
 
     private enum Field: Hashable {
         case name, triggerNumber, triggerText
@@ -59,7 +60,14 @@ struct AutomationEditor: View {
         case "pumpEnabled": return "水泵运行中"
         case "autoMode": return "自动养护"
         case "errorCode": return "设备错误码"
-        default: return key
+        case "pump": return "水泵控制"
+        case "durationSeconds": return "运行时长（秒）"
+        case "temperature": return "温度"
+        case "humidity": return "湿度"
+        case "power": return "电源状态"
+        case "brightness": return "亮度"
+        case "batteryLevel": return "电池电量"
+        default: return "自定义属性"
         }
     }
     private func isBoolean(_ key: String) -> Bool {
@@ -139,7 +147,7 @@ struct AutomationEditor: View {
                     Toggle("启用规则", isOn: $input.enabled)
                 }
                 editorSection("触发条件", detail: "当") {
-                    Picker("触发方式", selection: $input.trigger.type) {
+                    pickerRow("触发方式", selection: $input.trigger.type) {
                         Text("设备状态").tag("STATE")
                         Text("定时执行").tag("TIME")
                         Text("固定间隔").tag("INTERVAL")
@@ -148,16 +156,19 @@ struct AutomationEditor: View {
                     }
                     switch input.trigger.type {
                     case "STATE":
-                        Picker("监控设备", selection: triggerDevice) {
+                        pickerRow("监控设备", selection: triggerDevice) {
                             ForEach(devices) { device in Text(device.name).tag(device.id) }
                         }
-                        Picker("监控属性", selection: triggerKey) {
-                            ForEach(stateKeys, id: \.self) { key in Text(keyName(key)).tag(key) }
+                        pickerRow("监控属性", selection: triggerKey) {
+                            ForEach(Array(stateKeys.enumerated()), id: \.offset) { index, key in
+                                Text(keyName(key) == "自定义属性" ? "自定义属性 \(index + 1)" : keyName(key)).tag(key)
+                            }
                         }
                         comparisonField(key: input.trigger.key ?? "online", op: triggerOp,
                                         number: triggerNumber, boolean: triggerBool, text: triggerText)
                     case "TIME":
                         timeSelectionRow("执行时间", value: triggerAt.wrappedValue, field: .schedule)
+                        Text("重复周期").font(.body)
                         Text("按当前规则时区执行，星期全部不选代表每天。").font(.caption).foregroundStyle(.secondary)
                         HStack(spacing: 4) {
                             ForEach(0..<7, id: \.self) { day in
@@ -176,7 +187,7 @@ struct AutomationEditor: View {
                         Stepper("每隔 \(max(1, triggerInterval.wrappedValue / 60)) 分钟检查一次",
                                 value: triggerInterval, in: 60...86400, step: 60)
                     case "EVENT":
-                        Picker("事件来源", selection: triggerEvent) {
+                        pickerRow("事件来源", selection: triggerEvent) {
                             Text("开始下雨").tag("weather.rain")
                             Text("天气转晴").tag("weather.clear")
                             Text("回到家").tag("geofence.arrive")
@@ -206,13 +217,13 @@ struct AutomationEditor: View {
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel("删除条件 \(index + 1)")
                             }
-                            Picker("设备", selection: $input.conditions[index].deviceId) {
+                            pickerRow("设备", selection: $input.conditions[index].deviceId) {
                                 ForEach(devices) { device in Text(device.name).tag(device.id) }
                             }
-                            TextField("属性（如 soilMoisture）", text: $input.conditions[index].key)
-                                .textInputAutocapitalization(.never)
-                                .focused($focusedField, equals: .conditionKey(index))
-                            Picker("比较", selection: $input.conditions[index].op) {
+                            propertyIdentifierRow("监控属性", selection: $input.conditions[index].key,
+                                                  deviceID: input.conditions[index].deviceId,
+                                                  writable: false, field: .conditionKey(index))
+                            pickerRow("比较", selection: $input.conditions[index].op) {
                                 comparatorOptions
                             }
                             if isBoolean(input.conditions[index].key) {
@@ -277,7 +288,7 @@ struct AutomationEditor: View {
                     }
                     Stepper("每天最多 \(input.maxPerDay) 次", value: $input.maxPerDay, in: 1...30)
                     Stepper("至少间隔 \(input.cooldownSeconds) 秒", value: $input.cooldownSeconds, in: 0...3600, step: 30)
-                    LabeledContent("时区", value: input.timezone)
+                    LabeledContent("时区", value: Locale(identifier: "zh_Hans").localizedString(forIdentifier: input.timezone) ?? TimeZone(identifier: input.timezone)?.localizedName(for: .generic, locale: Locale(identifier: "zh_Hans")) ?? "自定义时区")
                     Text("开启水泵的规则至少间隔 60 秒、每天最多执行 3 次（未设置时），并且继续遵守设备固件的独立安全限制。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -291,7 +302,6 @@ struct AutomationEditor: View {
             .frame(maxWidth: .infinity)
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .pickerStyle(.menu)
         .scrollDismissesKeyboard(.interactively)
         .onSubmit { focusedField = nil }
         .sheet(item: $timeSheet) { field in
@@ -337,6 +347,67 @@ struct AutomationEditor: View {
             default: break
             }
         }
+    }
+
+    private func propertyIdentifierRow(
+        _ title: String, selection: Binding<String>, deviceID: String, writable: Bool, field: Field
+    ) -> some View {
+        let device = devices.first { $0.id == deviceID }
+        let builtIn = writable ? [] : ["online", "errorCode"] +
+            (device?.type == "SMART_IRRIGATION" ? ["soilMoisture", "sensorHealthy", "safetyLocked", "pumpEnabled", "autoMode"] : [])
+        let capabilities = device?.capabilities?.filter { writable ? $0.writable : $0.readable }.map(\.key) ?? []
+        let keys = Array(Set(builtIn + capabilities)).sorted()
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                Text(title)
+                Spacer(minLength: 8)
+                Menu {
+                    ForEach(Array(keys.enumerated()), id: \.offset) { index, key in
+                        Button {
+                            focusedField = nil
+                            selection.wrappedValue = key
+                            customFields.remove(field)
+                        } label: {
+                            Text(keyName(key) == "自定义属性" ? "自定义属性 \(index + 1)" : keyName(key))
+                        }
+                    }
+                    Button("手动输入属性标识") { customFields.insert(field) }
+                } label: {
+                    Label(selection.wrappedValue.isEmpty ? "请选择" : keyName(selection.wrappedValue),
+                          systemImage: "chevron.up.chevron.down")
+                        .foregroundStyle(.tint)
+                }
+                .buttonStyle(.borderless)
+            }
+            // Preserve free-form protocol identifiers, including capabilities unknown to this app.
+            if customFields.contains(field) || (!selection.wrappedValue.isEmpty && keyName(selection.wrappedValue) == "自定义属性") {
+                TextField("自定义属性标识", text: selection)
+                    .textInputAutocapitalization(.never)
+                    .focused($focusedField, equals: field)
+                    .onAppear { if customFields.contains(field) { focusedField = field } }
+            } else {
+                Button("手动输入属性标识") { customFields.insert(field) }
+                    .font(.caption)
+                    .buttonStyle(.borderless)
+            }
+        }
+    }
+
+    private func pickerRow<Selection: Hashable, Options: View>(
+        _ title: String, selection: Binding<Selection>, @ViewBuilder options: () -> Options
+    ) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(title)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Picker(title, selection: selection, content: options)
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .accessibilityLabel(title)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(minHeight: 44)
     }
 
     private func editorSection<Content: View>(
@@ -406,7 +477,7 @@ struct AutomationEditor: View {
     @ViewBuilder
     private func comparisonField(key: String, op: Binding<String>,
                                  number: Binding<String>, boolean: Binding<Bool>, text: Binding<String>) -> some View {
-        Picker("比较", selection: op) {
+        pickerRow("比较", selection: op) {
             if isBoolean(key) || key == "errorCode" {
                 Text("等于").tag("=="); Text("不等于").tag("!=")
             } else { comparatorOptions }
@@ -474,10 +545,11 @@ struct AutomationEditor: View {
         Binding(get: {
             let value = input.actions[index].params?["value"]
             if let number = value?.double { return number.formatted() }
+            if let boolean = value?.bool { return boolean ? "是" : "否" }
             return value?.string ?? ""
         }, set: {
             if let number = Double($0) { input.actions[index].params?["value"] = .number(number) }
-            else if $0 == "true" || $0 == "false" { input.actions[index].params?["value"] = .bool($0 == "true") }
+            else if ["true", "false", "是", "否"].contains($0) { input.actions[index].params?["value"] = .bool($0 == "true" || $0 == "是") }
             else { input.actions[index].params?["value"] = .string($0) }
         })
     }
@@ -585,11 +657,11 @@ struct AutomationEditor: View {
                     }
                 } else if type == "SET_PROPERTY" {
                     Divider()
-                    TextField("可写属性名称", text: propertyKey(index))
-                        .textInputAutocapitalization(.never)
-                        .focused($focusedField, equals: .propertyKey(index))
+                    propertyIdentifierRow("可写属性", selection: propertyKey(index),
+                                          deviceID: actionDevice(index).wrappedValue,
+                                          writable: true, field: .propertyKey(index))
                     Divider()
-                    TextField("属性值（数值、true、false 或文本）", text: propertyValue(index))
+                    TextField("输入数值、是、否或文本", text: propertyValue(index))
                         .textInputAutocapitalization(.never)
                         .focused($focusedField, equals: .propertyValue(index))
                 }
