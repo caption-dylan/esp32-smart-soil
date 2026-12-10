@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+    "crypto/x509"
+    "encoding/pem"
 	"reflect"
 	"strings"
 	"time"
@@ -51,10 +53,42 @@ func validateCommand(d model.Device,c model.DeviceConfig,in commandInput){
 		var v struct{DryRaw,WetRaw *int64};parseParams(in.Params,&v);if v.DryRaw==nil||v.WetRaw==nil{invalid("Calibration values required")};c.DryRaw=v.DryRaw;c.WetRaw=v.WetRaw;validateConfig(c)
 	case "REQUEST_STATE","REBOOT":
 		var v struct{};parseParams(in.Params,&v)
+    case "TRUST_UPDATE":
+        var v struct {
+            Version uint32 `json:"version"`
+            CAPEM string `json:"caPem"`
+        }
+        parseParams(in.Params,&v)
+        if v.Version<2||v.Version>1000000 {invalid("Invalid trust version")}
+        validateTrustBundle(v.CAPEM)
 	case "FACTORY_RESET":
 		fail(422,"UNSUPPORTED_COMMAND","Factory reset requires physical authorization; not enabled in this stage")
 	default:fail(422,"UNSUPPORTED_COMMAND","Unsupported action")
 	}
+}
+// Only bounded, unexpired, self-signed CA roots may be submitted.
+// The firmware independently checks the proposed roots against the current
+// authenticated TLS peer before committing the new NVS trust configuration.
+func validateTrustBundle(data string) {
+    if len(data)<100||len(data)>=3072 { invalid("CA bundle size invalid") }
+    remaining:=[]byte(strings.TrimSpace(data))
+    count:=0
+    for len(remaining)>0 {
+        block,rest:=pem.Decode(remaining)
+        if block==nil||block.Type!="CERTIFICATE"||len(block.Headers)!=0 {
+            invalid("CA bundle must contain PEM certificates only")
+        }
+        cert,err:=x509.ParseCertificate(block.Bytes)
+        if err!=nil||!cert.IsCA||cert.KeyUsage&x509.KeyUsageCertSign==0||
+           cert.CheckSignatureFrom(cert)!=nil||
+           now().Before(cert.NotBefore)||!now().Before(cert.NotAfter) {
+            invalid("CA bundle requires currently valid, self-signed CA roots")
+        }
+        count++
+        if count>3 {invalid("Too many CA roots")}
+        remaining=[]byte(strings.TrimSpace(string(rest)))
+    }
+    if count==0 {invalid("CA bundle empty")}
 }
 func(s *Server)existing(q *request,d model.Device,in commandInput)(model.Command,bool){
 	if !validID(in.CommandID){invalid("A unique commandId is required")}

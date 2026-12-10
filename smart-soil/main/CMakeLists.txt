@@ -2,6 +2,7 @@ idf_component_register(
     SRCS "../src/main.c" "../src/soil_control.c" "../src/device_runtime.c"
          "../src/device_wifi.c" "../src/device_network.c" "../src/device_transport.c"
          "../src/device_http.c" "../src/device_protocol.c" "../src/device_local.c" "../src/device_mdns.c"
+         "../src/device_time.c" "../src/device_trust.c" "../src/device_trust_san.c"
          "../lib/adc/adc.c" "../lib/gpio/gpio.c" "../lib/pump/pump.c"
          "../lib/monocypher/monocypher.c" "../lib/monocypher/monocypher-ed25519.c"
     INCLUDE_DIRS "../include" "../lib/adc" "../lib/gpio" "../lib/pump" "../lib/monocypher"

@@ -3,6 +3,8 @@
 #include "device_secrets.h"
 #include "config.h"
 #include "device_wifi.h"
+#include "device_time.h"
+#include "device_trust.h"
 #include "esp_system.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,7 +12,7 @@
 #include <math.h>
 #include <time.h>
 
-#define FW_VERSION "2.0.0-esp8266-sdk34"
+#define FW_VERSION "2.1.0-ca-trust"
 static char boot_id[32];
 static uint32_t sequence, clock_tick;
 static uint64_t clock_epoch_ms;
@@ -119,7 +121,8 @@ void device_clock_reset(void){clock_valid=false;}
 bool device_clock_update(const char *utc)
 {
     uint64_t x;if(!parse_time(utc,&x))return false;
-    clock_epoch_ms=x;clock_tick=device_now_ms();clock_valid=true;return true;
+    clock_epoch_ms=x;clock_tick=device_now_ms();clock_valid=true;
+    device_time_authenticated(x/1000ULL);return true;
 }
 bool device_clock_fresh(void){return clock_valid&&(uint32_t)(device_now_ms()-clock_tick)<45000U;}
 static uint64_t epoch_now(void){return clock_epoch_ms+(uint32_t)(device_now_ms()-clock_tick);}
@@ -158,6 +161,7 @@ cJSON *device_state_json(const char *id,bool online)
     cJSON_AddBoolToObject(p,"pumpEnabled",s.running);
     cJSON_AddBoolToObject(p,"wateringRequested",s.requested);
     cJSON_AddBoolToObject(p,"autoMode",s.config.auto_mode);
+    cJSON_AddNumberToObject(p,"trustVersion",device_trust_version());
     cJSON_AddNumberToObject(p,"moistureThreshold",s.config.threshold);
     cJSON_AddNumberToObject(p,"pumpRunningSeconds",s.running?(uint32_t)(device_now_ms()-s.started_ms)/1000U:0);
     cJSON_AddBoolToObject(p,"sensorHealthy",s.healthy);
@@ -305,7 +309,15 @@ bool device_cloud_message(device_tls_t *t,const char *id,char *json,bool *reboot
         ok=result_message(t,"COMMAND_RESULT",id,cmd,"FAILED","COMMAND_TIMEOUT");goto done;
     }
     if(!result_message(t,"COMMAND_ACK",id,cmd,"ACKNOWLEDGED",NULL)){ok=false;goto done;}
-    bool changed=false;device_result_t result=device_execute(p,true,reboot,&changed);
+    bool changed=false;device_result_t result;
+    const char *action=device_json_string(p,"action");
+    if(action && !strcmp(action,"TRUST_UPDATE")){
+        cJSON *params=item(p,"params");uint32_t version=0;
+        const char *pem=device_json_string(params,"caPem");
+        result=device_json_uint(params,"version",1000000,&version) &&
+            pem && device_trust_update(version,pem,mbedtls_ssl_get_peer_cert(&t->ssl)) ?
+            DEVICE_OK : DEVICE_INVALID;
+    }else result=device_execute(p,true,reboot,&changed);
     ok=result_message(t,"COMMAND_RESULT",id,cmd,result==DEVICE_OK?"SUCCESS":"FAILED",
                       result==DEVICE_OK?NULL:device_result_code(result));
     if(ok&&changed)ok=device_send_message(t,"CONFIG_REPORT",id,device_config_json(id));

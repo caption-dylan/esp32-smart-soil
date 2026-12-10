@@ -14,6 +14,7 @@ typedef struct {
     mbedtls_ssl_context ssl;
     mbedtls_ssl_config config;
     mbedtls_x509_crt certificate;
+    mbedtls_x509_crt trust;
     mbedtls_pk_context key;
 } device_tls_t;
 

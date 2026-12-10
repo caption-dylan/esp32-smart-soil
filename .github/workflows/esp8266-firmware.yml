@@ -57,7 +57,7 @@ jobs:
           (cd server && go run ./cmd/enroll -id ci-soil -out "$tmp/enrollment.json" -device "$tmp/device.json")
           openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/cloud.key"
           openssl req -new -x509 -key "$tmp/cloud.key" -out "$tmp/cloud.crt" -days 1 -subj /CN=example.invalid
-          python smart-soil/scripts/create-device-header.py --device "$tmp/device.json" --host example.invalid --cloud-path /soil --cloud-cert "$tmp/cloud.crt" --local-key-algorithm ${{ matrix.key }}
+          python smart-soil/scripts/create-device-header.py --device "$tmp/device.json" --host example.invalid --cloud-path /soil --cloud-ca "$tmp/cloud.crt" --local-key-algorithm ${{ matrix.key }}
           rm -rf "$tmp"
       - name: Verify generated local certificate and pairing pin
         run: python smart-soil/scripts/test-local-cert.py

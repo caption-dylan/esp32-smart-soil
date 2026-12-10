@@ -3,6 +3,7 @@
 import argparse
 import base64
 import hashlib
+import ssl
 import json
 import os
 from pathlib import Path
@@ -34,7 +35,7 @@ p.add_argument("--device", required=True, help="Private JSON from server/cmd/enr
 p.add_argument("--host", required=True, help="Cloud DNS hostname or public IP")
 p.add_argument("--port", type=int, default=443)
 p.add_argument("--cloud-path", choices=["", "/soil"], default="", help="Cloud service path; use /soil for shared HTTPS port")
-p.add_argument("--cloud-cert", required=True, help="Trusted cloud leaf certificate PEM (obtain out of band)")
+p.add_argument("--cloud-ca", required=True, help="Trusted CA root PEM bundle; not the rotating leaf certificate")
 p.add_argument("--local-key-algorithm", choices=["rsa", "p256"], default="rsa", help="RSA for existing compatibility, P-256 recommended for new ESP8266 SDK v3.4 identities")
 p.add_argument("--out", default=str(FIRMWARE_ROOT / "include/device_secrets.h"))
 p.add_argument("--qr", default=str(FIRMWARE_ROOT / "device-qr.json"))
@@ -56,7 +57,15 @@ decode(d["privateSeed"], 32)
 decode(d["ownershipProof"], 32)
 if Path(args.out).exists() or Path(args.qr).exists():
     p.error("Refusing to overwrite existing device credentials")
-cloud = run("openssl", "x509", "-in", args.cloud_cert, "-outform", "DER")
+ca_text = Path(args.cloud_ca).read_text()
+if not (100 <= len(ca_text) < 3072):
+    p.error("CA bundle must be 100..3071 bytes")
+try:
+    ssl.create_default_context(cafile=args.cloud_ca)
+except ssl.SSLError as exc:
+    p.error(f"Invalid CA trust bundle: {exc}")
+if "-----BEGIN CERTIFICATE-----" not in ca_text or "-----END CERTIFICATE-----" not in ca_text:
+    p.error("Expected PEM CA certificates")
 with tempfile.TemporaryDirectory() as tmp:
     key, cert = str(Path(tmp) / "key.pem"), str(Path(tmp) / "cert.pem")
     if args.local_key_algorithm == "p256":
@@ -85,7 +94,7 @@ values = {
     "DEVICE_CLOUD_HOST": args.host,
     "DEVICE_CLOUD_PORT": str(args.port),
     "DEVICE_CLOUD_PATH": args.cloud_path,
-    "DEVICE_CLOUD_CERT_SHA256": hashlib.sha256(cloud).hexdigest(),
+    "DEVICE_CLOUD_CA_PEM": ca_text,
     "DEVICE_LOCAL_CERT": local_pem,
     "DEVICE_LOCAL_KEY": local_key,
 }
