@@ -96,3 +96,17 @@ func TestAutomationStateEdgeAndUnsafePump(t *testing.T){
     logs:=response["items"].([]any)
     if len(logs)!=1||logs[0].(map[string]any)["reason"]!="DEVICE_OFFLINE"{t.Fatal(response)}
 }
+
+func TestAutomationCommandResultUpdatesExecutionLog(t *testing.T) {
+    a,_,home:=newAutomationTest(t)
+    stamp:=now()
+    record:=automationLog{ID:"automation-log",HomeID:home,RuleID:"r1",RuleName:"测试",ExecutionID:"e1",
+        CommandID:"device-command-1",Action:"SET_PUMP",Status:"SENT",CreatedAt:stamp}
+    a.s.mu.Lock()
+    if e:=db.Put(a.s.store.DB,"automation_execution_logs",record.ID,home,record);e!=nil{t.Fatal(e)}
+    result:=model.Command{ID:"device-command-1",Status:"SUCCESS",CompletedAt:&stamp}
+    a.s.automationCommandUpdated(result)
+    updated,e:=db.Get[automationLog](a.s.store.DB,"automation_execution_logs",record.ID)
+    a.s.mu.Unlock()
+    if e!=nil||updated.Status!="SUCCESS"||updated.CompletedAt==nil{t.Fatalf("result not reconciled: %+v %v",updated,e)}
+}
