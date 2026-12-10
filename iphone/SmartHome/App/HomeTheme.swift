@@ -85,6 +85,24 @@ struct WateringStatusIcon: View {
     }
 }
 
+// Manual duration is a local per-device preference, not the hardware safety limit.
+enum ManualWaterDuration {
+    private static func key(for id: String) -> String { "manualWaterDuration.v1." + id }
+
+    static func saved(for id: String) -> Int {
+        let value = UserDefaults.standard.integer(forKey: key(for: id))
+        return value > 0 ? min(30, value) : 5
+    }
+
+    static func resolved(for id: String, maximum: Int) -> Int {
+        min(saved(for: id), max(1, min(30, maximum)))
+    }
+
+    static func save(_ seconds: Int, for id: String) {
+        UserDefaults.standard.set(max(1, min(30, seconds)), forKey: key(for: id))
+    }
+}
+
 struct WateringActionLabel: View {
     let title: String
     let running: Bool
@@ -399,10 +417,10 @@ struct StableWaterButtonStyle: ButtonStyle {
                 }
                 .clipShape(shape)
                 .shadow(color: running ? Color(hex: 0x22677C).opacity(0.19) : Color(hex: 0x35664E).opacity(0.09),
-                        radius: running ? 10 : 8, x: 0, y: 8)
+                        radius: running ? 7 : 5, x: 0, y: 3)
             }
             .overlay {
-                shape.strokeBorder(.white.opacity(running ? 0.5 : 0.65), lineWidth: 1)
+                shape.strokeBorder(.white.opacity(running ? 0.14 : 0.10), lineWidth: 0.5)
                     .allowsHitTesting(false)
             }
             .contentShape(shape)

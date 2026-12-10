@@ -12,6 +12,8 @@ struct DeviceStudioView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @ScaledMetric(relativeTo: .body) private var chartHeight = 175.0
     @State private var waterSeconds = 5
+    @State private var savedWaterSeconds = 5
+    @State private var durationSaved = false
     @State private var confirmingWater = false
     @State private var confirmedSeconds = 5
     @State private var editor: EditKind?
@@ -73,6 +75,12 @@ struct DeviceStudioView: View {
         .refreshable {
             await refreshDeviceStatus()
             historyRetry += 1
+        }
+        .task(id: deviceID) {
+            let saved = ManualWaterDuration.saved(for: deviceID)
+            waterSeconds = saved
+            savedWaterSeconds = saved
+            durationSaved = false
         }
         .task(id: "\(deviceID)-\(historyHours)-\(historyRetry)") { await loadHistory() }
         .confirmationDialog("开始浇水？", isPresented: $confirmingWater, titleVisibility: .visible) {
@@ -205,16 +213,36 @@ struct DeviceStudioView: View {
                 Text(card.pumpStatusText)
             }
             .font(.headline).foregroundStyle(card.canStop ? palette.accent : palette.primary)
-            Stepper("浇水时长：\(seconds) 秒", value: Binding(get: { seconds }, set: { waterSeconds = $0 }), in: 1...maximum)
+            let canEditDuration = card.appliedConfig != nil && !model.isBusy(deviceID) && !model.refreshing && card.reading?.state.pumpEnabled != true
+            HStack(spacing: 12) {
+                Stepper("浇水时长：\(seconds) 秒", value: Binding(get: { seconds }, set: {
+                    waterSeconds = $0
+                    durationSaved = false
+                }), in: 1...maximum)
                 .frame(minHeight: 44)
-                .disabled(card.appliedConfig == nil || model.isBusy(deviceID) || card.reading?.state.pumpEnabled == true)
+                .disabled(!canEditDuration)
+                Button {
+                    ManualWaterDuration.save(seconds, for: deviceID)
+                    savedWaterSeconds = seconds
+                    waterSeconds = seconds
+                    durationSaved = true
+                } label: {
+                    Text(durationSaved ? "已保存" : "保存")
+                        .font(.subheadline.weight(.medium))
+                        .frame(minWidth: 54, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                .tint(palette.accent)
+                .disabled(!canEditDuration || seconds == savedWaterSeconds)
+                .accessibilityIdentifier("detail.saveWaterDuration." + deviceID)
+            }
             let stopping = card.canStop
             let reason = stopping ? nil : model.wateringStartBlockedReason(deviceID)
             Button {
                 if stopping {
                     Task { await model.water(deviceID: deviceID, enabled: false) }
                 } else {
-                    confirmedSeconds = seconds; confirmingWater = true
+                    confirmedSeconds = ManualWaterDuration.resolved(for: deviceID, maximum: maximum); confirmingWater = true
                 }
             } label: {
                 WateringActionLabel(title: "开始浇水", running: stopping, busy: model.isBusy(deviceID),

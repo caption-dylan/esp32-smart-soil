@@ -230,7 +230,7 @@ struct HomeStudioRoot: View {
                      }, onWater: { id in
                          if model.card(id)?.canStop == true { Task { await model.water(deviceID: id, enabled: false) } }
                          else if model.startAllowed(id), let card = model.card(id), let config = card.appliedConfig {
-                             pendingWater = WaterConfirmation(id: id, name: card.device.name, seconds: min(5, config.maxPumpDurationSeconds))
+                             pendingWater = WaterConfirmation(id: id, name: card.device.name, seconds: ManualWaterDuration.resolved(for: id, maximum: config.maxPumpDurationSeconds))
                          }
                      }, onAdd: { showingAdd = true },
                      onCreate: { newHomeName = ""; showingCreateHome = true },
