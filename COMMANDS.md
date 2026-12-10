@@ -297,6 +297,26 @@ bash server/scripts/deploy.sh --no-restart root@SERVER_IP
 bash server/scripts/deploy.sh --help
 ```
 
+### 4.3.1 macOS 打包提示与首次启动
+
+- Linux 解压出现 `LIBARCHIVE.xattr.com.apple.provenance` 表示归档包含 macOS 扩展属性；部署脚本已统一使用 `ustar` 格式，不再带入这些扩展属性，不必关闭 Linux 上的安全检查。
+- 安装脚本不再对所有升级无条件提示配置。若部署时提示服务原先未运行，**只安装了程序，没有自动启动**；请先检查配置及设备注册文件，不要把该提示理解为运行成功。
+- 已运行的服务部署时会重启并进行后端健康检查；如明确加上 `--no-restart`，需要随后手动重启并验证。
+
+```bash
+# 下列命令在 Linux 服务器上执行
+sudo systemctl status smart-home --no-pager
+sudo grep -E '^(SMART_HOME_ADDR|SMART_HOME_ENROLLMENT|SMART_HOME_PUBLIC_URL)=' /etc/smart-home/server.env
+sudo ls -l /etc/smart-home/enrollment.json
+sudo journalctl -u smart-home -n 50 --no-pager
+
+# 确认 server.env、设备注册文件已配置完成后才启动
+sudo systemctl enable --now smart-home
+curl -fsS http://127.0.0.1:8767/healthz  # 有共享 Caddy 的默认端口
+```
+
+注意实际健康检查端口以 `SMART_HOME_ADDR` 为准。已绑定设备请保留原注册文件，**不要重新生成或覆盖**；若不存在，请先从安全备份恢复。首次安装时创建空数组 `[]` 只适用于还没有登记任何设备的环境。
+
 只有首次配置或需要调整 Caddy 时才执行下面命令（将 SERVER_IP 替换为真实公网 IPv4）：
 
 ```bash
