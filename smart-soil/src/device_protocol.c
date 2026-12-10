@@ -164,7 +164,10 @@ cJSON *device_state_json(const char *id,bool online)
     cJSON_AddBoolToObject(p,"wateringTimeAllowed",s.schedule_valid && s.clock_valid && soil_schedule_allowed(&s.schedule,s.local_minute));
     cJSON_AddNumberToObject(p,"trustVersion",device_trust_version());
     cJSON_AddNumberToObject(p,"moistureThreshold",s.config.threshold);
-    cJSON_AddNumberToObject(p,"pumpRunningSeconds",s.running?(uint32_t)(device_now_ms()-s.started_ms)/1000U:0);
+    uint32_t pump_elapsed_ms=s.running?(uint32_t)(device_now_ms()-s.started_ms):0U;
+    uint32_t pump_remaining_ms=s.running && s.duration_ms>pump_elapsed_ms?s.duration_ms-pump_elapsed_ms:0U;
+    cJSON_AddNumberToObject(p,"pumpRunningSeconds",pump_elapsed_ms/1000U);
+    cJSON_AddNumberToObject(p,"pumpRemainingSeconds",pump_remaining_ms/1000U+(pump_remaining_ms%1000U!=0U));
     cJSON_AddBoolToObject(p,"sensorHealthy",s.healthy);
     uint32_t cooldown=soil_control_cooldown_remaining(&s,device_now_ms());
     cJSON_AddBoolToObject(p,"safetyLocked",!PUMP_ENABLED||!s.healthy||cooldown>0);

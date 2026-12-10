@@ -92,13 +92,12 @@ struct WateringActionLabel: View {
     let reason: String?
     let cooldownDeadline: Date?
     let feedback: HomeActionFeedback?
-
-    private var symbol: String {
-        running ? "stop.circle" : reason != nil ? "lock.shield" : "drop"
-    }
+    var reading: DeviceReading? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     private var normalTitle: String {
-        if running { return "浇水中 · 停止" }
+        if running { return "浇水中" }
         if let reason {
             if reason.hasPrefix("安全冷却中") { return "安全冷却 · 等待确认" }
             switch reason {
@@ -111,72 +110,183 @@ struct WateringActionLabel: View {
             }
         }
         switch feedback {
-        // A nil blocking reason means the device can accept a new start;
-        // historical receipt feedback must not replace the active button title.
         case .accepted, .confirmed, .uncertain: return title
         case .rejected: return title + " · 上次未执行"
         default: return busy ? "正在处理" : title
         }
     }
+
+    private var subtitle: String {
+        if running { return "水泵正在运行" }
+        if busy { return "等待设备确认" }
+        if reason != nil { return "等待设备状态确认" }
+        return "点击启动水泵"
+    }
+
+    private func clock(at date: Date) -> String {
+        if running, let reading {
+            let elapsed = max(0, date.timeIntervalSince(reading.observedAt))
+            if let remaining = reading.state.properties["pumpRemainingSeconds"]?.double,
+               remaining.isFinite, (0...30).contains(remaining) {
+                return String(format: "%02ds", Int(max(0, remaining - elapsed).rounded(.up)))
+            }
+            if let seconds = reading.state.properties["pumpRunningSeconds"]?.double,
+               seconds.isFinite, (0...86400).contains(seconds) {
+                return String(format: "+%02ds", Int(min(86400, seconds + elapsed)))
+            }
+            return "—"
+        }
+        if let cooldownDeadline, reason?.hasPrefix("安全冷却中") == true {
+            let remaining = Int(max(0, min(86400, cooldownDeadline.timeIntervalSince(date).rounded(.up))))
+            return remaining > 0 ? "\(remaining)s" : "—"
+        }
+        return "›"
+    }
+
     var body: some View {
-        HStack(spacing: 6) {
-            DeferredRequestSpinner(busy: busy, placeholderSymbol: symbol)
-                .frame(width: 24, height: 24)
-            // Only the text has a one-second timeline; no polling or layout mutations.
-            if !running, let cooldownDeadline, reason?.hasPrefix("安全冷却中") == true {
+        HStack(spacing: 12) {
+            if running {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0,
+                                        paused: reduceMotion || scenePhase != .active)) { timeline in
+                    WateringImpeller(angle: reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
+                        .truncatingRemainder(dividingBy: 1.05) / 1.05 * 360)
+                }
+                .frame(width: 38, height: 38)
+            } else {
+                DeferredRequestSpinner(busy: busy, placeholderSymbol: reason == nil ? "drop" : "lock.shield")
+                    .font(.system(size: 30, weight: .regular))
+                    .frame(width: 38, height: 38)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(normalTitle).font(.system(size: 16, weight: .semibold))
+                Text(subtitle).font(.system(size: 11)).opacity(0.85)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            if running || cooldownDeadline != nil && reason?.hasPrefix("安全冷却中") == true {
                 TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                    let remaining = Int(max(0, min(86400, cooldownDeadline.timeIntervalSince(timeline.date).rounded(.up))))
-                    Text(remaining > 0 ? "安全冷却 · \(remaining) 秒" : "安全冷却 · 等待确认")
-                        .monospacedDigit()
+                    Text(clock(at: timeline.date))
+                        .font(.system(size: 23)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.5)
                 }
             } else {
-                Text(normalTitle)
+                Text("›").font(.system(size: 23))
             }
         }
-        .font(.body.weight(.medium))
-        .lineLimit(1)
-        .minimumScaleFactor(0.65)
-        .frame(maxWidth: .infinity, minHeight: 44)
+        .padding(.horizontal, 15)
+        .frame(maxWidth: .infinity)
+        .frame(height: 94)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .transaction { $0.animation = nil; $0.disablesAnimations = true }
     }
 }
 
-// Draw the entire rain field in a single Canvas. Its intrinsic size is
-// supplied by the button background and it cannot intercept touches.
+// V3.0 four-blade impeller, using the same normalized SVG geometry.
+private struct WateringImpeller: View {
+    let angle: Double
+    var body: some View {
+        Canvas { context, size in
+            let scale = min(size.width, size.height) / 48
+            var ctx = context
+            ctx.scaleBy(x: scale, y: scale)
+            let center = CGPoint(x: 24, y: 24)
+            ctx.stroke(Path(ellipseIn: CGRect(x: 3, y: 3, width: 42, height: 42)),
+                       with: .color(.white.opacity(0.5)), lineWidth: 1.4)
+            ctx.stroke(Path(ellipseIn: CGRect(x: 6, y: 6, width: 36, height: 36)),
+                       with: .color(.white.opacity(0.2)), lineWidth: 1)
+            var blade = Path()
+            blade.move(to: CGPoint(x: 24, y: 20))
+            blade.addCurve(to: CGPoint(x: 26, y: 6), control1: CGPoint(x: 19, y: 15), control2: CGPoint(x: 21, y: 7))
+            blade.addCurve(to: CGPoint(x: 29, y: 19), control1: CGPoint(x: 32, y: 5), control2: CGPoint(x: 34, y: 13))
+            blade.addLine(to: CGPoint(x: 26, y: 23))
+            blade.closeSubpath()
+            for index in 0..<4 {
+                var rotor = ctx
+                rotor.translateBy(x: center.x, y: center.y)
+                rotor.rotate(by: .degrees(angle + Double(index) * 90))
+                rotor.translateBy(x: -center.x, y: -center.y)
+                rotor.fill(blade, with: .color(.white))
+            }
+            ctx.fill(Path(ellipseIn: CGRect(x: 19.5, y: 19.5, width: 9, height: 9)), with: .color(.white))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// V3.0: full-button rain, independently moving liquid layers and surface ripples.
 private struct WateringRainField: View {
-    let color: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    private struct Drop {
+        let x: Double
+        let length: Double
+        let duration: Double
+        let phase: Double
+    }
+    private static let rain: [Drop] = (0..<34).map { i in
+        Drop(x: (Double(i) * 37.1).truncatingRemainder(dividingBy: 105) / 100,
+             length: Double(8 + i * 7 % 17), duration: 0.55 + Double(i % 7) * 0.12,
+             phase: (Double(i) * 0.173).truncatingRemainder(dividingBy: 1.5))
+    }
+
+    private func wave(_ x: CGFloat, _ size: CGSize, _ t: Double, _ k: Int) -> CGFloat {
+        let normalized = Double(x / size.width)
+        let a = sin(normalized * 7.5 + t * (k == 1 ? 2.1 : -1.65) + Double(k)) * (k == 1 ? 7 : 9)
+        let b = sin(normalized * 15 - t * 1.8 + Double(k) * 2) * 3.5
+        let c = sin(t * 1.4 + Double(k)) * 3
+        return size.height - (k == 1 ? 19 : 27) + CGFloat(a + b + c)
+    }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0,
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0,
                                 paused: reduceMotion || scenePhase != .active)) { timeline in
             Canvas { context, size in
                 guard size.width > 0, size.height > 0 else { return }
-                let period = max(1, size.height + 24)
-                let time = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
-                let columns = max(1, min(64, Int(size.width / 13) + 1))
-                var near = Path()
-                var far = Path()
-                for index in 0..<columns {
-                    let x = (CGFloat(index) + 0.5) * size.width / CGFloat(columns)
-                    let fast = index.isMultiple(of: 2)
-                    let speed = fast ? 80.0 : 52.0
-                    let seed = CGFloat((index * 37) % 97) / 97 * period
-                    let y = (CGFloat(time * speed) + seed).truncatingRemainder(dividingBy: period) - 12
-                    let length: CGFloat = fast ? 11 : 6
-                    if fast {
-                        near.move(to: CGPoint(x: x, y: y))
-                        near.addLine(to: CGPoint(x: x - 2, y: y + length))
-                    } else {
-                        far.move(to: CGPoint(x: x, y: y))
-                        far.addLine(to: CGPoint(x: x - 1, y: y + length))
-                    }
+                let t = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
+                for d in Self.rain {
+                    let p = (t + d.phase).truncatingRemainder(dividingBy: d.duration) / d.duration
+                    let x = CGFloat(d.x) * size.width - CGFloat(22 * p)
+                    let y = CGFloat(-d.length + p * (Double(size.height) + d.length))
+                    let start = CGPoint(x: x, y: y)
+                    let end = CGPoint(x: x - 4, y: y + CGFloat(d.length))
+                    let opacity = min(1, min(p * 7, (1 - p) * 7)) * 0.72
+                    var line = Path()
+                    line.move(to: start)
+                    line.addLine(to: end)
+                    context.stroke(line, with: .linearGradient(
+                        Gradient(colors: [.clear, Color(hex: 0xDBFFFF).opacity(opacity)]),
+                        startPoint: start, endPoint: end), lineWidth: 1.3)
                 }
-                context.stroke(far, with: .color(color.opacity(0.12)), style: StrokeStyle(lineWidth: 1, lineCap: .round))
-                context.stroke(near, with: .color(color.opacity(0.25)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                for k in 0..<2 {
+                    var surface = Path()
+                    surface.move(to: CGPoint(x: 0, y: wave(0, size, t, k)))
+                    for x in stride(from: CGFloat(3), to: size.width, by: 3) {
+                        surface.addLine(to: CGPoint(x: x, y: wave(x, size, t, k)))
+                    }
+                    surface.addLine(to: CGPoint(x: size.width, y: wave(size.width, size, t, k)))
+                    var body = surface
+                    body.addLine(to: CGPoint(x: size.width, y: size.height))
+                    body.addLine(to: CGPoint(x: 0, y: size.height))
+                    body.closeSubpath()
+                    let colors = k == 1
+                        ? [Color(hex: 0xB5F9FF).opacity(96.0 / 255), Color(hex: 0x45A8C0).opacity(120.0 / 255)]
+                        : [Color(hex: 0x8EE3F0).opacity(82.0 / 255), Color(hex: 0x4CBACF).opacity(69.0 / 255)]
+                    context.fill(body, with: .linearGradient(Gradient(colors: colors),
+                        startPoint: CGPoint(x: 0, y: size.height - 42), endPoint: CGPoint(x: 0, y: size.height)))
+                    context.stroke(surface, with: .color(k == 1
+                        ? Color(hex: 0xD9FFFF).opacity(176.0 / 255)
+                        : Color(hex: 0xB5F9FF).opacity(117.0 / 255)), lineWidth: 1.1)
+                }
+                for j in 0..<3 {
+                    let p = (t * 0.8 + Double(j) * 0.37).truncatingRemainder(dividingBy: 1)
+                    let x = size.width * CGFloat(0.21 + Double(j) * 0.29)
+                    let y = wave(x, size, t, 1) + 3
+                    let rx = CGFloat(2 + p * 19), ry = CGFloat(1 + p * 4)
+                    context.stroke(Path(ellipseIn: CGRect(x: x - rx, y: y - ry, width: 2 * rx, height: 2 * ry)),
+                                   with: .color(Color(hex: 0xE2FFFF).opacity((1 - p) * 0.45)), lineWidth: 1)
+                }
             }
         }
         .allowsHitTesting(false)
@@ -247,23 +357,39 @@ struct StableWaterButtonStyle: ButtonStyle {
     let waiting: Bool
     let running: Bool
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorScheme) private var scheme
+
     func makeBody(configuration: Configuration) -> some View {
         let active = enabled || waiting
-        let foreground = filled && active ? Color(uiColor: .systemBackground) : active ? tint : .secondary
-        configuration.label
+        let shape = RoundedRectangle(cornerRadius: 22)
+        let idleColors = scheme == .dark
+            ? [Color(hex: 0x294B3D), Color(hex: 0x203B31)]
+            : [Color(hex: 0xE4EFE8), Color(hex: 0xC6DFD1)]
+        let colors = running
+            ? [Color(hex: 0x298994), Color(hex: 0x176778), Color(hex: 0x22576B)]
+            : active ? idleColors : [Color.secondary.opacity(0.13), Color.secondary.opacity(0.07)]
+        let foreground: Color = running ? .white : active
+            ? (scheme == .dark ? Color(hex: 0xC6DFD1) : Color(hex: 0x376751)) : .secondary
+        return configuration.label
             .foregroundStyle(foreground)
-            .padding(.horizontal, 12)
             .background {
                 ZStack {
-                    filled && active ? tint : tint.opacity(active ? 0.10 : 0.04)
-                    if running { WateringRainField(color: foreground) }
-                }.clipShape(RoundedRectangle(cornerRadius: 10))
+                    LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    if running {
+                        RadialGradient(colors: [Color(hex: 0x93E3E4).opacity(79.0 / 255), .clear],
+                                       center: UnitPoint(x: 0.18, y: 0), startRadius: 0, endRadius: 180)
+                        WateringRainField()
+                    }
+                }
+                .clipShape(shape)
+                .shadow(color: running ? Color(hex: 0x22677C).opacity(0.19) : Color(hex: 0x35664E).opacity(0.09),
+                        radius: running ? 10 : 8, x: 0, y: 8)
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(tint.opacity(active ? 0.35 : 0.12), lineWidth: 1)
+                shape.strokeBorder(.white.opacity(running ? 0.5 : 0.65), lineWidth: 1)
                     .allowsHitTesting(false)
             }
+            .contentShape(shape)
             .transaction { $0.animation = nil; $0.disablesAnimations = true }
     }
 }

@@ -219,7 +219,7 @@ struct DeviceStudioView: View {
             } label: {
                 WateringActionLabel(title: "开始浇水", running: stopping, busy: model.isBusy(deviceID),
                                     reason: reason, cooldownDeadline: card.wateringCooldownDeadline,
-                                    feedback: model.feedback[deviceID])
+                                    feedback: model.feedback[deviceID], reading: card.reading)
             }
             .buttonStyle(StableWaterButtonStyle(tint: stopping ? palette.danger : palette.accent, filled: true,
                                                 waiting: model.isBusy(deviceID) || (model.refreshing && (stopping || card.canWater)), running: stopping))

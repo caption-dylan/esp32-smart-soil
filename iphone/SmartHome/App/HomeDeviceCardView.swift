@@ -114,7 +114,7 @@ struct HomeDeviceCardView: View {
                 Button(action: water) {
                     WateringActionLabel(title: "浇水", running: stopping, busy: busy,
                                         reason: reason, cooldownDeadline: card.wateringCooldownDeadline,
-                                        feedback: feedback)
+                                        feedback: feedback, reading: card.reading)
                 }
                 .buttonStyle(StableWaterButtonStyle(tint: stopping ? palette.danger : palette.accent, filled: false,
                                                     waiting: busy || (refreshing && (stopping || card.canWater)), running: stopping))
