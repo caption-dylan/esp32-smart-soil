@@ -2,6 +2,17 @@ import XCTest
 @testable import SmartHomeCore
 
 final class SetupStudioTests: XCTestCase {
+    func testDeviceNameEditingDraft() {
+        XCTAssertEqual(SetupInput.deviceNameDraft("Smart Soil", homeName: "我的家", roomName: "阳台"),
+                       "我的家.阳台.Smart Soil")
+        XCTAssertEqual(SetupInput.deviceNameDraft("阳台.Smart Soil", homeName: "我的家", roomName: "阳台"),
+                       "我的家.阳台.Smart Soil")
+        XCTAssertEqual(SetupInput.deviceNameDraft("我的家.阳台.兰花.养护", homeName: "我的家", roomName: "阳台"),
+                       "我的家.阳台.兰花.养护")
+        XCTAssertEqual(SetupInput.deviceNameDraft("兰花养护", homeName: "我的家", roomName: nil),
+                       "我的家.未分配房间.兰花养护")
+    }
+
     func testDeviceLocationNaming() {
         XCTAssertEqual(SetupInput.defaultDeviceName(homeName: "我的家", roomName: nil, deviceName: "Smart Soil"),
                        "我的家.未分配房间.Smart Soil")

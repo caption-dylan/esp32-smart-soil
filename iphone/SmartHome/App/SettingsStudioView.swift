@@ -708,7 +708,9 @@ struct DeviceLocationEditor: View {
 
     init(model: HomeStudioModel, device: Device) {
         self.model = model; self.device = device
-        _name = State(initialValue: device.name)
+        let homeName = model.homes.first { $0.id == device.homeId }?.name ?? "未分配家庭"
+        let roomName = model.rooms.first { $0.id == device.roomId && $0.homeId == device.homeId }?.name
+        _name = State(initialValue: SetupInput.deviceNameDraft(device.name, homeName: homeName, roomName: roomName))
         _homeID = State(initialValue: device.homeId)
         _roomID = State(initialValue: device.roomId)
     }

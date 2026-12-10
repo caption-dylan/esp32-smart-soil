@@ -123,6 +123,16 @@ public enum SetupInput {
         deviceLocationPrefix(homeName: homeName, roomName: roomName) + deviceName
     }
 
+    // Normalize a local editing draft, never persist or modify the device here.
+    public static func deviceNameDraft(_ name: String, homeName: String, roomName: String?) -> String {
+        let prefix = deviceLocationPrefix(homeName: homeName, roomName: roomName)
+        if name.hasPrefix(prefix) { return name }
+        let roomPrefix = (roomName ?? "未分配房间") + "."
+        // Older display conventions may have included only the room name.
+        let base = name.hasPrefix(roomPrefix) ? String(name.dropFirst(roomPrefix.count)) : name
+        return defaultDeviceName(homeName: homeName, roomName: roomName, deviceName: base)
+    }
+
     // Replace only the known old location prefix, preserving the device-name suffix.
     public static func relocatedDeviceName(_ name: String, oldHome: String, oldRoom: String?,
                                            newHome: String, newRoom: String?) -> String {
