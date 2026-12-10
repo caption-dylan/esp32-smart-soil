@@ -195,8 +195,8 @@ struct AutomationOverview: View {
                         HStack(alignment: .top, spacing: 12) {
                             Image(systemName: log.status == "SUCCESS" ? "checkmark.circle.fill" :
                                   log.status == "FAILED" || log.status == "TIMEOUT" ? "xmark.circle.fill" : "clock")
-                                .foregroundStyle(log.status == "SUCCESS" ? .green :
-                                                 log.status == "FAILED" || log.status == "TIMEOUT" ? .red : .secondary)
+                                .foregroundStyle(log.status == "SUCCESS" ? Color.green :
+                                                 (log.status == "FAILED" || log.status == "TIMEOUT" ? Color.red : Color.secondary))
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(log.ruleName).font(.headline)
                                 Text(logAction(log)).font(.subheadline)
