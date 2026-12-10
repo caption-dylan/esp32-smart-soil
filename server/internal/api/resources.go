@@ -186,6 +186,8 @@ func(s *Server)deviceRoutes(){
 				if p.Status!="COMPLETED"{conflict("Complete device provisioning before moving it")}
 				p.HomeID=d.HomeID;p.RoomID=d.RoomID;save(q.q,"provisioning_sessions",p.ID,p.HomeID,p)
 			}
+			// Rules in the original home cannot continue controlling a moved device.
+			s.automationDisableRemovedDevice(q,model.Device{ID:d.ID,HomeID:oldHome})
 		}
 		d.UpdatedAt=now();save(q.q,"devices",d.ID,d.HomeID,d);return ok(d)
 	})
