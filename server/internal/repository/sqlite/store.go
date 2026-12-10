@@ -12,7 +12,7 @@ import (
 )
 
 // Each domain table stores a versioned JSON record and indexed ownership metadata.
-var tables = strings.Fields("installations auth_sessions homes home_members rooms devices device_credentials device_states device_configs device_commands device_history provisioning_sessions")
+var tables = strings.Fields("installations auth_sessions homes home_members rooms devices device_credentials device_states device_configs device_commands device_history provisioning_sessions automation_rules automation_execution_logs")
 type Store struct { DB *sql.DB }
 type Query interface {
 	Exec(string,...any)(sql.Result,error)
