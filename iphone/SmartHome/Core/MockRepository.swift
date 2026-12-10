@@ -177,8 +177,8 @@ public actor MockRepository: HomeRepository, ManagementRepository {
                       let x = values["eveningStartMinute"]?.double,
                       let y = values["eveningEndMinute"]?.double,
                       [offset,a,b,x,y].allSatisfy({ $0.isFinite && $0.rounded() == $0 }),
-                      [-720.0,840.0].contains(offset),
-                      [a,b,x,y].allSatisfy({ (0..<1440).contains(Int($0)) }) else { throw SmartHomeError.invalidInput }
+                      (-720.0...840.0).contains(offset),
+                      [a,b,x,y].allSatisfy({ $0 >= 0 && $0 < 1440 }) else { throw SmartHomeError.invalidInput }
                 let schedule = WateringSchedule(
                     enabled: enabled, utcOffsetMinutes: Int(offset),
                     morningStartMinute: Int(a), morningEndMinute: Int(b),
