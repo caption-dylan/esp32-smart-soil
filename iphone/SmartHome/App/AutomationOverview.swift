@@ -165,6 +165,7 @@ struct AutomationOverview: View {
                                                       palette: palette)
                             }
                             .buttonStyle(.plain)
+                            .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
                             .modifier(StudioRowTheme())
                         }
                     }
@@ -229,33 +230,54 @@ struct AutomationOverview: View {
         }
         .sheet(isPresented: $showingLogs) {
             NavigationStack {
-                List {
-                    Section {
-                        Picker("执行状态", selection: $logFilter) {
-                            Text("全部").tag(LogFilter.all)
-                            Text("成功").tag(LogFilter.success)
-                            Text("异常 / 跳过").tag(LogFilter.issues)
-                        }
-                        .pickerStyle(.segmented)
-                        .listRowBackground(Color.clear)
+                VStack(spacing: 0) {
+                    Picker("执行状态", selection: $logFilter) {
+                        Text("全部").tag(LogFilter.all)
+                        Text("成功").tag(LogFilter.success)
+                        Text("异常 / 跳过").tag(LogFilter.issues)
                     }
-                    if filteredLogs.isEmpty {
-                        Section {
-                            ContentUnavailableView("暂无对应记录", systemImage: "clock")
-                                .modifier(StudioRowTheme())
-                        }
-                    }
-                    ForEach(logDays, id: \.self) { day in
-                        Section(day.formatted(.dateTime.year().month().day())) {
-                            ForEach(filteredLogs.filter { Calendar.current.isDate($0.createdAt, inSameDayAs: day) }) { log in
-                                AutomationExecutionRow(log: log, deviceName: deviceName(log.deviceId),
-                                                      palette: palette)
-                                    .modifier(StudioRowTheme())
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(palette.background)
+
+                    List {
+                        if filteredLogs.isEmpty {
+                            Label("暂无对应记录", systemImage: "clock")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.secondary)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.vertical, 8)
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                        } else {
+                            ForEach(logGroups, id: \.day) { group in
+                                Section {
+                                    ForEach(group.records) { log in
+                                        AutomationExecutionRow(log: log, deviceName: deviceName(log.deviceId),
+                                                              palette: palette)
+                                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                                            .modifier(StudioRowTheme())
+                                    }
+                                } header: {
+                                    Text(group.day.formatted(.dateTime.year().month().day()))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.secondary)
+                                        .textCase(nil)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.vertical, 3)
+                                }
                             }
                         }
                     }
+                    .listStyle(.plain)
+                    .environment(\.defaultMinListRowHeight, 44)
+                    .environment(\.defaultMinListHeaderHeight, 24)
+                    .modifier(StudioListTheme())
+                    .refreshable { await load() }
                 }
-                .modifier(StudioListTheme())
+                .background(palette.background)
+                .tint(palette.accent)
                 .navigationTitle("执行记录")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -263,7 +285,6 @@ struct AutomationOverview: View {
                         Button("关闭") { showingLogs = false }
                     }
                 }
-                .refreshable { await load() }
             }
         }
         .confirmationDialog("运行手动场景？", isPresented: Binding(
@@ -302,8 +323,16 @@ struct AutomationOverview: View {
         case .issues: return logs.filter { ["FAILED", "TIMEOUT", "SKIPPED"].contains($0.status) }
         }
     }
-    private var logDays: [Date] {
-        Set(filteredLogs.map { Calendar.current.startOfDay(for: $0.createdAt) }).sorted(by: >)
+    private struct LogGroup {
+        let day: Date
+        let records: [AutomationExecutionLog]
+    }
+    private var logGroups: [LogGroup] {
+        let calendar = Calendar.current
+        let grouped = Dictionary(grouping: filteredLogs) { calendar.startOfDay(for: $0.createdAt) }
+        return grouped.keys.sorted(by: >).map { day in
+            LogGroup(day: day, records: grouped[day] ?? [])
+        }
     }
     private func deviceName(_ id: String?) -> String? {
         guard let id else { return nil }

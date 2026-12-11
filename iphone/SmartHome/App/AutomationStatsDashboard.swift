@@ -190,14 +190,14 @@ struct AutomationExecutionRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 9) {
             Image(systemName: iconName)
                 .font(.subheadline.bold())
                 .foregroundStyle(statusColor)
-                .frame(width: 38, height: 38)
-                .background(statusColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                .frame(width: 30, height: 30)
+                .background(statusColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(log.ruleName)
                     .font(.subheadline.weight(.semibold)).foregroundStyle(palette.primary)
                     .lineLimit(2)
@@ -214,12 +214,11 @@ struct AutomationExecutionRow: View {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(statusColor)
-                .padding(.horizontal, 9).padding(.vertical, 6)
+                .padding(.horizontal, 7).padding(.vertical, 3)
                 .background(statusColor.opacity(0.10), in: Capsule())
                 .fixedSize(horizontal: true, vertical: false)
         }
-        .frame(minHeight: 66, alignment: .center)
-        .padding(.vertical, 5)
+        .frame(minHeight: 44, alignment: .center)
         .accessibilityElement(children: .combine)
     }
     private var subtitle: String {
