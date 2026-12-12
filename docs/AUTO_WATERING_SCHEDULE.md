@@ -52,12 +52,93 @@
 
 固件回复 `CONFIG_REPORT` 的 `wateringSchedule`，`STATE_REPORT.properties.wateringTimeAllowed` 表示当前时段是否开放（也需要已同步时间）。旧服务端尚未升级时，先升级服务端再使用新版 iPhone，避免不认识新字段。
 
-## 部署顺序
+## 部署命令（Mac → Linux Server → ESP8266 → iPhone）
 
-1. 先备份服务器 SQLite 和 ESP8266 Flash，断开水泵供电。
-2. 升级 Go 服务端并确认 API 可以读取、修改时段字段；已有记录无需清库。
-3. 编译并烧录固件，**不得擦除 Flash**，确认旧设备 ID、绑定、校准、联网恢复，核对早晚和正午的本地行为。
-4. 更新 iPhone，在“编辑养护设置”修改时段，保存并核对版本状态。
-5. 断开水泵供电，分别测试正午、边界、跨午夜、断网、重新上电、无法校时行为，确认安全后再连接水泵。
+从 Mac 的 esp32-smart-soil 根目录运行；SSH 登录名、后端监听端口、串口需按实际环境核对。不要重新生成已有设备私钥或配对二维码。
 
-**旧固件即使收到新增配置字段，也无法在本地执行时间限制；必须完成固件升级。**
+### 1. Mac 更新主分支
+
+~~~bash
+git switch main
+git pull --ff-only origin main
+git status -sb
+~~~
+
+### 2. Linux 备份 SQLite，检查服务监听
+
+Mac：
+
+~~~bash
+ssh root@106.13.14.199
+~~~
+
+登录后在 Linux 执行：
+
+~~~bash
+sudo systemctl status smart-home --no-pager
+sudo grep -E '^(SMART_HOME_ADDR|SMART_HOME_DB|SMART_HOME_PUBLIC_URL)=' /etc/smart-home/server.env
+
+# 按实际 SMART_HOME_DB 路径调整数据库文件；SQLite 在线备份
+sudo install -d -m 700 /root/smart-home-backups
+sudo sqlite3 /var/lib/smart-home/smart-home.sqlite3 \
+  ".backup '/root/smart-home-backups/smart-home-$(date +%Y%m%d-%H%M%S).sqlite3'"
+
+exit
+~~~
+
+若没有 sqlite3 CLI，请先安装；不要直接复制正在写入的 WAL 文件。保留现有 enrollment.json、server.env 和数据库。
+
+### 3. Mac 测试、部署 Go Server
+
+~~~bash
+(cd server && go test ./...)
+
+# SMART_HOME_ADDR=127.0.0.1:8766 时：
+bash server/scripts/deploy.sh \
+  --health-url http://127.0.0.1:8766/healthz \
+  root@106.13.14.199
+
+# 若实际后端为 8767，改用：
+# bash server/scripts/deploy.sh \
+#   --health-url http://127.0.0.1:8767/healthz \
+#   root@106.13.14.199
+
+curl -fsS https://106.13.14.199/soil/healthz
+ssh root@106.13.14.199 'sudo systemctl status smart-home --no-pager'
+ssh root@106.13.14.199 'sudo journalctl -u smart-home -n 50 --no-pager'
+~~~
+
+日常部署不要附加 --caddy-ip，避免重新调整原有共享 443 的 Caddy 路由。
+
+### 4. Mac 备份 ESP8266 Flash，断开水泵供电后烧录
+
+~~~bash
+ls /dev/cu.usbserial*
+bash smart-soil/scripts/sdk-build.sh debug backup /dev/cu.usbserial-110
+bash smart-soil/scripts/test-firmware-host.sh
+bash smart-soil/scripts/sdk-build.sh debug
+bash smart-soil/scripts/sdk-build.sh debug flash /dev/cu.usbserial-110
+bash smart-soil/scripts/sdk-build.sh debug monitor /dev/cu.usbserial-110
+~~~
+
+预期固件版本 2.2.0-watering-hours；串口应出现 Cloud TLS CA and identity OK、Cloud WSS connected。禁止 erase / 擦除 Flash；备份包含私钥，不得提交仓库。若缺少原私有头文件，请从原设备的私有配置备份恢复，不得重新生成绑定身份。
+
+### 5. Mac 安装 iPhone
+
+~~~bash
+(cd iphone && swift test)
+bash iphone/install.sh --list
+bash iphone/install.sh -P
+~~~
+
+手机操作：家庭 → 设备详情 → 自动养护 → 编辑养护设置，修改早晚时间、按需点击「使用手机当前时区」，保存后刷新设备状态，确认实际设备配置版本已应用。
+
+### 6. 断开水泵供电进行功能验收
+
+- 正午即使湿度低也不能启动自动泵；早晚窗口内同时满足湿度、传感器及冷却条件才允许自动浇水。
+- 自动泵运行到禁止时间边界必须停止；手动控制仍遵循原冷却/最长运行时长安全保护。
+- 验证跨午夜（例如 22:00–02:00）、重启无校时、Wi-Fi 中断、恢复联网等行为。
+- 检查设备 CONFIG_REPORT 中的 wateringSchedule、STATE_REPORT.properties.wateringTimeAllowed 以及配置版本；不能只凭服务器 HTTP 202 推断硬件已经应用。
+- 保留原设备 ID、配对、Wi-Fi、校准与 TLS CA 信任信息，确认无误后才连接真实水泵。
+
+**旧固件不具备本地禁止正午浇水能力，须先完成 ESP8266 升级。**
