@@ -29,7 +29,7 @@ struct DeviceStudioView: View {
 
     private enum HistoryPhase { case loading, ready, failed }
     private enum EditKind: String, Identifiable {
-        case automation, calibration
+        case automation
         var id: Self { self }
     }
     var body: some View {
@@ -46,7 +46,7 @@ struct DeviceStudioView: View {
                             if card.device.supports("autoMode") || card.device.supports("moistureThreshold") { automation(card).frame(maxWidth: .infinity) }
                         }
                     } else { controlStack(card) }
-                    if card.device.supports("soilMoisture") { historyPanel; calibration(card) }
+                    if card.device.supports("soilMoisture") { historyPanel }
                     }
                     diagnostics(card)
                 }
@@ -88,9 +88,9 @@ struct DeviceStudioView: View {
                 DeviceLocationEditor(model: model, device: device)
             }
         }
-        .sheet(item: $editor) { kind in
+        .sheet(item: $editor) { _ in
             if let card = model.card(deviceID), let config = card.config {
-                DeviceConfigEditor(model: model, deviceID: deviceID, config: config, calibration: kind == .calibration,
+                DeviceConfigEditor(model: model, deviceID: deviceID, config: config,
                                    allowAuto: card.device.supports("autoMode", writable: true),
                                    allowThreshold: card.device.supports("moistureThreshold", writable: true),
                                    allowDuration: card.device.supports("pump", writable: true))
@@ -190,10 +190,6 @@ struct DeviceStudioView: View {
             CareRangeView(moisture: card.reading?.state.moisture,
                           threshold: card.appliedConfig?.moistureThreshold,
                           stopThreshold: card.appliedConfig?.stopThreshold, palette: palette)
-            if let raw = card.reading?.state.properties["soilRaw"]?.double {
-                Text("原始 ADC：\(raw.formatted(.number.precision(.fractionLength(0))))")
-                    .font(.caption).foregroundStyle(palette.secondary)
-            }
         }
     }
     private func watering(_ card: HomeDeviceCard) -> some View {
@@ -361,21 +357,15 @@ struct DeviceStudioView: View {
         }
         .transaction { $0.animation = nil }
     }
-    private func calibration(_ card: HomeDeviceCard) -> some View {
-        panel("传感器校准") {
-            Label(card.appliedConfig?.calibrated == true ? "已校准" : "默认标定", systemImage: "slider.horizontal.3")
-                .foregroundStyle(palette.primary)
-            Button("编辑校准参数") { editor = .calibration }.buttonStyle(.bordered).frame(minHeight: 44)
-                .disabled(!model.canEditConfig(deviceID) || model.refreshing)
-            Text("默认标定可直接使用；单点校准仅用于进一步修正读数。").font(.caption).foregroundStyle(palette.secondary)
-        }
-    }
     private func diagnostics(_ card: HomeDeviceCard) -> some View {
         panel("设备信息") {
             row("型号", card.device.model)
             row("固件版本", card.device.firmwareVersion)
             row("协议版本", String(card.device.protocolVersion))
             row("Wi-Fi 信号", card.reading?.state.wifiRssi.map { "\($0) dBm" } ?? "未知")
+            if card.device.isSoil, let raw = card.reading?.state.properties["soilRaw"]?.double {
+                row("原始 ADC", raw.formatted(.number.precision(.fractionLength(0))))
+            }
             if card.device.isSoil { row("设备配置版本", card.reading.map { String($0.state.configVersion) } ?? "未知") }
             row("运行时间", card.reading.map { "\($0.state.uptimeSeconds) 秒" } ?? "未知")
             if let error = card.reading?.state.errorCode { row("异常代码", error) }
