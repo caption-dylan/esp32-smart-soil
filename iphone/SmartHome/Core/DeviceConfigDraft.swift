@@ -22,6 +22,21 @@ public struct DeviceConfigDraft: Equatable, Sendable {
         guard let dryRaw, let wetRaw, (0...1023).contains(dryRaw), (0...1023).contains(wetRaw) else { return false }
         return dryRaw - wetRaw >= 20
     }
+    /// Single-point calibration translates the existing curve without changing its slope.
+    /// For an uncalibrated device use the firmware's SOIL_DRY_RAW - SOIL_WET_RAW (712 - 294).
+    public func singlePointCalibrated(raw: Int, moisture: Int) -> DeviceConfigDraft? {
+        guard (0...1023).contains(raw), (0...100).contains(moisture) else { return nil }
+        let span: Int
+        if calibrated, let dryRaw, let wetRaw { span = dryRaw - wetRaw }
+        else { span = 418 }
+        let dry = raw + Int((Double(span) * Double(moisture) / 100).rounded())
+        let wet = dry - span
+        guard (0...1023).contains(dry), (0...1023).contains(wet) else { return nil }
+        var result = self
+        result.dryRaw = dry
+        result.wetRaw = wet
+        return result.valid ? result : nil
+    }
     public var valid: Bool {
         expectedVersion > 0 && expectedVersion < Int.max &&
         (0...95).contains(threshold) && hysteresis >= 1 && threshold + hysteresis <= 100 &&

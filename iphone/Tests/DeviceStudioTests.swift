@@ -26,6 +26,29 @@ final class DeviceStudioTests: XCTestCase {
         XCTAssertEqual(draft.changes(from: config)?["dryRaw"], .number(720))
     }
     @MainActor
+    func testSinglePointCalibrationPreservesSpanAndRejectsOverflow() async throws {
+        let model = HomeStudioModel(repository: MockRepository(), isDemo: true)
+        await model.load()
+        let config = try XCTUnwrap(model.card("mock-soil")?.config)
+        var draft = DeviceConfigDraft(config: config)
+        draft.dryRaw = 712
+        draft.wetRaw = 294
+        let corrected = try XCTUnwrap(draft.singlePointCalibrated(raw: 500, moisture: 60))
+        XCTAssertEqual(corrected.dryRaw, 751)
+        XCTAssertEqual(corrected.wetRaw, 333)
+        XCTAssertEqual(draft.dryRaw, 712)
+        XCTAssertEqual(draft.wetRaw, 294)
+        XCTAssertNil(draft.singlePointCalibrated(raw: 0, moisture: 0))
+        XCTAssertNil(draft.singlePointCalibrated(raw: 1023, moisture: 100))
+        XCTAssertNil(draft.singlePointCalibrated(raw: 500, moisture: 101))
+        XCTAssertNil(draft.singlePointCalibrated(raw: -1, moisture: 50))
+        draft.dryRaw = nil
+        draft.wetRaw = nil
+        let first = try XCTUnwrap(draft.singlePointCalibrated(raw: 500, moisture: 50))
+        XCTAssertEqual(first.dryRaw, 709)
+        XCTAssertEqual(first.wetRaw, 291)
+    }
+    @MainActor
     func testWateringScheduleDefaultsAndEdits() async throws {
         let model = HomeStudioModel(repository: MockRepository(), isDemo: true)
         await model.load()
