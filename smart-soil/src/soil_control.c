@@ -70,6 +70,7 @@ void soil_control_stop(soil_control_t *s, uint32_t now)
 {
     if (s->running) s->stopped_ms = now;
     s->running = false;
+    s->requested = false;
     s->manual = false;
     s->duration_ms = 0;
 }
@@ -153,10 +154,13 @@ void soil_control_sample(soil_control_t *s, bool healthy, uint16_t raw, uint32_t
     else if (raw <= s->config.wet_raw) s->moisture = 100;
     else s->moisture = (s->config.dry_raw - raw) * 100.0 /
                                       (s->config.dry_raw - s->config.wet_raw);
-    /* The stored lower edge and full band width represent ideal moisture +/- tolerance. */
-    if (s->moisture >= s->config.threshold + s->config.hysteresis) s->requested = false;
-    else if (s->moisture <= s->config.threshold) s->requested = true;
+    /* Apply time and safety stops before deciding whether a fresh start is needed.
+     * Hysteresis holds only during an actual automatic run, never across cooldown. */
     soil_control_tick(s, now);
+    if (s->running && !s->manual)
+        s->requested = s->moisture < s->config.threshold + s->config.hysteresis;
+    else
+        s->requested = s->moisture <= s->config.threshold;
     if (!s->config.auto_mode || !s->requested || !automatic_allowed(s)) {
         if (s->running && !s->manual) soil_control_stop(s, now);
     } else if (can_start(s, now)) start(s, s->config.max_seconds, false, now);

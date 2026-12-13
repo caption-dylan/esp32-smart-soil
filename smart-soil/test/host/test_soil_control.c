@@ -92,6 +92,29 @@ int main(void)
     soil_control_sample(&s,true,50,60600);assert(!s.running);
     soil_control_sample(&s,true,100,120600);assert(!s.running);
     soil_control_sample(&s,true,150,120800);assert(s.running);
+    /* Regression: ideal 25.6%, tolerance 5 points. A timed stop must not
+     * restart inside the band, even if the previous run began below 20.6%. */
+    soil_control_init(&s,0);
+    band=s.config;band.version++;band.auto_mode=true;
+    band.dry_raw=1000;band.wet_raw=0;band.threshold=20.6;band.hysteresis=10;
+    assert(soil_control_configure(&s,&band,0));
+    soil_control_set_clock(&s,true,8*60,60000);
+    soil_control_sample(&s,true,742,60000);assert(!s.running && !s.requested); /* 25.8 */
+    soil_control_sample(&s,true,800,60200);assert(s.running && s.requested); /* 20 */
+    soil_control_sample(&s,true,742,60400);assert(s.running); /* 25.8 */
+    soil_control_tick(&s,70200);assert(!s.running && !s.requested);
+    soil_control_sample(&s,true,800,70400);assert(!s.running && s.requested);
+    soil_control_sample(&s,true,742,130200);assert(!s.running && !s.requested);
+    soil_control_sample(&s,true,800,130400);assert(s.running);
+    assert(soil_control_interactive(&s,false,0,130500));
+    assert(!s.running && !s.requested);
+    soil_control_sample(&s,true,742,190500);assert(!s.running && !s.requested);
+    soil_control_sample(&s,true,800,190700);assert(s.running);
+    soil_control_sample(&s,true,690,190900);assert(!s.running && !s.requested);
+    /* Manual watering remains independent of the moisture band. */
+    assert(soil_control_interactive(&s,true,1,191000));
+    soil_control_sample(&s,true,690,191200);assert(s.running && s.manual);
+    soil_control_tick(&s,192000);assert(!s.running);
     puts("soil safety tests passed");
     return 0;
 }
