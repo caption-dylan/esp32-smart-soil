@@ -44,6 +44,7 @@ void soil_control_sample(soil_control_t *s, bool healthy, uint16_t raw, uint32_t
 void soil_control_set_clock(soil_control_t *s, bool valid, uint16_t minute, uint32_t now);
 void soil_control_tick(soil_control_t *s, uint32_t now);
 bool soil_control_manual(soil_control_t *s, bool enabled, uint32_t seconds, uint32_t now);
+bool soil_control_interactive(soil_control_t *s, bool enabled, uint32_t seconds, uint32_t now);
 uint32_t soil_control_cooldown_remaining(const soil_control_t *s, uint32_t now);
 void soil_control_stop(soil_control_t *s, uint32_t now);
 #endif

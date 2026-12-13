@@ -37,6 +37,13 @@ int main(void)
     soil_control_tick(&s, 61000);
     assert(soil_control_cooldown_remaining(&s, 61001) == 60);
     assert(!soil_control_manual(&s, true, 1, 61001));
+    assert(!soil_control_interactive(&s, true, 31, 61001));
+    assert(soil_control_interactive(&s, true, 1, 61001));
+    assert(!soil_control_interactive(&s, true, 1, 61002));
+    soil_control_tick(&s, 62001); assert(!s.running);
+    assert(soil_control_interactive(&s, true, 1, 62002));
+    soil_control_sample(&s, false, 0, 62003); assert(!s.running);
+    assert(!soil_control_interactive(&s, true, 1, 62004));
     soil_control_init(&s, UINT32_MAX - 100000);
     soil_control_sample(&s, true, 712, UINT32_MAX - 500);
     assert(soil_control_manual(&s, true, 1, UINT32_MAX - 500));

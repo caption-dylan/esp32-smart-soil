@@ -171,6 +171,7 @@ cJSON *device_state_json(const char *id,bool online)
     cJSON_AddBoolToObject(p,"sensorHealthy",s.healthy);
     uint32_t cooldown=soil_control_cooldown_remaining(&s,device_now_ms());
     cJSON_AddBoolToObject(p,"safetyLocked",!PUMP_ENABLED||!s.healthy||cooldown>0);
+    cJSON_AddBoolToObject(p,"interactivePumpSupported",true);
     cJSON_AddNumberToObject(p,"cooldownRemainingSeconds",cooldown);
     const char *reason=!PUMP_ENABLED?"PUMP_DISABLED":!s.healthy?"SENSOR_ERROR":cooldown?"COOLDOWN":NULL;
     if(reason)cJSON_AddStringToObject(p,"pumpSafetyReason",reason);
@@ -288,9 +289,10 @@ device_result_t device_execute(cJSON *cmd,bool remote,bool *reboot,bool *config_
     device_result_t prior;if(device_runtime_command_status(id,&prior))return prior;
     cJSON *params=item(cmd,"params");
     if(!strcmp(action,"SET_PUMP")){
-        bool enabled;uint32_t sec=0;
+        bool enabled,interactive=false;uint32_t sec=0;
         if(!device_json_bool(params,"enabled",&enabled)||(enabled&&!device_json_uint(params,"durationSeconds",30,&sec)))return DEVICE_INVALID;
-        return device_runtime_pump(id,enabled,sec);
+        if(item(params,"interactive")&&!device_json_bool(params,"interactive",&interactive))return DEVICE_INVALID;
+        return device_runtime_pump(id,enabled,sec,interactive);
     }
     if(!strcmp(action,"CONFIG_SYNC")&&remote){
         soil_config_t cfg;memset(&cfg,0,sizeof cfg);

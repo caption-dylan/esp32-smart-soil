@@ -266,7 +266,7 @@ bool device_runtime_command_status(const char *id, device_result_t *out)
     if (!id_ok(id)) return false;
     lock(); bool found=find_locked(id,out); unlock(); return found;
 }
-device_result_t device_runtime_pump(const char *id, bool enabled, uint32_t seconds)
+device_result_t device_runtime_pump(const char *id, bool enabled, uint32_t seconds, bool interactive)
 {
     if (!id_ok(id)) return DEVICE_INVALID;
     lock(); device_result_t result;
@@ -276,7 +276,8 @@ device_result_t device_runtime_pump(const char *id, bool enabled, uint32_t secon
         soil_control_manual(&soil,false,0,device_now_ms()); apply_output(); result=DEVICE_OK;
     } else {
         soil_control_t candidate = soil;
-        if (!soil_control_manual(&candidate,true,seconds,device_now_ms())) result=DEVICE_SAFETY;
+        if (!(interactive ? soil_control_interactive(&candidate,true,seconds,device_now_ms()) :
+                            soil_control_manual(&candidate,true,seconds,device_now_ms()))) result=DEVICE_SAFETY;
         else {
             /* Persist start identity before activating output, including across reboot. */
             record_t *n = malloc(sizeof *n);

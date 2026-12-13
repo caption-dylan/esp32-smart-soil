@@ -48,7 +48,7 @@ func validateCommand(d model.Device,c model.DeviceConfig,in commandInput){
 	}
 	switch in.Action{
 	case "SET_PUMP":
-		requireCapability(d,"pump");var v struct{Enabled *bool;DurationSeconds *int64};parseParams(in.Params,&v)
+		requireCapability(d,"pump");var v struct{Enabled *bool;DurationSeconds *int64;Interactive *bool};parseParams(in.Params,&v)
 		if v.Enabled==nil{invalid("enabled is required")}
 		if *v.Enabled&&(v.DurationSeconds==nil||*v.DurationSeconds<1||*v.DurationSeconds>c.MaxPumpDurationSeconds){fail(422,"SAFETY_LIMIT_REACHED","Pump duration exceeds configured limit")}
 	case "SET_AUTO_MODE":

@@ -139,7 +139,8 @@ func (s *Server) validateAutomation(q *request,r *automationRule) {
         if d.IsSoil(){cfg=get[model.DeviceConfig](q.q,"device_configs",d.ID)}
         validateCommand(d,cfg,commandInput{Action:a.Type,Params:a.Params})
         if a.Type=="SET_PUMP" {
-            var p struct{Enabled bool};_ = json.Unmarshal(a.Params,&p)
+            var p struct{Enabled bool;Interactive bool};_ = json.Unmarshal(a.Params,&p)
+            if p.Interactive{invalid("Interactive pump starts are not allowed in automation")}
             if p.Enabled{hasPumpStart=true}
         }
     }
@@ -302,7 +303,8 @@ func (s *Server) dispatchAutomation(q *request,r automationRule,a automationActi
     }()
     if failure!=""{return "",failure}
     if a.Type=="SET_PUMP" {
-        var p struct{Enabled bool};_ = json.Unmarshal(a.Params,&p)
+        var p struct{Enabled bool;Interactive bool};_ = json.Unmarshal(a.Params,&p)
+        if p.Interactive{return "","INTERACTIVE_PUMP_NOT_ALLOWED"}
         if p.Enabled{if code:=s.automationSafeToStart(q.q,d);code!=""{return "",code}}
     }
     commandID:=secret()

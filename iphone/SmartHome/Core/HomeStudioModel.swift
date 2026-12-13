@@ -18,7 +18,9 @@ public struct HomeDeviceCard: Identifiable, Sendable, Equatable {
         if reading.state.errorCode != nil || reading.state.properties["sensorHealthy"]?.bool == false { return .error }
         guard device.isSoil else { return .online }
         if reading.state.pumpEnabled == true { return .watering }
-        if reading.state.safetyLocked == true { return .locked }
+        if reading.state.safetyLocked == true &&
+            !(reading.state.properties["interactivePumpSupported"]?.bool == true &&
+              reading.state.properties["pumpSafetyReason"]?.string == "COOLDOWN") { return .locked }
         if let moisture = reading.state.moisture, let config = appliedConfig, moisture <= config.moistureThreshold { return .dry }
         return .online
     }
@@ -71,7 +73,9 @@ public struct HomeDeviceCard: Identifiable, Sendable, Equatable {
         guard let running = state.pumpEnabled else { return "水泵状态未知" }
         if running { return "正在浇水" }
         guard let locked = state.safetyLocked else { return "安全状态未知，请刷新" }
-        if locked {
+        let interactive = state.properties["interactivePumpSupported"]?.bool == true
+        let cooldownOnly = state.properties["pumpSafetyReason"]?.string == "COOLDOWN"
+        if locked && !(interactive && cooldownOnly) {
             if state.properties["pumpSafetyReason"]?.string == "PUMP_DISABLED" { return "设备水泵已禁用" }
             if let remaining = state.properties["cooldownRemainingSeconds"]?.double,
                remaining.isFinite, remaining > 0, remaining <= 86400 {
@@ -422,7 +426,12 @@ public final class HomeStudioModel {
         defer { actionIDs.remove(deviceID) }
         let id = UUID().uuidString
         var params: [String: JSONValue] = ["enabled": .bool(enabled)]
-        if enabled { params["durationSeconds"] = .number(Double(duration)) }
+        if enabled {
+            params["durationSeconds"] = .number(Double(duration))
+            if card.reading?.state.properties["interactivePumpSupported"]?.bool == true {
+                params["interactive"] = .bool(true)
+            }
+        }
         do {
             let receipt = try await repository.command(deviceID: deviceID, commandID: id, action: "SET_PUMP", params: params)
             guard receipt.id == id else { throw SmartHomeError.invalidResponse }

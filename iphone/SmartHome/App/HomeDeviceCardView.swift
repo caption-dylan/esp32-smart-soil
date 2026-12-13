@@ -115,24 +115,29 @@ struct HomeDeviceCardView: View {
                 let stopping = card.canStop
                 let reason = stopping ? nil : wateringBlockedReason
                 Button {
-                    if stopping {
-                        water()
-                    } else if startAllowed, let config = card.appliedConfig {
+                    if startAllowed, let config = card.appliedConfig {
                         confirmedSeconds = ManualWaterDuration.resolved(for: card.id, maximum: config.maxPumpDurationSeconds)
                         confirmingWater = true
                     }
                 } label: {
-                    WateringActionLabel(title: "浇水", running: stopping, busy: busy,
-                                        reason: reason, cooldownDeadline: card.wateringCooldownDeadline,
+                    WateringActionLabel(title: "开启浇水", running: stopping, busy: busy,
+                                        reason: reason, cooldownDeadline: nil,
                                         feedback: feedback, reading: card.reading)
                 }
-                .buttonStyle(StableWaterButtonStyle(tint: stopping ? palette.danger : palette.accent, filled: false,
-                                                    waiting: busy || (refreshing && (stopping || card.canWater)), running: stopping))
-                .disabled(busy || refreshing || !(stopping || startAllowed))
-                .accessibilityLabel(stopping ? "停止 \(card.device.name) 浇水" : "为 \(card.device.name) 浇水")
-                .accessibilityHint(reason ?? (stopping ? "当前正在浇水" : ""))
+                .buttonStyle(StableWaterButtonStyle(tint: palette.accent, filled: false,
+                                                    waiting: busy, running: stopping))
+                .disabled(stopping || busy || refreshing || !startAllowed)
+                .accessibilityLabel("开启 " + card.device.name + " 浇水")
                 .accessibilityIdentifier((favorite ? "favoriteWater." : "water.") + card.id)
                 .modifier(WateringConfirmation(isPresented: $confirmingWater, seconds: confirmedSeconds, onConfirm: startWater))
+                Button(action: water) {
+                    Label("关闭浇水", systemImage: "stop.circle")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                .tint(palette.danger)
+                .disabled(!stopping || busy || refreshing)
+                .accessibilityIdentifier((favorite ? "favoriteStopWater." : "stopWater.") + card.id)
             }
         }
         .padding(16)

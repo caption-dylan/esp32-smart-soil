@@ -124,6 +124,15 @@ final class HomeStudioTests: XCTestCase {
         XCTAssertEqual(card.wateringCooldownRemaining(at: observed.addingTimeInterval(5)), 25)
         XCTAssertEqual(card.wateringCooldownRemaining(at: observed.addingTimeInterval(31)), 0)
         XCTAssertFalse(card.canWater)
+        properties["interactivePumpSupported"] = .bool(true)
+        let interactive = DeviceState(deviceId: original.deviceId, online: true,
+                                      bootId: original.bootId, sequence: original.sequence + 2,
+                                      configVersion: original.configVersion, wifiRssi: original.wifiRssi,
+                                      uptimeSeconds: original.uptimeSeconds, errorCode: nil,
+                                      reportedAt: observed, receivedAt: observed, properties: properties)
+        card.reading = DeviceReading(state: interactive, route: .remote, observedAt: observed)
+        XCTAssertTrue(card.canWater)
+        XCTAssertNil(card.wateringCooldownDeadline)
         card.reading = DeviceReading(state: locked, route: .cached, observedAt: observed)
         XCTAssertNil(card.wateringCooldownDeadline)
         XCTAssertFalse(card.canWater)

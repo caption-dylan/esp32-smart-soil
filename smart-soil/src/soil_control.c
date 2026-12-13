@@ -107,18 +107,27 @@ static void start(soil_control_t *s, uint32_t seconds, bool manual, uint32_t now
     s->running = true;
 }
 
-bool soil_control_manual(soil_control_t *s, bool enabled, uint32_t seconds, uint32_t now)
+static bool command_pump(soil_control_t *s, bool enabled, uint32_t seconds, uint32_t now, bool interactive)
 {
     if (!enabled) {
         soil_control_stop(s, now);
         s->stopped_ms = now; /* Prevent immediate automatic restart. */
         return true;
     }
-    if (!can_start(s, now) || seconds < 1 || seconds > s->config.max_seconds) return false;
+    if (!PUMP_ENABLED || !s->healthy || s->running ||
+        (!interactive && !can_start(s, now)) || seconds < 1 || seconds > s->config.max_seconds) return false;
     start(s, seconds, true, now);
     return true;
 }
 
+bool soil_control_manual(soil_control_t *s, bool enabled, uint32_t seconds, uint32_t now)
+{
+    return command_pump(s, enabled, seconds, now, false);
+}
+bool soil_control_interactive(soil_control_t *s, bool enabled, uint32_t seconds, uint32_t now)
+{
+    return command_pump(s, enabled, seconds, now, true);
+}
 void soil_control_set_clock(soil_control_t *s, bool valid, uint16_t minute, uint32_t now)
 {
     s->clock_valid=valid && minute<1440;
