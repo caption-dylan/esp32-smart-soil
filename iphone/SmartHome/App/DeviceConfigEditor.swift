@@ -171,13 +171,18 @@ struct DeviceConfigEditor: View {
                     Text("保存后恢复设备默认标定，不修改理想湿度及允许波动范围。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+            } else {
+                singlePointCalibration
             }
         } header: { Text("标定方式") } footer: {
-            Text("只有已知参考湿度时才需要手动校准。理想湿度及允许波动请在养护设置中修改。")
+            Text(useDefaultCalibration
+                 ? "只有已知参考湿度时才需要手动校准。理想湿度及允许波动请在养护设置中修改。"
+                 : "保持传感器位置不变，设置已知参考湿度并在采样稳定后采集。保存前仅预览，不会修改设备。")
         }
     }
+    @ViewBuilder
     private var singlePointCalibration: some View {
-        Section {
+        Group {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("参考湿度").font(.headline)
@@ -222,8 +227,6 @@ struct DeviceConfigEditor: View {
                     ProgressView(value: moisture, total: 100)
                 }
             }
-        } header: { Text("湿度校准") } footer: {
-            Text("将传感器保持在已知湿度的环境中，设置参考湿度并在采样稳定后采集。保存前仅预览，不会修改设备。请勿使用估计湿度。")
         }
     }
     private func scheduleTime(_ key: WritableKeyPath<WateringSchedule, Int>) -> Binding<Date> {
@@ -264,7 +267,6 @@ struct DeviceConfigEditor: View {
                 if calibration {
                     liveCalibration
                     calibrationMode
-                    if !useDefaultCalibration { singlePointCalibration }
                 } else {
                     if allowAuto {
                         Section("自动养护") {
