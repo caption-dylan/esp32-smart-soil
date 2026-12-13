@@ -199,7 +199,7 @@ public actor MockRepository: HomeRepository, ManagementRepository {
             default: throw SmartHomeError.invalidInput
             }
         }
-        guard ((c.dryRaw == nil && c.wetRaw == nil) || c.calibrated), (0...95).contains(c.moistureThreshold), c.moistureHysteresis >= 1, c.stopThreshold <= 100, (!c.autoMode || c.calibrated), c.resolvedSchedule.valid else { throw SmartHomeError.invalidInput }
+        guard ((c.dryRaw == nil && c.wetRaw == nil) || c.calibrated), (0..<100).contains(c.moistureThreshold), c.moistureHysteresis >= 1, c.stopThreshold <= 100, c.resolvedSchedule.valid else { throw SmartHomeError.invalidInput }
         c.version += 1; c.updatedAt = Date(); configs[deviceID] = c
         stopTasks.removeValue(forKey: deviceID)?.cancel()
         var p = state.properties; p["autoMode"] = .bool(c.autoMode); p["pumpEnabled"] = .bool(false)

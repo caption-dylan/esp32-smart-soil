@@ -4,7 +4,7 @@
 /* ADC 配置 */
 #define SOIL_SAMPLE_COUNT       8U
 #define SOIL_ADC_MAX         1023U
-#define SOIL_INTERVAL_MS      500U
+#define SOIL_INTERVAL_MS      200U
 
 /* 土壤湿度标定 */
 #define SOIL_DRY_RAW          712U

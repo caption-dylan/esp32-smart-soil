@@ -268,7 +268,7 @@ struct DeviceStudioView: View {
                 Label((card.reading?.isLive == true ? "" : "上次记录：") + (config.autoMode ? "自动养护已开启" : "自动养护已关闭"), systemImage: config.autoMode ? "checkmark.circle" : "hand.raised")
                     .font(.headline).foregroundStyle(palette.primary)
                 if card.device.supports("moistureThreshold") {
-                    Text("启动 ≤ \(config.moistureThreshold.formatted())% · 停止 ≥ \(config.stopThreshold.formatted())%")
+                    Text("理想湿度 \(config.idealMoisture.formatted())% · 允许波动 ±\(config.moistureTolerance.formatted())%")
                         .font(.subheadline).foregroundStyle(palette.secondary)
                 }
                 let schedule = config.resolvedSchedule
@@ -363,11 +363,11 @@ struct DeviceStudioView: View {
     }
     private func calibration(_ card: HomeDeviceCard) -> some View {
         panel("传感器校准") {
-            Label(card.appliedConfig?.calibrated == true ? "已校准" : "未确认校准", systemImage: "slider.horizontal.3")
+            Label(card.appliedConfig?.calibrated == true ? "已校准" : "默认标定", systemImage: "slider.horizontal.3")
                 .foregroundStyle(palette.primary)
             Button("编辑校准参数") { editor = .calibration }.buttonStyle(.bordered).frame(minHeight: 44)
                 .disabled(!model.canEditConfig(deviceID) || model.refreshing)
-            Text("使用已知参考湿度进行单点校准；未校准时不能开启自动养护。").font(.caption).foregroundStyle(palette.secondary)
+            Text("默认标定可直接使用；单点校准仅用于进一步修正读数。").font(.caption).foregroundStyle(palette.secondary)
         }
     }
     private func diagnostics(_ card: HomeDeviceCard) -> some View {

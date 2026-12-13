@@ -114,6 +114,13 @@ public actor HybridRepository: HomeRepository, ManagementRepository, AutomationR
         guard pending.insert(deviceID).inserted else { throw SmartHomeError.rejected(status: 409, code: "COMMAND_IN_PROGRESS") }
         defer { pending.remove(deviceID) }
         // Choose a route before dispatch. Never retry a dispatched write on another route.
+        // A recent cloud report indicates an active device connection. Avoid tearing
+        // down that TLS session merely to probe LAN before an interactive pump command.
+        if action == "SET_PUMP", let reading = cached[deviceID],
+           reading.route == .remote, reading.isLive,
+           (0..<10).contains(Date().timeIntervalSince(reading.observedAt)) {
+            return try await remote.command(deviceID: deviceID, commandID: commandID, action: action, params: params)
+        }
         var candidate: (any DeviceLocalRepository)?
         if ["SET_PUMP", "REQUEST_STATE"].contains(action), await localAllowed() {
             do {

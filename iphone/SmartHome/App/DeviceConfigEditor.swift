@@ -11,6 +11,8 @@ struct DeviceConfigEditor: View {
     let allowDuration: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var draft: DeviceConfigDraft
+    @State private var idealMoisture: Double
+    @State private var moistureTolerance: Double
     @State private var targetMoisture = 50.0
     @State private var capturedADC: Int?
     @State private var capturedBootID: String?
@@ -25,13 +27,16 @@ struct DeviceConfigEditor: View {
         self.model = model; self.deviceID = deviceID; self.original = config; self.calibration = calibration
         self.allowAuto = allowAuto; self.allowThreshold = allowThreshold; self.allowDuration = allowDuration
         _draft = State(initialValue: DeviceConfigDraft(config: config))
+        _idealMoisture = State(initialValue: config.moistureThreshold + config.moistureHysteresis / 2)
+        _moistureTolerance = State(initialValue: config.moistureHysteresis / 2)
     }
     private var calibratedCandidate: DeviceConfigDraft? {
         guard let capturedADC else { return nil }
         return draft.singlePointCalibrated(raw: capturedADC, moisture: Int(targetMoisture))
     }
     private var candidate: DeviceConfigDraft {
-        calibration ? (calibratedCandidate ?? draft) : draft
+        if calibration { return calibratedCandidate ?? draft }
+        return draft
     }
     private var calibrationInputValid: Bool {
         !calibration || (calibratedCandidate != nil && samplingAvailable &&
@@ -185,6 +190,13 @@ struct DeviceConfigEditor: View {
             }
         )
     }
+    private func updateMoistureBand() {
+        // Keep the full symmetric band inside 0...100 so it round-trips exactly.
+        let tolerance = max(1, min(50, moistureTolerance))
+        moistureTolerance = tolerance
+        idealMoisture = min(100 - tolerance, max(tolerance, idealMoisture))
+        draft.setMoistureBand(ideal: idealMoisture, tolerance: tolerance)
+    }
     private var supportsLocalSchedule: Bool {
         if model.isDemo { return true }
         guard let firmware = model.card(deviceID)?.device.firmwareVersion else { return false }
@@ -208,9 +220,8 @@ struct DeviceConfigEditor: View {
                     if allowAuto {
                         Section("自动养护") {
                             Toggle("开启自动养护", isOn: $draft.autoMode).frame(minHeight: 44)
-                                .disabled((!draft.calibrated && !draft.autoMode) ||
-                                          (!supportsLocalSchedule && !draft.autoMode))
-                            if !draft.calibrated { Text("启用前必须校准传感器。").font(.caption) }
+                                .disabled(!supportsLocalSchedule && !draft.autoMode)
+                            if !draft.calibrated { Text("使用设备默认标定，可直接养护。").font(.caption).foregroundStyle(.secondary) }
                         }
                     }
                     if allowAuto {
@@ -244,16 +255,19 @@ struct DeviceConfigEditor: View {
                     }
                     if allowThreshold {
                         Section {
-                            Text("启动阈值 \(draft.threshold.formatted(.number.precision(.fractionLength(0...1))))%")
-                            Slider(value: $draft.threshold, in: 0...95, step: 1)
-                                .accessibilityLabel("浇水启动湿度").accessibilityValue("\(draft.threshold.formatted())%")
-                                .frame(minHeight: 44)
-                            Text("回差 \(draft.hysteresis.formatted(.number.precision(.fractionLength(0...1))))%")
-                            Slider(value: $draft.hysteresis, in: 1...100, step: 1)
-                                .accessibilityLabel("湿度回差").accessibilityValue("\(draft.hysteresis.formatted())%")
-                                .frame(minHeight: 44)
-                            Text("停止阈值 \((draft.threshold + draft.hysteresis).formatted())%")
-                        } header: { Text("湿度阈值") } footer: { Text("启动阈值与回差之和不能超过 100%。") }
+                            LabeledContent("理想湿度", value: idealMoisture.formatted(.number.precision(.fractionLength(0...1))) + "%")
+                            Slider(value: $idealMoisture, in: 0...100, step: 0.5)
+                                .accessibilityLabel("理想湿度").frame(minHeight: 44)
+                            LabeledContent("允许波动", value: "±" + moistureTolerance.formatted(.number.precision(.fractionLength(0...1))) + "%")
+                            Slider(value: $moistureTolerance, in: 1...50, step: 0.5)
+                                .accessibilityLabel("允许波动").frame(minHeight: 44)
+                            LabeledContent("开启湿度", value: "≤ \(draft.threshold.formatted())%")
+                            LabeledContent("关闭湿度", value: "≥ \((draft.threshold + draft.hysteresis).formatted())%")
+                        } header: { Text("湿度养护范围") } footer: {
+                            Text("达到下限启动，达到上限停止；区间内保持原状态。为完整保存对称波动范围，理想湿度需位于允许波动值与 100 减去允许波动值之间。")
+                        }
+                        .onChange(of: idealMoisture) { _, _ in updateMoistureBand() }
+                        .onChange(of: moistureTolerance) { _, _ in updateMoistureBand() }
                     }
                     if allowDuration {
                         Section {

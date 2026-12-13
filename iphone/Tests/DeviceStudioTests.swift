@@ -49,6 +49,23 @@ final class DeviceStudioTests: XCTestCase {
         XCTAssertEqual(first.wetRaw, 291)
     }
     @MainActor
+    func testIdealMoistureBandAndFactoryCalibration() async throws {
+        let model = HomeStudioModel(repository: MockRepository(), isDemo: true)
+        await model.load()
+        var config = try XCTUnwrap(model.card("mock-soil")?.config)
+        config.dryRaw = nil
+        config.wetRaw = nil
+        var draft = DeviceConfigDraft(config: config)
+        draft.autoMode = true
+        draft.setMoistureBand(ideal: 90, tolerance: 5)
+        XCTAssertTrue(draft.valid)
+        XCTAssertEqual(draft.threshold, 85)
+        XCTAssertEqual(draft.hysteresis, 10)
+        XCTAssertEqual(draft.idealMoisture, 90)
+        XCTAssertEqual(draft.moistureTolerance, 5)
+        XCTAssertEqual(draft.changes(from: config)?["moistureThreshold"], .number(85))
+    }
+    @MainActor
     func testWateringScheduleDefaultsAndEdits() async throws {
         let model = HomeStudioModel(repository: MockRepository(), isDemo: true)
         await model.load()

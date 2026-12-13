@@ -20,8 +20,7 @@ int main(void)
     soil_control_tick(&s, 70000); assert(!s.running);
     assert(!soil_control_manual(&s, true, 10, 70001));
     soil_config_t c = s.config; c.version++; c.auto_mode = true;
-    assert(!soil_control_configure(&s, &c, 70002));
-    c.calibrated = true; assert(soil_control_configure(&s, &c, 70002));
+    assert(soil_control_configure(&s, &c, 70002)); /* Factory calibration is sufficient. */
     soil_control_set_clock(&s,true,8*60,130000);
     soil_control_sample(&s, true, 712, 130000); assert(s.running);
     soil_control_sample(&s, true, 294, 130500); assert(!s.running && s.moisture == 100);
@@ -81,6 +80,18 @@ int main(void)
     assert(soil_schedule_allowed(&schedule,12*60));
     schedule.enabled=true;schedule.evening_start=schedule.evening_end;
     assert(!soil_schedule_valid(&schedule));
+    /* Ideal 90%, tolerance 5 points: use a simple 0..1000 ADC scale. */
+    soil_control_init(&s,0);
+    soil_config_t band=s.config;band.version++;band.auto_mode=true;
+    band.dry_raw=1000;band.wet_raw=0;band.threshold=85;band.hysteresis=10;
+    assert(soil_control_configure(&s,&band,0));
+    soil_control_set_clock(&s,true,8*60,60000);
+    soil_control_sample(&s,true,151,60000);assert(s.running);
+    soil_control_sample(&s,true,100,60200);assert(s.running);
+    soil_control_sample(&s,true,60,60400);assert(s.running);
+    soil_control_sample(&s,true,50,60600);assert(!s.running);
+    soil_control_sample(&s,true,100,120600);assert(!s.running);
+    soil_control_sample(&s,true,150,120800);assert(s.running);
     puts("soil safety tests passed");
     return 0;
 }

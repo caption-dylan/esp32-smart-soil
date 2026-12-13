@@ -148,6 +148,8 @@ public struct DeviceConfig: Codable, Sendable, Equatable {
         return (0...1023).contains(dryRaw) && (0...1023).contains(wetRaw) && dryRaw - wetRaw >= 20
     }
     public var stopThreshold: Double { moistureThreshold + moistureHysteresis }
+    public var idealMoisture: Double { moistureThreshold + moistureHysteresis / 2 }
+    public var moistureTolerance: Double { moistureHysteresis / 2 }
 }
 public struct Command: Codable, Identifiable, Sendable, Equatable {
     public let id: String

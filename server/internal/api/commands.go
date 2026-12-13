@@ -30,10 +30,9 @@ func firmwareHasWateringHours(version string) bool {
 }
 func validateConfig(v model.DeviceConfig){
 	if v.WateringSchedule!=nil && !v.WateringSchedule.Valid(){invalid("Invalid watering schedule") }
-	if v.MoistureThreshold<0||v.MoistureThreshold>95||v.MoistureHysteresis<1||v.MoistureThreshold+v.MoistureHysteresis>100||v.MaxPumpDurationSeconds<1||v.MaxPumpDurationSeconds>30||v.PumpCooldownSeconds<30||v.PumpCooldownSeconds>86400||v.ReportIntervalSeconds<2||v.ReportIntervalSeconds>300{invalid("Configuration outside safety bounds")}
+	if v.MoistureThreshold<0||v.MoistureThreshold>=100||v.MoistureHysteresis<1||v.MoistureThreshold+v.MoistureHysteresis>100||v.MaxPumpDurationSeconds<1||v.MaxPumpDurationSeconds>30||v.PumpCooldownSeconds<30||v.PumpCooldownSeconds>86400||v.ReportIntervalSeconds<2||v.ReportIntervalSeconds>300{invalid("Configuration outside safety bounds")}
 	if (v.DryRaw==nil)!=(v.WetRaw==nil){invalid("Both calibration values required")}
 	if v.DryRaw!=nil&&(*v.DryRaw>1023||*v.WetRaw<0||*v.DryRaw-*v.WetRaw<20){invalid("Invalid calibration range")}
-	if v.AutoMode&&v.DryRaw==nil{fail(422,"SAFETY_LIMIT_REACHED","Calibrate the sensor before enabling automation")}
 }
 func validateCommand(d model.Device,c model.DeviceConfig,in commandInput){
 	if !d.IsSoil(){

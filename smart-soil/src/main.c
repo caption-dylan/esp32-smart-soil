@@ -22,6 +22,7 @@ static void soil_task(void *arg)
 {
     (void)arg;
     uint32_t last_sample = device_now_ms() - SOIL_INTERVAL_MS;
+    uint32_t last_log = device_now_ms() - 1000U;
     uint32_t pressed_at = 0;
     bool pressed = false, armed = false;
     for (;;) {
@@ -32,6 +33,9 @@ static void soil_task(void *arg)
             last_sample = now;
             device_runtime_sample();
             if (armed) device_runtime_stop();
+        }
+        if ((uint32_t)(now - last_log) >= 1000U) {
+            last_log = now;
             soil_control_t s;
             device_runtime_snapshot(&s);
             printf("soil_raw=%u, moisture=%u%%, request=%s, pump=%s, healthy=%s\r\n",
@@ -54,7 +58,8 @@ static void soil_task(void *arg)
                 armed = false;
             }
         }
-        vTaskDelay(pdMS_TO_TICKS(100));
+        TickType_t delay = pdMS_TO_TICKS(50);
+        vTaskDelay(delay ? delay : 1);
     }
 }
 void app_main(void)

@@ -37,11 +37,20 @@ public struct DeviceConfigDraft: Equatable, Sendable {
         result.wetRaw = wet
         return result.valid ? result : nil
     }
+    public var idealMoisture: Double { threshold + hysteresis / 2 }
+    public var moistureTolerance: Double { hysteresis / 2 }
+    /// Persist the symmetric band using the existing lower-edge and width fields.
+    public mutating func setMoistureBand(ideal: Double, tolerance: Double) {
+        guard ideal.isFinite, tolerance.isFinite, tolerance >= 0.5,
+              ideal - tolerance >= 0, ideal + tolerance <= 100 else { return }
+        threshold = ideal - tolerance
+        hysteresis = tolerance * 2
+    }
     public var valid: Bool {
         expectedVersion > 0 && expectedVersion < Int.max &&
-        (0...95).contains(threshold) && hysteresis >= 1 && threshold + hysteresis <= 100 &&
+        (0..<100).contains(threshold) && hysteresis >= 1 && threshold + hysteresis <= 100 &&
         (1...30).contains(maxSeconds) && ((dryRaw == nil && wetRaw == nil) || calibrated) &&
-        (!autoMode || calibrated) && schedule.valid
+        schedule.valid
     }
     public func changes(from original: DeviceConfig) -> [String: JSONValue]? {
         guard valid, original.version == expectedVersion else { return nil }

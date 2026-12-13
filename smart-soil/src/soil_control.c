@@ -59,12 +59,11 @@ bool soil_config_valid(const soil_config_t *c)
     return c && c->version > 0 && c->dry_raw <= 1023 &&
         c->wet_raw <= 1023 && c->dry_raw >= c->wet_raw + 20 &&
         isfinite(c->threshold) && isfinite(c->hysteresis) &&
-        c->threshold >= 0 && c->threshold <= 95 && c->hysteresis >= 1 &&
+        c->threshold >= 0 && c->threshold < 100 && c->hysteresis >= 1 &&
         c->threshold + c->hysteresis <= 100 &&
         c->max_seconds >= 1 && c->max_seconds <= 30 &&
         c->cooldown_seconds >= 30 && c->cooldown_seconds <= 86400 &&
-        c->report_seconds >= 2 && c->report_seconds <= 300 &&
-        (!c->auto_mode || c->calibrated);
+        c->report_seconds >= 2 && c->report_seconds <= 300;
 }
 
 void soil_control_stop(soil_control_t *s, uint32_t now)
@@ -154,8 +153,9 @@ void soil_control_sample(soil_control_t *s, bool healthy, uint16_t raw, uint32_t
     else if (raw <= s->config.wet_raw) s->moisture = 100;
     else s->moisture = (s->config.dry_raw - raw) * 100.0 /
                                       (s->config.dry_raw - s->config.wet_raw);
-    if (s->moisture <= s->config.threshold) s->requested = true;
-    else if (s->moisture >= s->config.threshold + s->config.hysteresis) s->requested = false;
+    /* The stored lower edge and full band width represent ideal moisture +/- tolerance. */
+    if (s->moisture >= s->config.threshold + s->config.hysteresis) s->requested = false;
+    else if (s->moisture <= s->config.threshold) s->requested = true;
     soil_control_tick(s, now);
     if (!s->config.auto_mode || !s->requested || !automatic_allowed(s)) {
         if (s->running && !s->manual) soil_control_stop(s, now);
