@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 import SmartHomeCore
 
 struct DeviceConfigEditor: View {
@@ -13,6 +14,9 @@ struct DeviceConfigEditor: View {
     @State private var draft: DeviceConfigDraft
     @State private var dryText: String
     @State private var wetText: String
+    @State private var samples: [Int] = []
+    @State private var lastSample: DeviceReading?
+    @Environment(\.scenePhase) private var scenePhase
     @State private var saving = false
     @State private var result: ConfigSaveResult?
 
@@ -30,7 +34,156 @@ struct DeviceConfigEditor: View {
         return value
     }
     private var calibrationInputValid: Bool {
-        !calibration || (Int(dryText) != nil && Int(wetText) != nil)
+        !calibration || candidate.calibrated
+    }
+    private var reading: DeviceReading? { model.card(deviceID)?.reading }
+    private var rawADC: Int? {
+        guard let raw = reading?.state.properties["soilRaw"]?.double,
+              (0...1023).contains(raw), raw.isFinite else { return nil }
+        return Int(raw.rounded())
+    }
+    private var samplingAvailable: Bool {
+        guard scenePhase == .active, let reading, reading.isLive,
+              reading.state.properties["sensorHealthy"]?.bool == true,
+              reading.state.pumpEnabled == false, rawADC != nil else { return false }
+        return true
+    }
+    private var stable: Bool {
+        guard samples.count == 5, let low = samples.min(), let high = samples.max() else { return false }
+        return high - low <= 10
+    }
+    private var captureValue: Int? {
+        guard samplingAvailable, stable, let lastSample, let reading,
+              lastSample.state.bootId == reading.state.bootId,
+              lastSample.state.sequence == reading.state.sequence else { return nil }
+        return Int((Double(samples.reduce(0, +)) / Double(samples.count)).rounded())
+    }
+    private var previewMoisture: Double? {
+        guard candidate.calibrated, let dry = candidate.dryRaw, let wet = candidate.wetRaw,
+              let raw = rawADC else { return nil }
+        return max(0, min(100, Double(dry - raw) / Double(dry - wet) * 100))
+    }
+    private func recordSample(_ next: DeviceReading?) {
+        guard samplingAvailable, let next, let raw = rawADC else {
+            samples.removeAll()
+            return
+        }
+        if let last = lastSample {
+            if last.state.bootId == next.state.bootId {
+                guard next.state.sequence > last.state.sequence else { return }
+                if next.observedAt.timeIntervalSince(last.observedAt) > 45 {
+                    samples.removeAll()
+                }
+            } else {
+                samples.removeAll()
+            }
+        }
+        lastSample = next
+        samples.append(raw)
+        if samples.count > 5 { samples.removeFirst() }
+    }
+    private var liveCalibration: some View {
+        Section {
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("原始 ADC").font(.caption).foregroundStyle(.secondary)
+                    Text(rawADC.map(String.init) ?? "—")
+                        .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                        .monospacedDigit()
+                        .accessibilityIdentifier("calibration.raw")
+                }
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 5) {
+                    Text("校准后湿度").font(.caption).foregroundStyle(.secondary)
+                    Text(previewMoisture.map { $0.formatted(.number.precision(.fractionLength(0))) + "%" } ?? "—")
+                        .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                        .monospacedDigit().foregroundStyle(Color.accentColor)
+                        .accessibilityIdentifier("calibration.preview")
+                }
+            }
+            if let moisture = previewMoisture {
+                ProgressView(value: moisture, total: 100)
+                HStack {
+                    Text("干燥 0%")
+                    Spacer()
+                    Text("湿润 100%")
+                }.font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Label(samplingAvailable ? (stable ? "采样稳定" : "采样中 · \(samples.count)/5") : "暂停采集",
+                      systemImage: samplingAvailable ? (stable ? "checkmark.circle.fill" : "waveform.path") : "pause.circle")
+                    .foregroundStyle(samplingAvailable && stable ? Color.green : Color.secondary)
+                Spacer()
+                if let reading {
+                    Text(reading.observedAt.formatted(.dateTime.hour().minute().second()))
+                        .monospacedDigit().foregroundStyle(.secondary)
+                }
+            }.font(.caption)
+            if !samplingAvailable {
+                Text("需设备在线、传感器正常且水泵停止。当前显示的可能是上次读数，不能用于采集。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if samples.count == 5 && !stable {
+                Text("读数波动较大，请保持传感器位置不变。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } header: { Text("实时监测") } footer: {
+            Text("使用设备状态上报，更新速度取决于设备实际采样与连接。预览不会修改设备配置。")
+        }
+    }
+    private func calibrationField(_ title: String, hint: String, symbol: String,
+                                  value: Binding<String>, identifier: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: symbol).font(.headline)
+            Text(hint).font(.caption).foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    calibrationInput(title, value: value, identifier: identifier)
+                    captureButton(value)
+                }
+                VStack(alignment: .leading) {
+                    calibrationInput(title, value: value, identifier: identifier)
+                    captureButton(value)
+                }
+            }
+        }.padding(.vertical, 4)
+    }
+    private func calibrationInput(_ title: String, value: Binding<String>, identifier: String) -> some View {
+        TextField("0–1023", text: value).keyboardType(.numberPad)
+            .monospacedDigit().frame(minHeight: 44)
+            .accessibilityLabel(title + " ADC").accessibilityIdentifier(identifier)
+    }
+    private func captureButton(_ value: Binding<String>) -> some View {
+        Button {
+            guard let captureValue else { return }
+            value.wrappedValue = String(captureValue)
+            samples.removeAll()
+        } label: {
+            Label("采集当前值", systemImage: "scope").font(.subheadline)
+        }.buttonStyle(.bordered).disabled(captureValue == nil)
+        .frame(minHeight: 44)
+    }
+    @ViewBuilder private var calibrationChart: some View {
+        if candidate.calibrated, let wet = candidate.wetRaw, let dry = candidate.dryRaw {
+            Section("校准效果") {
+                Chart {
+                    ForEach(Array(Set([0, wet, dry, 1023])).sorted(), id: \.self) { adc in
+                        LineMark(x: .value("ADC", adc),
+                                 y: .value("湿度", adc <= wet ? 100.0 : 0.0))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    if let raw = rawADC, let moisture = previewMoisture {
+                        PointMark(x: .value("ADC", raw), y: .value("湿度", moisture))
+                            .foregroundStyle(Color.accentColor).symbolSize(65)
+                    }
+                }
+                .chartXScale(domain: 0...1023)
+                .chartYScale(domain: 0.0...100.0)
+                .chartYAxisLabel("湿度 %")
+                .chartXAxisLabel("ADC")
+                .frame(height: 130)
+                LabeledContent("校准区间", value: "\(wet) – \(dry)")
+            }
+        }
     }
     private func scheduleTime(_ key: WritableKeyPath<WateringSchedule, Int>) -> Binding<Date> {
         Binding<Date>(
@@ -61,16 +214,16 @@ struct DeviceConfigEditor: View {
         NavigationStack {
             Form {
                 if calibration {
+                    liveCalibration
                     Section {
-                        Text("干燥 ADC（0–1023）").font(.subheadline)
-                        TextField("干燥值 (0–1023)", text: $dryText).keyboardType(.numberPad).frame(minHeight: 44)
-                            .accessibilityLabel("干燥 ADC")
-                        Text("湿润 ADC（0–1023）").font(.subheadline)
-                        TextField("湿润值 (0–1023)", text: $wetText).keyboardType(.numberPad).frame(minHeight: 44)
-                            .accessibilityLabel("湿润 ADC")
-                    } header: { Text("实测 ADC") } footer: {
-                        Text("干燥值须比湿润值至少大 20。请先停泵，分别测量干燥与湿润环境，不要使用估计值。")
+                        calibrationField("干燥", hint: "将传感器置于空气中，待读数稳定后采集。",
+                                         symbol: "sun.max", value: $dryText, identifier: "calibration.dry")
+                        calibrationField("湿润", hint: "将传感器置于充分湿润的土壤中，待读数稳定后采集。",
+                                         symbol: "drop", value: $wetText, identifier: "calibration.wet")
+                    } header: { Text("校准参数") } footer: {
+                        Text("请先停泵。干燥值须比湿润值至少大 20；采集取最近 5 次不同上报的平均值，波动不超过 10。也可手动输入实测值。")
                     }
+                    calibrationChart
                 } else {
                     if allowAuto {
                         Section("自动养护") {
@@ -138,6 +291,12 @@ struct DeviceConfigEditor: View {
                         .foregroundStyle(.secondary)
                 }
 
+            }
+            .onChange(of: reading, initial: true) { _, next in
+                if calibration { recordSample(next) }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if calibration && phase != .active { samples.removeAll() }
             }
             .disabled(saving)
             .navigationTitle(calibration ? "校准传感器" : "养护设置")
