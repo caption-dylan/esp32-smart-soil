@@ -68,6 +68,8 @@ usage() {
 Usage: bash server/scripts/deploy.sh [options] user@host
   -p, --port PORT       SSH port (default: SSH configuration)
   -i, --identity FILE   SSH private key (default: SSH configuration/agent)
+  --public-key          Require SSH public-key authentication; no password fallback
+  --batch               Noninteractive SSH/SCP (requires unlocked key or agent)
   --arch amd64|arm64    Target architecture (default: detect on server)
   --health-url URL      Loopback health URL (overrides default backend port)
   --caddy-ip IP         Configure Caddy with a public IPv4 HTTPS certificate
@@ -75,17 +77,22 @@ Usage: bash server/scripts/deploy.sh [options] user@host
   --backend-port PORT   Smart Home loopback port (default with Caddy: 8767)
   --no-restart          Install files without restarting a running service
   -h, --help            Show help
+Example: bash server/scripts/deploy.sh --public-key -i ~/.ssh/id_ed25519 root@host
+Example: bash server/scripts/deploy.sh --batch my-ssh-alias
 A host alias from ~/.ssh/config is also accepted. First install does not start
 an unconfigured service. SSH host key verification remains enabled.
 HELP
 }
 port=""; identity=""; arch=""; target=""; restart=1; caddy_ip=""
+public_key=0; batch=0
 caddy_port=""; backend_port=""; health_url=""
 need_value() { [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || fail "Missing value for $1"; }
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -p|--port) need_value "$@"; port="$2"; shift 2 ;;
         -i|--identity) need_value "$@"; identity="$2"; shift 2 ;;
+        --public-key) public_key=1; shift ;;
+        --batch) batch=1; public_key=1; shift ;;
         --arch) need_value "$@"; arch="$2"; shift 2 ;;
         --health-url) need_value "$@"; health_url="$2"; shift 2 ;;
         --caddy-ip) need_value "$@"; caddy_ip="$2"; shift 2 ;;
@@ -132,7 +139,16 @@ ssh_opts=(); scp_opts=()
 if [[ -n "$port" ]]; then ssh_opts+=(-p "$port"); scp_opts+=(-P "$port"); fi
 if [[ -n "$identity" ]]; then
     [[ -f "$identity" ]] || fail "SSH key not found: $identity"
-    ssh_opts+=(-i "$identity"); scp_opts+=(-i "$identity")
+    [[ "$identity" != *.pub ]] || fail "Pass the private key to -i, not the .pub file; install the public key on the server."
+    ssh_opts+=(-i "$identity" -o IdentitiesOnly=yes); scp_opts+=(-i "$identity" -o IdentitiesOnly=yes)
+fi
+# Apply authentication options to all SSH and SCP calls, including cleanup.
+if [[ "$public_key" == 1 ]]; then
+    auth_opts=(-o PubkeyAuthentication=yes -o PreferredAuthentications=publickey -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no)
+    ssh_opts+=("${auth_opts[@]}"); scp_opts+=("${auth_opts[@]}")
+fi
+if [[ "$batch" == 1 ]]; then
+    ssh_opts+=(-o BatchMode=yes); scp_opts+=(-o BatchMode=yes)
 fi
 # The same options and target are used for both SSH and SCP.
 remote_info="$(ssh ${ssh_opts[@]+"${ssh_opts[@]}"} "$target" 'uname -s; uname -m')"
@@ -173,7 +189,7 @@ printf 'Uploading package with SCP...\n'
 scp ${scp_opts[@]+"${scp_opts[@]}"} "$work/smart-home.tar.gz" "$target:$remote_dir/smart-home.tar.gz"
 # Allocate a TTY only when interactive sudo can ask for a password.
 tty_opts=(); sudo_cmd='sudo -n'
-if [[ -t 0 && -t 1 ]]; then tty_opts=(-t); sudo_cmd=sudo; fi
+if [[ "$batch" == 0 && -t 0 && -t 1 ]]; then tty_opts=(-t); sudo_cmd=sudo; fi
 printf 'Installing on %s...\n' "$target"
 ssh ${ssh_opts[@]+"${ssh_opts[@]}"} ${tty_opts[@]+"${tty_opts[@]}"} "$target" \
     "cd '$remote_dir' && tar -xzf smart-home.tar.gz && if [ \"\$(id -u)\" = 0 ]; then bash scripts/deploy.sh --remote-install '$restart' '$health_url' '$caddy_ip' '$caddy_port'; else $sudo_cmd bash scripts/deploy.sh --remote-install '$restart' '$health_url' '$caddy_ip' '$caddy_port'; fi" | tee "$work/install.log"
