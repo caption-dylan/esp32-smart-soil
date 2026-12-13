@@ -3,6 +3,35 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
+# Read the effective process environment after restart; never source server.env.
+detect_health_url() {
+    local pid addr='' line port
+    pid="$(systemctl show smart-home -p MainPID --value)"
+    if [[ "$pid" =~ ^[1-9][0-9]*$ && -r "/proc/$pid/environ" ]]; then
+        while IFS= read -r -d '' line; do
+            case "$line" in SMART_HOME_ADDR=*) addr="${line#*=}";; esac
+        done < "/proc/$pid/environ"
+    elif [[ -r /etc/smart-home/server.env ]]; then
+        addr="$(awk '/^[[:space:]]*SMART_HOME_ADDR[[:space:]]*=/ {sub(/^[^=]*=[[:space:]]*/, ""); sub(/[[:space:]]+$/, ""); print}' /etc/smart-home/server.env | tail -n 1)"
+        case "$addr" in
+            \"*\") addr="${addr:1:${#addr}-2}" ;;
+            \'*\') addr="${addr:1:${#addr}-2}" ;;
+        esac
+    fi
+    addr="${addr:-127.0.0.1:8766}"
+    if [[ "$addr" =~ ^(127\.0\.0\.1|localhost|0\.0\.0\.0|):([1-9][0-9]{0,4})$ ]]; then
+        port="${BASH_REMATCH[2]}"
+        (( port <= 65535 )) || return 1
+        printf 'http://127.0.0.1:%s/healthz\n' "$port"
+    elif [[ "$addr" =~ ^(\[::\]|\[::1\]):([1-9][0-9]{0,4})$ ]]; then
+        port="${BASH_REMATCH[2]}"
+        (( port <= 65535 )) || return 1
+        printf 'http://[::1]:%s/healthz\n' "$port"
+    else
+        return 1
+    fi
+}
+
 # Internal entry point: invoked on the Linux host after SCP and extraction.
 if [[ "${1:-}" == --remote-install ]]; then
     [[ $# == 5 && "$(uname -s)" == Linux && "$(id -u)" == 0 ]] || fail 'Remote installation requires Linux and root.'
@@ -42,8 +71,23 @@ if [[ "${1:-}" == --remote-install ]]; then
             journalctl -u smart-home -n 30 --no-pager >&2 || true
             fail 'Service restart failed; check logs on the server.'
         fi
+        auto_health=0
+        if [[ -z "$health_url" ]]; then auto_health=1; fi
+        last_error="Service not ready"
+        checked_url=""
         for ((attempt=1; attempt<=15; attempt++)); do
-            if systemctl is-active --quiet smart-home && curl --noproxy '*' -fsS --max-time 2 "$health_url" >/dev/null 2>&1; then
+            if [[ "$auto_health" == 1 ]]; then
+                health_url="$(detect_health_url)" || health_url=""
+            fi
+            if [[ -n "$health_url" && "$checked_url" != "$health_url" ]]; then
+                printf 'Checking health: %s\n' "$health_url"
+                checked_url="$health_url"
+            fi
+            if [[ -z "$health_url" ]]; then
+                last_error="Cannot determine SMART_HOME_ADDR; specify --health-url."
+            elif ! systemctl is-active --quiet smart-home; then
+                last_error="smart-home.service is not active"
+            elif last_error="$(curl --noproxy '*' -fsS --max-time 2 -o /dev/null -w 'HTTP %{http_code}' "$health_url" 2>&1)" && [[ "$last_error" == "HTTP 200" ]]; then
                 printf 'Deployment healthy: %s\n' "$health_url"
                 if [[ -n "$caddy_ip" ]]; then
                     printf 'SMART_HOME_CHECK_PUBLIC_HTTPS\n'
@@ -53,6 +97,7 @@ if [[ "${1:-}" == --remote-install ]]; then
             sleep 1
         done
         journalctl -u smart-home -n 30 --no-pager >&2 || true
+        printf 'Health URL: %s\nLast check: %s\n' "${health_url:-undetected}" "$last_error" >&2
         fail 'Health check failed; deployment is not verified.'
     elif [[ "$was_active" == 1 ]]; then
         printf 'Installed; restart skipped. The running process may still use the old version.\n'
@@ -71,7 +116,7 @@ Usage: bash server/scripts/deploy.sh [options] user@host
   --public-key          Require SSH public-key authentication; no password fallback
   --batch               Noninteractive SSH/SCP (requires unlocked key or agent)
   --arch amd64|arm64    Target architecture (default: detect on server)
-  --health-url URL      Loopback health URL (overrides default backend port)
+  --health-url URL      Loopback health URL (default: detect server SMART_HOME_ADDR)
   --caddy-ip IP         Configure Caddy with a public IPv4 HTTPS certificate
   --caddy-port PORT     Shared HTTPS port (443 only)
   --backend-port PORT   Smart Home loopback port (default with Caddy: 8767)
@@ -128,7 +173,7 @@ if [[ -n "$caddy_ip" ]]; then
     command -v curl >/dev/null || fail 'curl is required for external HTTPS verification.'
 else
     [[ -z "$caddy_port" && -z "$backend_port" ]] || fail '--caddy-port and --backend-port require --caddy-ip; use --health-url for manual deployments.'
-    health_url="${health_url:-http://127.0.0.1:8766/healthz}"
+    # Empty URL requests remote detection after restart.
 fi
 public_origin=""
 if [[ -n "$caddy_ip" ]]; then
