@@ -322,16 +322,31 @@ private struct ManagementSwipeTouchSurface: UIViewRepresentable {
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard parent.enabled else { return false }
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
-            let velocity = pan.velocity(in: pan.view?.window)
+            // Classify by the initial displacement, not a noisy instantaneous
+            // velocity sample. A modest diagonal allowance suits thumb swipes.
             let translation = pan.translation(in: pan.view?.window)
-            let direction = abs(velocity.x) + abs(velocity.y) > 1 ? velocity : translation
-            return abs(direction.x) > abs(direction.y)
+            let velocity = pan.velocity(in: pan.view?.window)
+            let direction = abs(translation.x) + abs(translation.y) >= 1 ? translation : velocity
+            return abs(direction.x) > abs(direction.y) * 1.15
+        }
+
+        // Let the row's horizontal recognizer decide first. For a vertical
+        // gesture it fails immediately and the scroll view proceeds normally.
+        // For a horizontal gesture it begins, preventing the enclosing scroll
+        // pan (and pull-to-refresh) from also recognizing the same touch.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard parent.enabled, gestureRecognizer is UIPanGestureRecognizer,
+                  let scroll = otherGestureRecognizer.view as? UIScrollView,
+                  let rowView = gestureRecognizer.view,
+                  rowView.isDescendant(of: scroll) else { return false }
+            return otherGestureRecognizer === scroll.panGestureRecognizer
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let scroll = otherGestureRecognizer.view as? UIScrollView else { return false }
-            return otherGestureRecognizer === scroll.panGestureRecognizer
+            // Never run a row swipe alongside the vertical scroll pan.
+            false
         }
 
         @objc func tapped(_ recognizer: UITapGestureRecognizer) {

@@ -185,9 +185,14 @@ final class StudioAcceptanceTests: XCTestCase {
         let unbind = app.buttons["解除绑定 Smart Soil"].firstMatch
         XCTAssertFalse(unbind.exists && unbind.isHittable)
         let closedFrame = row.frame
-        row.swipeLeft()
+        // A thumb swipe often contains a small vertical component. It must
+        // move the row horizontally without scrolling the entire page.
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.25))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.75))
+        start.press(forDuration: 0.05, thenDragTo: end)
         XCTAssertTrue(unbind.waitForExistence(timeout: 10))
         XCTAssertTrue(unbind.isHittable)
+        XCTAssertEqual(row.frame.minY, closedFrame.minY, accuracy: 2, "A horizontal swipe must not scroll vertically")
         XCTAssertLessThan(row.frame.minX, closedFrame.minX - 8, "The leading edge must move too")
         XCTAssertLessThan(row.frame.maxX, closedFrame.maxX - 20, "The entire item should translate left")
         // Wait past the settling animation to verify release does not close the row.
