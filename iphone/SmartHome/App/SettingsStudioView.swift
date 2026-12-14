@@ -72,10 +72,8 @@ private struct SettingsMenuGroup: View {
     private let horizontalInset: CGFloat = 20
     private let iconWidth: CGFloat = 24
     private let itemSpacing: CGFloat = 10
-    private var verticalInset: CGFloat {
-        if #available(iOS 26.0, *) { return 16 }
-        return 8
-    }
+    private let minimumRowHeight: CGFloat = 52
+    private let verticalInset: CGFloat = 8
 
     var body: some View {
         VStack(spacing: 0) {
@@ -115,8 +113,10 @@ private struct SettingsMenuGroup: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
-            .frame(minHeight: 44)
+            // Apply the minimum to the entire padded hit target, rather
+            // than adding vertical padding on top of a minimum content height.
             .padding(.vertical, verticalInset)
+            .frame(minHeight: minimumRowHeight)
             .padding(.horizontal, horizontalInset)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
