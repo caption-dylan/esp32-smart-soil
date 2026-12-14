@@ -46,9 +46,9 @@ struct PendingSetupSection: View {
     @State private var disconnected = false
 
     var body: some View {
-        Section {
+        ManagementSection(title: "未完成绑定", footer: "下拉刷新记录，向左滑动删除未完成或已过期的配网会话及对应的旧配对缓存，不会解除已完成绑定。", palette: palette) {
             if diagnostics == nil || !started {
-                Text("请先连接远端服务。").foregroundStyle(.secondary)
+                Text("请先连接远端服务。").modifier(ManagementNotice(palette: palette))
             } else {
                 HStack {
                     Text(list.feedback ?? (list.loaded ? (list.records.isEmpty ? "暂无未完成绑定记录" : "共 \(list.records.count) 条未完成绑定记录") : "尚未读取记录"))
@@ -57,7 +57,7 @@ struct PendingSetupSection: View {
                     Spacer(minLength: 8)
                     DeferredRequestSpinner(busy: busy && !removing).frame(width: 22, height: 22)
                 }.frame(minHeight: 44)
-                    .modifier(StudioRowTheme())
+                    .modifier(ManagementNotice(palette: palette))
                     .contentTransition(.identity)
                 ForEach(list.records) { record in
                     let delete = ManagementSwipeAction(label: "删除未完成记录 " + record.hardwareID,
@@ -78,10 +78,6 @@ struct PendingSetupSection: View {
                     }
                 }
             }
-        } header: {
-            Text("未完成绑定")
-        } footer: {
-            Text("下拉刷新记录，向左滑动删除未完成或已过期的配网会话及对应的旧配对缓存，不会解除已完成绑定。")
         }
         .task(id: started) { if started && !list.loaded { await list.reload(using: diagnostics) } }
         .sheet(item: $selected) { record in
@@ -99,7 +95,7 @@ struct PendingSetupSection: View {
                 .navigationTitle("删除未完成记录")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button { selected = nil } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
+                    SheetToolbarItem(placement: .cancellationAction) { Button { selected = nil } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
                 }
             }.interactiveDismissDisabled(busy)
                 .modifier(StudioCompactSheet(height: nil))

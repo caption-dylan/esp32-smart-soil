@@ -190,8 +190,8 @@ struct DeviceConfigEditor: View {
             .navigationTitle("养护设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(saving) }
-                ToolbarItem(placement: .confirmationAction) {
+                SheetToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(saving) }
+                SheetToolbarItem(placement: .confirmationAction) {
                     Button {
                         guard canSave else { return }
                         let value = draft

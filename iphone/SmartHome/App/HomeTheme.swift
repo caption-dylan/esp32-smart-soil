@@ -444,7 +444,8 @@ struct StableWaterButtonStyle: ButtonStyle {
     }
 }
 
-// Sheet toolbar actions use the native toolbar appearance and a stable icon-sized target.
+// Draw the round surface ourselves rather than nesting a wide label inside
+// the system's capsule-shaped shared toolbar background.
 struct SheetActionLabel: View {
     let title: String
     let symbol: String
@@ -456,15 +457,51 @@ struct SheetActionLabel: View {
                 ProgressView().controlSize(.small)
             } else {
                 Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
             }
         }
+        .frame(width: 34, height: 34)
+        .modifier(SheetActionSurface())
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
+        .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(busy ? "正在处理" : "")
         .transaction { $0.animation = nil }
+    }
+}
+
+private struct SheetActionSurface: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            content.background(.thinMaterial, in: Circle())
+        }
+#else
+        content.background(.thinMaterial, in: Circle())
+#endif
+    }
+}
+
+// Keep native toolbar positioning, but suppress its extra shared pill on iOS 26.
+struct SheetToolbarItem<Content: View>: ToolbarContent {
+    let placement: ToolbarItemPlacement
+    @ViewBuilder let content: () -> Content
+
+    @ToolbarContentBuilder var body: some ToolbarContent {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: placement) { content().buttonStyle(.plain) }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: placement) { content().buttonStyle(.plain) }
+        }
+#else
+        ToolbarItem(placement: placement) { content().buttonStyle(.plain) }
+#endif
     }
 }
 

@@ -61,11 +61,11 @@ struct AutomationTimeWheel: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                SheetToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }
                         .accessibilityLabel("取消")
                 }
-                ToolbarItem(placement: .confirmationAction) {
+                SheetToolbarItem(placement: .confirmationAction) {
                     Button {
                         onCommit(String(format: "%02d:%02d", hour, minute))
                         dismiss()

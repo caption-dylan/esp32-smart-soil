@@ -96,7 +96,7 @@ struct WelcomePermissionView: View {
             .tint(palette.accent)
             .navigationTitle("使用帮助")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button { dismiss() } label: { SheetActionLabel(title: "完成", symbol: "checkmark") }.accessibilityLabel("完成").disabled(model.observation == .checking) } }
+            .toolbar { SheetToolbarItem(placement: .confirmationAction) { Button { dismiss() } label: { SheetActionLabel(title: "完成", symbol: "checkmark") }.accessibilityLabel("完成").disabled(model.observation == .checking) } }
         }.interactiveDismissDisabled(model.observation == .checking)
             .onAppear { if model.observation != .checking { lastObservation = model.observation } }
             .onChange(of: model.observation) { _, value in

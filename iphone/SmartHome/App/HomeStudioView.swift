@@ -111,7 +111,7 @@ struct HomeStudioRoot: View {
                 NavigationStack {
                     ContentUnavailableView("请先创建家庭", systemImage: "house", description: Text("设备必须绑定到一个家庭。"))
                         .navigationTitle("添加设备")
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button { showingAdd = false } label: { SheetActionLabel(title: "关闭", symbol: "xmark") }.accessibilityLabel("关闭") } }
+                        .toolbar { SheetToolbarItem(placement: .cancellationAction) { Button { showingAdd = false } label: { SheetActionLabel(title: "关闭", symbol: "xmark") }.accessibilityLabel("关闭") } }
                 }
             }
         }

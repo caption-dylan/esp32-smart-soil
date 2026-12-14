@@ -188,7 +188,13 @@ final class StudioAcceptanceTests: XCTestCase {
         row.swipeLeft()
         XCTAssertTrue(unbind.waitForExistence(timeout: 10))
         XCTAssertTrue(unbind.isHittable)
+        XCTAssertLessThan(row.frame.minX, closedFrame.minX - 8, "The leading edge must move too")
         XCTAssertLessThan(row.frame.maxX, closedFrame.maxX - 20, "The entire item should translate left")
+        // Wait past the settling animation to verify release does not close the row.
+        let closesUnexpectedly = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false OR hittable == false"), object: unbind)
+        closesUnexpectedly.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [closesUnexpectedly], timeout: 0.7), .completed)
         XCTAssertEqual(unbind.frame.width, unbind.frame.height, accuracy: 2, "Swipe action should be circular")
         XCTAssertEqual(unbind.frame.width, 48, accuracy: 2)
         capture("management-icon-only-swipe")

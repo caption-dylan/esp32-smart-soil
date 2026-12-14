@@ -70,6 +70,44 @@ struct SettingsMenu: View {
 }
 
 
+struct ManagementSection<Content: View>: View {
+    let title: String
+    var footer: String? = nil
+    let palette: HomePalette
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.secondary)
+                .padding(.horizontal, 22)
+                .padding(.top, 10)
+                .accessibilityAddTraits(.isHeader)
+            content()
+            if let footer {
+                Text(footer).font(.footnote).foregroundStyle(palette.secondary)
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 8)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct ManagementNotice: ViewModifier {
+    let palette: HomePalette
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(palette.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 18)
+    }
+}
+
 // Phone-style swipe: translate the complete card, never resize its content or
 // clip it to the original rounded mask. Circular actions occupy their own lane.
 struct ManagementSwipeAction {
@@ -88,22 +126,26 @@ struct ManagementSwipeRow<LabelContent: View>: View {
     let actions: [ManagementSwipeAction]
     let onTap: (() -> Void)?
     @ViewBuilder let label: () -> LabelContent
-    @GestureState private var horizontalDrag: CGFloat? = nil
+    private enum DragAxis { case horizontal, vertical }
+    @GestureState private var gestureActive = false
+    @State private var dragAxis: DragAxis?
+    @State private var dragStart: CGFloat?
+    @State private var dragTranslation: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let radius: CGFloat = 16
     private let actionDiameter: CGFloat = 48
     private let spacing: CGFloat = 8
     private let revealGap: CGFloat = 10
-    private let trailingInset: CGFloat = 2
+    private let horizontalInset: CGFloat = 18
     private var isOpen: Bool { openedRow == id }
     private var actionsWidth: CGFloat {
         CGFloat(actions.count) * actionDiameter + CGFloat(max(0, actions.count - 1)) * spacing
     }
-    private var maxReveal: CGFloat { actionsWidth + revealGap + trailingInset }
+    private var maxReveal: CGFloat { actionsWidth + revealGap }
     private var reveal: CGFloat {
         guard enabled, !actions.isEmpty else { return 0 }
-        return min(maxReveal, max(0, (isOpen ? maxReveal : 0) - (horizontalDrag ?? 0)))
+        return min(maxReveal, max(0, (dragStart ?? (isOpen ? maxReveal : 0)) - dragTranslation))
     }
     private var progress: CGFloat { reveal / maxReveal }
     private var settleAnimation: Animation? {
@@ -114,6 +156,7 @@ struct ManagementSwipeRow<LabelContent: View>: View {
     @ViewBuilder private var cardContent: some View {
         if let onTap {
             Button {
+                guard dragAxis != .horizontal else { return }
                 if openedRow != nil { closeOpenRow() }
                 else { onTap() }
             } label: {
@@ -154,11 +197,11 @@ struct ManagementSwipeRow<LabelContent: View>: View {
                         .accessibilityLabel(action.label)
                     }
                 }
-                .padding(.trailing, trailingInset)
+                .padding(.trailing, horizontalInset)
                 .offset(x: maxReveal - reveal)
                 .opacity(Double(progress))
                 .accessibilityHidden(!isOpen)
-                .allowsHitTesting(isOpen && horizontalDrag == nil)
+                .allowsHitTesting(isOpen && dragStart == nil)
                 .transition(.identity)
             }
 
@@ -173,45 +216,82 @@ struct ManagementSwipeRow<LabelContent: View>: View {
                 .background(palette.surface, in: cardShape)
                 .clipShape(cardShape)
                 .contentShape(cardShape)
-                .simultaneousGesture(swipeGesture)
+                .padding(.horizontal, horizontalInset)
                 .offset(x: -reveal)
         }
-        // Only the rectangular viewport clips offscreen content; the moving card
-        // retains its own four corners and the action circles are never stretched.
-        .clipped()
+        // The viewport is the full scroll width, not the original card bounds.
+        // The stable container receives the drag, even when the card moves away.
+        .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .listRowInsets(EdgeInsets(top: 3, leading: 0, bottom: 3, trailing: 0))
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
+        .simultaneousGesture(swipeGesture)
+        .onChange(of: gestureActive) { _, active in
+            if !active && dragStart != nil {
+                withAnimation(settleAnimation) { resetDrag() }
+            } else if !active {
+                dragAxis = nil
+            }
+        }
         .onChange(of: enabled) { _, available in
-            if !available && isOpen { closeOpenRow() }
+            if !available {
+                resetDrag()
+                if isOpen { closeOpenRow() }
+            }
         }
     }
 
     private var swipeGesture: some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .global)
-            .updating($horizontalDrag) { value, state, transaction in
+        DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .updating($gestureActive) { _, active, _ in active = true }
+            .onChanged { value in
                 guard enabled, !actions.isEmpty else { return }
-                if state != nil || abs(value.translation.width) > abs(value.translation.height) * 1.25 {
-                    transaction.animation = nil
-                    state = value.translation.width
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if dragAxis == nil {
+                    guard max(abs(dx), abs(dy)) >= 8 else { return }
+                    dragAxis = abs(dx) >= abs(dy) ? .horizontal : .vertical
+                    if dragAxis == .horizontal {
+                        dragStart = isOpen ? maxReveal : 0
+                        if !isOpen && dx < 0 && openedRow != nil {
+                            withAnimation(settleAnimation) { openedRow = nil }
+                        }
+                    }
                 }
+                guard dragAxis == .horizontal else { return }
+                dragTranslation = dx
             }
             .onEnded { value in
-                guard enabled, !actions.isEmpty,
-                      abs(value.translation.width) > abs(value.translation.height) * 1.25 else { return }
-                let distance = value.translation.width
+                guard enabled, !actions.isEmpty else { resetDrag(); return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                // Preserve the initial axis lock rather than rejecting a slightly
+                // diagonal release. The final position is committed independently.
+                guard dragAxis != .vertical,
+                      dragAxis == .horizontal || abs(dx) >= abs(dy) else {
+                    resetDrag(); return
+                }
                 let projected = value.predictedEndTranslation.width
-                if distance < -24 || (distance < -12 && projected < -45) {
-                    withAnimation(settleAnimation) { openedRow = id }
-                } else if isOpen && (distance > 24 || (distance > 12 && projected > 45)) {
-                    closeOpenRow()
+                let wasOpen = isOpen
+                let shouldOpen = wasOpen
+                    ? !(dx >= 14 || (dx >= 7 && projected >= 25))
+                    : dx <= -14 || (dx <= -7 && projected <= -25)
+                withAnimation(settleAnimation) {
+                    openedRow = shouldOpen ? id : (wasOpen ? nil : openedRow)
+                    resetDrag()
                 }
             }
     }
 
+    private func resetDrag() {
+        dragStart = nil
+        dragTranslation = 0
+        dragAxis = nil
+    }
+
     private func closeOpenRow() {
-        withAnimation(settleAnimation) { openedRow = nil }
+        withAnimation(settleAnimation) {
+            openedRow = nil
+            resetDrag()
+        }
     }
 
     private func run(_ action: ManagementSwipeAction) {
@@ -332,17 +412,22 @@ struct SettingsDetail: View {
     }
     @ViewBuilder private var content: some View {
         if isManagement {
-            // Native List retains scrolling and refresh; rows own their swipe masks.
-            List {
-                switch category {
-                case .homes: homes
-                case .rooms: rooms
-                case .devices: devices
-                default: EmptyView()
+            // Use a full-width scroll viewport: List cells otherwise clip the
+            // leading edge at the original row inset during a horizontal drag.
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    switch category {
+                    case .homes: homes
+                    case .rooms: rooms
+                    case .devices: devices
+                    default: EmptyView()
+                    }
                 }
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
             }
-            .listStyle(.insetGrouped)
-            .modifier(StudioListTheme())
+            .background(palette.background)
+            .tint(palette.accent)
         } else if category == .connection || category == .identity {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -408,16 +493,17 @@ struct SettingsDetail: View {
     }
 
     @ViewBuilder private var loadNotice: some View {
-        if !started { Section { Text("请先在连接与诊断中配置服务地址。").foregroundStyle(palette.secondary) }.modifier(StudioRowTheme()) }
-        else if model.refreshFailed || model.phase != .ready {
-            Section { Text(model.refreshFailed ? "刷新失败，保留上次记录。请下拉重试。" : "下拉刷新家庭数据").foregroundStyle(palette.secondary) }
-                .modifier(StudioRowTheme())
+        if !started {
+            Text("请先在连接与诊断中配置服务地址。").modifier(ManagementNotice(palette: palette))
+        } else if model.refreshFailed || model.phase != .ready {
+            Text(model.refreshFailed ? "刷新失败，保留上次记录。请下拉重试。" : "下拉刷新家庭数据")
+                .modifier(ManagementNotice(palette: palette))
         }
     }
     @ViewBuilder private var homes: some View {
         loadNotice
-        Section {
-            if model.homes.isEmpty { Text("暂无家庭").foregroundStyle(palette.secondary).modifier(StudioRowTheme()) }
+        ManagementSection(title: "所有家庭", footer: "点击家庭可编辑，向左滑动可切换当前家庭或删除。只能删除不含房间及设备的家庭。", palette: palette) {
+            if model.homes.isEmpty { Text("暂无家庭").modifier(ManagementNotice(palette: palette)) }
             ForEach(model.homes) { home in
                 let id = "settings.editHome." + home.id
                 let canDelete = writable && !model.rooms.contains { $0.homeId == home.id }
@@ -447,13 +533,13 @@ struct SettingsDetail: View {
                     }.frame(minHeight: 44)
                 }
             }
-        } header: { Text("所有家庭") } footer: { Text("点击家庭可编辑，向左滑动可切换当前家庭或删除。只能删除不含房间及设备的家庭。") }
+        }
     }
     @ViewBuilder private var rooms: some View {
         loadNotice
         ForEach(model.homes) { home in
             let homeRooms = model.rooms.filter { $0.homeId == home.id }
-            Section(home.name) {
+            ManagementSection(title: home.name, palette: palette) {
                 ForEach(homeRooms) { room in
                     let delete = ManagementSwipeAction(label: "删除房间 " + room.name, symbol: "trash",
                                                        tint: .red, enabled: writable && !model.cards.contains { $0.device.roomId == room.id }) {
@@ -472,11 +558,11 @@ struct SettingsDetail: View {
                     }
                 }
                 if homeRooms.isEmpty {
-                    Text("暂无房间").foregroundStyle(palette.secondary).modifier(StudioRowTheme())
+                    Text("暂无房间").modifier(ManagementNotice(palette: palette))
                 }
             }
         }
-        if model.homes.isEmpty { Section { Text("请先创建家庭。") } }
+        if model.homes.isEmpty { Text("请先创建家庭。").modifier(ManagementNotice(palette: palette)) }
     }
     @ViewBuilder private var devices: some View {
         loadNotice
@@ -486,7 +572,7 @@ struct SettingsDetail: View {
         }
         ForEach(model.homes) { home in
             let homeCards = model.cards.filter { $0.device.homeId == home.id }
-            Section(home.name) {
+            ManagementSection(title: home.name, palette: palette) {
                 ForEach(homeCards) { card in
                     let unbind = ManagementSwipeAction(label: "解除绑定 " + card.device.name, symbol: "link",
                                                        tint: .red, enabled: writable) {
@@ -508,11 +594,11 @@ struct SettingsDetail: View {
                     }
                 }
                 if homeCards.isEmpty {
-                    Text("暂无设备").foregroundStyle(palette.secondary).modifier(StudioRowTheme())
+                    Text("暂无设备").modifier(ManagementNotice(palette: palette))
                 }
             }
         }
-        if model.homes.isEmpty && started { Section { Text("请先创建家庭。").foregroundStyle(.secondary) } }
+        if model.homes.isEmpty && started { Text("请先创建家庭。").modifier(ManagementNotice(palette: palette)) }
     }
     private var serverCheckMessage: String {
         switch server.state {
@@ -666,7 +752,7 @@ struct SettingsDetail: View {
             .background(palette.background)
             .navigationTitle(kind == .remote ? "远端服务地址" : "局域网设备")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button { connectionEditor = nil } label: { SheetActionLabel(title: "完成", symbol: "checkmark") }.accessibilityLabel("完成").disabled(server.checking || diagnosticBusy) } }
+            .toolbar { SheetToolbarItem(placement: .confirmationAction) { Button { connectionEditor = nil } label: { SheetActionLabel(title: "完成", symbol: "checkmark") }.accessibilityLabel("完成").disabled(server.checking || diagnosticBusy) } }
             .sheet(isPresented: $scanningServer) {
                 ServerQRScanView { value in
                     guard server.applyScannedAddress(value) else { return false }
@@ -897,8 +983,8 @@ struct DeviceLocationEditor: View {
                 .modifier(StudioListTheme())
                 .navigationTitle("编辑设备").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
-                    ToolbarItem(placement: .confirmationAction) {
+                    SheetToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
+                    SheetToolbarItem(placement: .confirmationAction) {
                         Button {
                             busy = true
                             Task {
@@ -942,8 +1028,8 @@ private struct SettingsNameEditor: View {
                 .modifier(StudioListTheme())
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
-                    ToolbarItem(placement: .confirmationAction) {
+                    SheetToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
+                    SheetToolbarItem(placement: .confirmationAction) {
                         Button {
                             busy = true
                             Task {
@@ -991,7 +1077,7 @@ private struct SettingsDeleteView: View {
             }.disabled(busy)
                 .modifier(StudioListTheme())
                 .navigationTitle(device ? "解除绑定" : "删除确认").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) } }
+                .toolbar { SheetToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) } }
         }.interactiveDismissDisabled(busy)
     }
 }
