@@ -5,6 +5,8 @@ struct HomeDeviceCardView: View {
     let card: HomeDeviceCard
     let palette: HomePalette
     let feedback: HomeActionFeedback?
+    let stopFeedback: StopWateringFeedback?
+    let stopAllowed: Bool
     let busy: Bool
     let startAllowed: Bool
     let wateringBlockedReason: String?
@@ -122,21 +124,16 @@ struct HomeDeviceCardView: View {
                 } label: {
                     WateringActionLabel(title: "开启浇水", running: stopping, busy: busy,
                                         reason: reason, cooldownDeadline: nil,
-                                        feedback: feedback, reading: card.reading)
+                                        feedback: feedback, reading: card.reading, stopFeedback: stopFeedback)
                 }
                 .buttonStyle(StableWaterButtonStyle(tint: palette.accent, filled: false,
-                                                    waiting: busy, running: stopping))
+                                                    waiting: busy, running: stopping, stopFeedback: stopFeedback))
                 .disabled(stopping || busy || refreshing || !startAllowed)
                 .accessibilityLabel("开启 " + card.device.name + " 浇水")
                 .accessibilityIdentifier((favorite ? "favoriteWater." : "water.") + card.id)
                 .modifier(WateringConfirmation(isPresented: $confirmingWater, seconds: confirmedSeconds, onConfirm: startWater))
-                Button(action: water) {
-                    Label("关闭浇水", systemImage: "stop.circle")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.bordered)
-                .tint(palette.danger)
-                .disabled(!stopping || busy || refreshing)
+                StopWateringButton(palette: palette, feedback: stopFeedback,
+                                   allowed: stopAllowed, action: water)
                 .accessibilityIdentifier((favorite ? "favoriteStopWater." : "stopWater.") + card.id)
             }
         }

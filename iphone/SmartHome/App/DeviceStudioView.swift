@@ -235,25 +235,22 @@ struct DeviceStudioView: View {
             } label: {
                 WateringActionLabel(title: "开启浇水", running: stopping, busy: model.isBusy(deviceID),
                                     reason: reason, cooldownDeadline: nil,
-                                    feedback: model.feedback[deviceID], reading: card.reading)
+                                    feedback: model.feedback[deviceID], reading: card.reading,
+                                    stopFeedback: model.stopFeedback[deviceID])
             }
             .buttonStyle(StableWaterButtonStyle(tint: palette.accent, filled: true,
-                                                waiting: model.isBusy(deviceID), running: stopping))
+                                                waiting: model.isBusy(deviceID), running: stopping,
+                                                stopFeedback: model.stopFeedback[deviceID]))
             .disabled(stopping || model.isBusy(deviceID) || model.refreshing || !model.startAllowed(deviceID))
             .accessibilityLabel("开启浇水")
             .accessibilityIdentifier("detailWater." + deviceID)
             .modifier(WateringConfirmation(isPresented: $confirmingWater, seconds: confirmedSeconds) { seconds in
                 Task { await model.water(deviceID: deviceID, enabled: true, duration: seconds) }
             })
-            Button {
+            StopWateringButton(palette: palette, feedback: model.stopFeedback[deviceID],
+                               allowed: model.stopAllowed(deviceID)) {
                 Task { await model.water(deviceID: deviceID, enabled: false) }
-            } label: {
-                Label("关闭浇水", systemImage: "stop.circle")
-                    .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .buttonStyle(.bordered)
-            .tint(palette.danger)
-            .disabled(!stopping || model.isBusy(deviceID) || model.refreshing)
             .accessibilityIdentifier("detailStopWater." + deviceID)
             Text("手动浇水不受湿度阈值限制；支持连续手动启动的固件无需等待冷却，仍保留限时停止与异常保护。").font(.caption).foregroundStyle(palette.secondary)
         }

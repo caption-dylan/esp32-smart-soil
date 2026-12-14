@@ -127,6 +127,7 @@ struct WateringActionLabel: View {
     let cooldownDeadline: Date?
     let feedback: HomeActionFeedback?
     var reading: DeviceReading? = nil
+    var stopFeedback: StopWateringFeedback? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
@@ -190,6 +191,17 @@ struct WateringActionLabel: View {
                 DeferredRequestSpinner(busy: busy, placeholderSymbol: reason == nil ? "drop" : "lock.shield")
                     .font(.system(size: 30, weight: .regular))
                     .frame(width: 38, height: 38)
+                    .overlay {
+                        StopCompletionTail(feedback: stopFeedback) { progress, startedAt in
+                            // Integrate a linearly decelerating angular velocity.
+                            let base = startedAt.timeIntervalSinceReferenceDate
+                                .truncatingRemainder(dividingBy: 1.05) / 1.05 * 360
+                            let angle = base + (360 / 1.05) * 0.35 * (progress - progress * progress / 2)
+                            WateringImpeller(angle: angle)
+                                .foregroundStyle(.white)
+                                .opacity(1 - progress)
+                        }
+                    }
             }
             VStack(alignment: .leading, spacing: 5) {
                 Text(normalTitle).font(.system(size: 16, weight: .semibold))
@@ -406,6 +418,7 @@ struct StableWaterButtonStyle: ButtonStyle {
     let filled: Bool
     let waiting: Bool
     let running: Bool
+    var stopFeedback: StopWateringFeedback? = nil
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var scheme
 
@@ -429,6 +442,15 @@ struct StableWaterButtonStyle: ButtonStyle {
                         RadialGradient(colors: [Color(hex: 0x93E3E4).opacity(79.0 / 255), .clear],
                                        center: UnitPoint(x: 0.18, y: 0), startRadius: 0, endRadius: 180)
                         WateringRainField()
+                    } else {
+                        StopCompletionTail(feedback: stopFeedback) { progress, _ in
+                            ZStack {
+                                LinearGradient(colors: [Color(hex: 0x298994), Color(hex: 0x176778), Color(hex: 0x22576B)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                                WateringRainField()
+                            }
+                            .opacity(1 - progress)
+                        }
                     }
                 }
                 .clipShape(shape)
@@ -441,6 +463,161 @@ struct StableWaterButtonStyle: ButtonStyle {
             }
             .contentShape(shape)
             .transaction { $0.animation = nil; $0.disablesAnimations = true }
+    }
+}
+
+// Stop Motion 1.0. Read-only, timestamp-based animations; no animation
+// completion callback is allowed to send a command or change device state.
+private struct StopCompletionTail<Content: View>: View {
+    let feedback: StopWateringFeedback?
+    @ViewBuilder let content: (Double, Date) -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var expired: Date?
+    private let duration = 0.35
+
+    var body: some View {
+        Group {
+            if !reduceMotion, scenePhase == .active,
+               let feedback, feedback.phase == .confirmed, expired != feedback.changedAt,
+               Date().timeIntervalSince(feedback.changedAt) < duration {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                    let progress = min(1, max(0, timeline.date.timeIntervalSince(feedback.changedAt) / duration))
+                    content(progress, feedback.changedAt)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: feedback) {
+            guard let feedback, feedback.phase == .confirmed else { return }
+            let remaining = max(0, duration - Date().timeIntervalSince(feedback.changedAt))
+            do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+            expired = feedback.changedAt
+        }
+    }
+}
+
+struct StopWateringButton: View {
+    let palette: HomePalette
+    let feedback: StopWateringFeedback?
+    let allowed: Bool
+    let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var expiredCompletion: Date?
+
+    private var phase: StopWateringPhase? {
+        guard let feedback else { return nil }
+        if feedback.phase == .confirmed,
+           (expiredCompletion == feedback.changedAt ||
+            Date().timeIntervalSince(feedback.changedAt) >= 1.2) { return nil }
+        return feedback.phase
+    }
+
+    private var title: String {
+        switch phase {
+        case .stopping: return "正在停止…"
+        case .confirmed: return "已停止"
+        case .rejected: return allowed ? "停止失败 · 重试" : "停止失败"
+        case .uncertain: return "停止结果待确认"
+        case nil: return "关闭浇水"
+        }
+    }
+
+    private var tint: Color {
+        switch phase {
+        case .confirmed: return palette.accent
+        case .uncertain: return palette.warning
+        case .stopping, .rejected: return palette.danger
+        case nil: return allowed ? palette.danger : palette.secondary
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if phase == .stopping || phase == .confirmed {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0,
+                                            paused: reduceMotion || scenePhase != .active)) { timeline in
+                        let elapsed = max(0, timeline.date.timeIntervalSince(feedback?.changedAt ?? timeline.date))
+                        motionLabel(elapsed: reduceMotion ? 0.35 : elapsed)
+                    }
+                } else {
+                    motionLabel(elapsed: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .disabled(!allowed || phase == .stopping || phase == .confirmed)
+        .accessibilityLabel(title)
+        .transaction { $0.animation = nil }
+        .task(id: feedback) {
+            guard let feedback, feedback.phase == .confirmed else { return }
+            let remaining = max(0, 1.2 - Date().timeIntervalSince(feedback.changedAt))
+            do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+            expiredCompletion = feedback.changedAt
+        }
+    }
+
+    private func motionLabel(elapsed: Double) -> some View {
+        let waiting = phase == .stopping
+        let confirmed = phase == .confirmed
+        let travel = elapsed.truncatingRemainder(dividingBy: 1.1) / 1.1
+        let press = waiting && !reduceMotion && elapsed < 0.18
+            ? 1 - 0.12 * sin(Double.pi * elapsed / 0.18) : 1
+        let success = reduceMotion ? 1 : min(1, elapsed / 0.30)
+        return HStack(spacing: 8) {
+            ZStack {
+                if waiting {
+                    Circle().stroke(tint.opacity(0.18), lineWidth: 1.7)
+                    Circle().trim(from: 0, to: 0.70)
+                        .stroke(tint, style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
+                        .rotationEffect(.degrees(reduceMotion ? -90 : travel * 360 - 90))
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(tint)
+                        .frame(width: 8, height: 8)
+                        .scaleEffect(press)
+                } else if confirmed {
+                    Circle().stroke(tint, lineWidth: 1.7)
+                    Path { path in
+                        path.move(to: CGPoint(x: 5, y: 10))
+                        path.addLine(to: CGPoint(x: 9, y: 14))
+                        path.addLine(to: CGPoint(x: 16, y: 6))
+                    }
+                    .trimmedPath(from: 0, to: success)
+                    .stroke(tint, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                } else {
+                    Image(systemName: phase == .uncertain ? "exclamationmark.circle" :
+                          phase == .rejected ? "arrow.clockwise" : "stop.circle")
+                        .font(.system(size: 19, weight: .medium))
+                }
+            }
+            .frame(width: 20, height: 20)
+            .accessibilityHidden(true)
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .background {
+            ZStack {
+                // Keep the control geometry stable and animate only its contents.
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(tint.opacity(allowed || phase != nil ? 0.11 : 0.06))
+                if waiting && !reduceMotion {
+                    LinearGradient(colors: [.clear, tint.opacity(0.13), .clear],
+                                   startPoint: UnitPoint(x: travel - 0.6, y: 0),
+                                   endPoint: UnitPoint(x: travel + 0.6, y: 1))
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+        }
     }
 }
 

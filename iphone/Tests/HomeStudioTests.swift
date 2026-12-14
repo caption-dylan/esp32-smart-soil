@@ -46,6 +46,49 @@ final class HomeStudioTests: XCTestCase {
         XCTAssertFalse(model.startAllowed("mock-soil"))
         await model.water(deviceID: "mock-soil", enabled: false)
         XCTAssertEqual(model.card("mock-soil")?.reading?.state.pumpEnabled, false)
+        XCTAssertEqual(model.stopFeedback["mock-soil"]?.phase, .confirmed)
+        XCTAssertFalse(model.stopAllowed("mock-soil"))
+    }
+
+    @MainActor
+    func testStopReceiptDoesNotConfirmPhysicalPumpUntilNewReading() async throws {
+        let repository = DelayedStopRepository()
+        let model = HomeStudioModel(repository: repository, isDemo: true)
+        let id = "mock-soil"
+        await model.load()
+        await model.water(deviceID: id, enabled: true, duration: 10)
+        XCTAssertTrue(model.stopAllowed(id))
+        await model.water(deviceID: id, enabled: false)
+        XCTAssertEqual(model.feedback[id], .confirmed)
+        XCTAssertEqual(model.stopFeedback[id]?.phase, .stopping)
+        XCTAssertEqual(model.card(id)?.reading?.state.pumpEnabled, true)
+        XCTAssertFalse(model.stopAllowed(id), "Do not send duplicate stops while waiting")
+        await model.water(deviceID: id, enabled: false)
+        let writes = await repository.stopCount()
+        XCTAssertEqual(writes, 1)
+        model.expireReadings(now: Date().addingTimeInterval(13))
+        XCTAssertEqual(model.stopFeedback[id]?.phase, .uncertain)
+        XCTAssertTrue(model.stopAllowed(id), "Allow an explicit retry when still live and running")
+        try await repository.publishStop()
+        await model.refreshReadings()
+        XCTAssertEqual(model.stopFeedback[id]?.phase, .confirmed)
+        XCTAssertEqual(model.card(id)?.reading?.state.pumpEnabled, false)
+        XCTAssertFalse(model.stopAllowed(id))
+    }
+
+    @MainActor
+    func testStopFailureAndUnknownDoNotPlaySuccess() async {
+        for reject in [true, false] {
+            let repository = DelayedStopRepository(reject: reject, unknown: !reject)
+            let model = HomeStudioModel(repository: repository, isDemo: true)
+            let id = "mock-soil"
+            await model.load()
+            await model.water(deviceID: id, enabled: true, duration: 10)
+            await model.water(deviceID: id, enabled: false)
+            XCTAssertEqual(model.stopFeedback[id]?.phase, reject ? .rejected : .uncertain)
+            XCTAssertTrue(model.card(id)?.canStop == true)
+            XCTAssertTrue(model.stopAllowed(id))
+        }
     }
     @MainActor
     func testUnconfiguredRepositoryNeverCreatesDemoData() async {
@@ -228,4 +271,38 @@ private actor AcceptedWateringRepository: HomeRepository {
     }
     func updateConfig(deviceID: String, expectedVersion: Int, commandID: String, changes: [String: JSONValue]) async throws -> ConfigReceipt { try await mock.updateConfig(deviceID: deviceID, expectedVersion: expectedVersion, commandID: commandID, changes: changes) }
     func history(deviceID: String, start: Date, end: Date, cursor: String?) async throws -> Page<HistoryPoint> { try await mock.history(deviceID: deviceID, start: start, end: end, cursor: cursor) }
+}
+
+
+// A successful receipt can arrive before any new pump telemetry. The mock
+// deliberately leaves the physical state running until publishStop().
+private actor DelayedStopRepository: HomeRepository {
+    private let mock = MockRepository()
+    private let reject: Bool
+    private let unknown: Bool
+    private var stops = 0
+    init(reject: Bool = false, unknown: Bool = false) {
+        self.reject = reject
+        self.unknown = unknown
+    }
+    func snapshot() async throws -> HomeSnapshot { try await mock.snapshot() }
+    func createHome(name: String) async throws -> Home { try await mock.createHome(name: name) }
+    func createRoom(homeID: String, name: String) async throws -> Room { try await mock.createRoom(homeID: homeID, name: name) }
+    func reading(deviceID: String) async throws -> DeviceReading { try await mock.reading(deviceID: deviceID) }
+    func config(deviceID: String) async throws -> DeviceConfig { try await mock.config(deviceID: deviceID) }
+    func command(deviceID: String, commandID: String, action: String, params: [String: JSONValue]) async throws -> CommandReceipt {
+        if action == "SET_PUMP", params["enabled"] == .bool(false) {
+            stops += 1
+            if unknown { throw SmartHomeError.commandOutcomeUnknown(id: commandID) }
+            return CommandReceipt(id: commandID, route: .mock, status: reject ? "FAILED" : "SUCCESS", errorCode: nil)
+        }
+        return try await mock.command(deviceID: deviceID, commandID: commandID, action: action, params: params)
+    }
+    func commandStatus(deviceID: String, commandID: String, route: DeviceRoute) async throws -> CommandReceipt { throw SmartHomeError.unavailable }
+    func updateConfig(deviceID: String, expectedVersion: Int, commandID: String, changes: [String: JSONValue]) async throws -> ConfigReceipt { try await mock.updateConfig(deviceID: deviceID, expectedVersion: expectedVersion, commandID: commandID, changes: changes) }
+    func history(deviceID: String, start: Date, end: Date, cursor: String?) async throws -> Page<HistoryPoint> { try await mock.history(deviceID: deviceID, start: start, end: end, cursor: cursor) }
+    func stopCount() -> Int { stops }
+    func publishStop() async throws {
+        _ = try await mock.command(deviceID: "mock-soil", commandID: UUID().uuidString, action: "SET_PUMP", params: ["enabled": .bool(false)])
+    }
 }

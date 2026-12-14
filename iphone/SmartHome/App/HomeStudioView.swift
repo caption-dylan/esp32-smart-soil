@@ -212,7 +212,7 @@ struct HomeStudioRoot: View {
                          if regular { selectedID = id }
                          else { phonePath.append(id) }
                      }, onWater: { id in
-                         if model.card(id)?.canStop == true { Task { await model.water(deviceID: id, enabled: false) } }
+                         if model.stopAllowed(id) { Task { await model.water(deviceID: id, enabled: false) } }
                      }, onStartWater: { id, seconds in
                          guard model.startAllowed(id) else { return }
                          Task { await model.water(deviceID: id, enabled: true, duration: seconds) }
@@ -445,6 +445,7 @@ private struct HomeOverview: View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
             ForEach(cards) { card in
                 HomeDeviceCardView(card: card, palette: palette, feedback: model.feedback[card.id],
+                                   stopFeedback: model.stopFeedback[card.id], stopAllowed: model.stopAllowed(card.id),
                                    busy: model.isBusy(card.id), startAllowed: model.startAllowed(card.id),
                                    wateringBlockedReason: model.wateringStartBlockedReason(card.id),
                                    refreshing: model.refreshing, selected: selectedID == card.id,

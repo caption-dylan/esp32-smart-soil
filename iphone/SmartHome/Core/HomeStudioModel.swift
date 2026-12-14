@@ -126,6 +126,15 @@ public enum HomeActionFeedback: Equatable, Sendable {
     case sending, accepted, confirmed, rejected, uncertain
 }
 
+public enum StopWateringPhase: Equatable, Sendable {
+    case stopping, confirmed, rejected, uncertain
+}
+
+public struct StopWateringFeedback: Equatable, Sendable {
+    public let phase: StopWateringPhase
+    public let changedAt: Date
+}
+
 @MainActor @Observable
 public final class HomeStudioModel {
     private let repository: any HomeRepository
@@ -137,6 +146,47 @@ public final class HomeStudioModel {
     public private(set) var cards: [HomeDeviceCard] = []
     public private(set) var selectedHomeID: String?
     public private(set) var feedback: [String: HomeActionFeedback] = [:]
+    public private(set) var stopFeedback: [String: StopWateringFeedback] = [:]
+    private struct StopRequest {
+        let reading: DeviceReading
+        let startedAt: Date
+    }
+    private var stopRequests: [String: StopRequest] = [:]
+
+    // Presentation state is independent of the shared command receipt.
+    // Only newer live telemetry with an explicit OFF value confirms a stop.
+    private func setStopPhase(_ id: String, _ phase: StopWateringPhase, now: Date = Date()) {
+        guard stopFeedback[id]?.phase != phase else { return }
+        stopFeedback[id] = StopWateringFeedback(phase: phase, changedAt: now)
+    }
+
+    private func reconcileStop(_ id: String, now: Date = Date()) {
+        guard let request = stopRequests[id] else {
+            if card(id)?.canStop == true, stopFeedback[id]?.phase == .confirmed {
+                stopFeedback.removeValue(forKey: id)
+            }
+            return
+        }
+        if let reading = card(id)?.reading, reading.isLive,
+           reading.state.pumpEnabled == false,
+           reading.observedAt >= request.reading.observedAt,
+           (reading.state.bootId != request.reading.state.bootId ||
+            reading.state.sequence > request.reading.state.sequence) {
+            stopRequests.removeValue(forKey: id)
+            setStopPhase(id, .confirmed, now: now)
+        } else if feedback[id] == .rejected {
+            setStopPhase(id, .rejected, now: now)
+        } else if feedback[id] == .uncertain || now.timeIntervalSince(request.startedAt) >= 12 {
+            // This is a UI confirmation deadline, not a command retry or a
+            // change to the existing transport/unknown-outcome safety hold.
+            setStopPhase(id, .uncertain, now: now)
+        }
+    }
+
+    public func stopAllowed(_ id: String) -> Bool {
+        !refreshing && !isBusy(id) && card(id)?.canStop == true &&
+        stopFeedback[id]?.phase != .stopping
+    }
     public private(set) var refreshFailed = false
     public private(set) var refreshing = false
     public private(set) var managing = false
@@ -277,6 +327,7 @@ public final class HomeStudioModel {
                old.route == reading.route, reading.state.sequence < old.state.sequence { continue }
             if cards[index].reading != reading { cards[index].reading = reading }
             if cards[index].config != config { cards[index].config = config }
+            reconcileStop(id)
             clearResolvedWateringFeedback(id)
             reconcileProperty(id)
             if let version = pendingConfigVersions[id], reading.isLive,
@@ -291,6 +342,9 @@ public final class HomeStudioModel {
 
     // Local clock-only invalidation; no network traffic or command is generated.
     public func expireReadings(now: Date = Date()) {
+        for id in Array(stopRequests.keys) where !isBusy(id) {
+            reconcileStop(id, now: now)
+        }
         for index in cards.indices {
             guard !actionIDs.contains(cards[index].id), !isRefreshingDevice(cards[index].id),
                   let reading = cards[index].reading, reading.route != .cached,
@@ -331,6 +385,7 @@ public final class HomeStudioModel {
         if let desired, desired.deviceId == id { next.config = desired }
         else if previous.device.isSoil && result == .updated { result = .partial }
         if next != previous { cards[index] = next }
+        reconcileStop(id)
         reconcileProperty(id)
         if let version = pendingConfigVersions[id], next.reading?.isLive == true,
            next.appliedConfig?.version == version {
@@ -365,6 +420,7 @@ public final class HomeStudioModel {
             if rooms != snapshot.rooms { rooms = snapshot.rooms }
             if cards != next { cards = next }
             for card in next {
+                reconcileStop(card.id)
                 clearResolvedWateringFeedback(card.id)
                 reconcileProperty(card.id)
                 if let version = pendingConfigVersions[card.id], card.reading?.isLive == true,
@@ -377,6 +433,8 @@ public final class HomeStudioModel {
             let remaining = Set(next.map(\.id))
             blockedDevices.formIntersection(remaining)
             pendingWatering = pendingWatering.filter { remaining.contains($0.key) }
+            stopRequests = stopRequests.filter { remaining.contains($0.key) }
+            stopFeedback = stopFeedback.filter { remaining.contains($0.key) }
             pendingProperties = pendingProperties.filter { remaining.contains($0.key) }
             uncertainUntil = uncertainUntil.filter { remaining.contains($0.key) }
             if !homes.contains(where: { $0.id == selectedHomeID }) { selectedHomeID = homes.first?.id }
@@ -416,9 +474,16 @@ public final class HomeStudioModel {
     }
     public func water(deviceID: String, enabled: Bool, duration: Int = 5) async {
         guard !refreshing, let card = card(deviceID),
-              (enabled ? startAllowed(deviceID) : (card.canStop && !isBusy(deviceID))) else { return }
+              (enabled ? startAllowed(deviceID) : stopAllowed(deviceID)) else { return }
         if enabled {
             guard let config = card.appliedConfig, duration >= 1, duration <= min(30, config.maxPumpDurationSeconds) else { return }
+            stopRequests.removeValue(forKey: deviceID)
+            stopFeedback.removeValue(forKey: deviceID)
+        } else {
+            guard let reading = card.reading else { return }
+            let now = Date()
+            stopRequests[deviceID] = StopRequest(reading: reading, startedAt: now)
+            setStopPhase(deviceID, .stopping, now: now)
         }
         readEpoch &+= 1
         actionIDs.insert(deviceID); feedback[deviceID] = .sending
@@ -458,6 +523,7 @@ public final class HomeStudioModel {
         }
         // Never infer physical pump state from the command response or replay the command.
         await readbackDevice(deviceID, ownedWrite: true)
+        if !enabled { reconcileStop(deviceID) }
     }
 
     public func canSetProperty(deviceID: String, capability: Capability, value: JSONValue) -> Bool {
