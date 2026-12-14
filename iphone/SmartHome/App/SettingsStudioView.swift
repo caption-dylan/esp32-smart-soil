@@ -75,6 +75,7 @@ struct ManagementSection<Content: View>: View {
     let title: String
     var footer: String? = nil
     let palette: HomePalette
+    let onDismissSwipe: () -> Void
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -84,12 +85,18 @@ struct ManagementSection<Content: View>: View {
                 .foregroundStyle(palette.secondary)
                 .padding(.horizontal, 22)
                 .padding(.top, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onDismissSwipe)
                 .accessibilityAddTraits(.isHeader)
             content()
             if let footer {
                 Text(footer).font(.footnote).foregroundStyle(palette.secondary)
                     .padding(.horizontal, 22)
                     .padding(.bottom, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onDismissSwipe)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -98,6 +105,7 @@ struct ManagementSection<Content: View>: View {
 
 struct ManagementNotice: ViewModifier {
     let palette: HomePalette
+    let onDismissSwipe: () -> Void
     func body(content: Content) -> some View {
         content
             .foregroundStyle(palette.secondary)
@@ -106,6 +114,8 @@ struct ManagementNotice: ViewModifier {
             .padding(.vertical, 12)
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .padding(.horizontal, 18)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onDismissSwipe)
     }
 }
 
@@ -188,7 +198,7 @@ struct ManagementSwipeRow<LabelContent: View>: View {
                     // The overlay uses the unshifted layout frame. Its size
                     // always matches the complete row, even in a LazyVStack.
                     ManagementSwipeTouchSurface(
-                        enabled: enabled, onTap: tapCard,
+                        enabled: enabled, canTap: enabled || openedRow != nil, onTap: tapCard,
                         onDrag: updateDrag, onFinish: finishDrag
                     )
                     .accessibilityHidden(true)
@@ -229,9 +239,9 @@ struct ManagementSwipeRow<LabelContent: View>: View {
     }
 
     private func tapCard() {
-        guard enabled, dragStart == nil else { return }
+        guard dragStart == nil else { return }
         if openedRow != nil { closeOpenRow() }
-        else { onTap?() }
+        else if enabled { onTap?() }
     }
 
     private func updateDrag(_ dx: CGFloat) {
@@ -286,6 +296,7 @@ struct ManagementSwipeRow<LabelContent: View>: View {
 // events. Vertical pans remain available to the enclosing ScrollView.
 private struct ManagementSwipeTouchSurface: UIViewRepresentable {
     let enabled: Bool
+    let canTap: Bool
     let onTap: () -> Void
     let onDrag: (CGFloat) -> Void
     let onFinish: (CGFloat, CGFloat, Bool) -> Void
@@ -309,7 +320,7 @@ private struct ManagementSwipeTouchSurface: UIViewRepresentable {
 
     func updateUIView(_ uiView: UIView, context: Context) {
         context.coordinator.parent = self
-        uiView.isUserInteractionEnabled = enabled
+        uiView.isUserInteractionEnabled = enabled || canTap
     }
 
     @MainActor
@@ -350,7 +361,7 @@ private struct ManagementSwipeTouchSurface: UIViewRepresentable {
         }
 
         @objc func tapped(_ recognizer: UITapGestureRecognizer) {
-            if recognizer.state == .ended && parent.enabled { parent.onTap() }
+            if recognizer.state == .ended && parent.canTap { parent.onTap() }
         }
 
         @objc func panChanged(_ recognizer: UIPanGestureRecognizer) {
@@ -389,6 +400,7 @@ struct SettingsDetail: View {
     @State private var editor: ResourceEditor?
     @State private var pendingDelete: DeleteTarget?
     @State private var openedManagementRow: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmServer = false
     @State private var scanningServer = false
     @State private var confirmDisconnect = false
@@ -486,17 +498,26 @@ struct SettingsDetail: View {
         if isManagement {
             // Use a full-width scroll viewport: List cells otherwise clip the
             // leading edge at the original row inset during a horizontal drag.
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 6) {
-                    switch category {
-                    case .homes: homes
-                    case .rooms: rooms
-                    case .devices: devices
-                    default: EmptyView()
+            GeometryReader { viewport in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        switch category {
+                        case .homes: homes
+                        case .rooms: rooms
+                        case .devices: devices
+                        default: EmptyView()
+                        }
+                    }
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .topLeading)
+                    // Only the background receives empty-area taps. A parent
+                    // simultaneous tap could close an action before it executes.
+                    .background {
+                        palette.background
+                            .contentShape(Rectangle())
+                            .onTapGesture(perform: dismissManagementSwipe)
                     }
                 }
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity)
             }
             .background(palette.background)
             .tint(palette.accent)
@@ -525,10 +546,17 @@ struct SettingsDetail: View {
         }
     }
 
+    private func dismissManagementSwipe() {
+        guard openedManagementRow != nil else { return }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86)) {
+            openedManagementRow = nil
+        }
+    }
+
     @ViewBuilder private var managementAddButton: some View {
         switch category {
         case .homes:
-            Button { editor = .home(nil) } label: {
+            Button { dismissManagementSwipe(); editor = .home(nil) } label: {
                 Label("新增家庭", systemImage: "plus").labelStyle(.iconOnly)
             }
             .accessibilityLabel("新增家庭").accessibilityIdentifier("settings.addHome")
@@ -537,7 +565,7 @@ struct SettingsDetail: View {
             if model.homes.count > 1 {
                 Menu {
                     ForEach(model.homes) { home in
-                        Button(home.name) { editor = .room(home.id, nil) }
+                        Button(home.name) { dismissManagementSwipe(); editor = .room(home.id, nil) }
                     }
                 } label: {
                     Label("新增房间", systemImage: "plus").labelStyle(.iconOnly)
@@ -546,6 +574,7 @@ struct SettingsDetail: View {
                 .disabled(!writable)
             } else {
                 Button {
+                    dismissManagementSwipe()
                     if let home = model.homes.first { editor = .room(home.id, nil) }
                 } label: {
                     Label("新增房间", systemImage: "plus").labelStyle(.iconOnly)
@@ -554,7 +583,7 @@ struct SettingsDetail: View {
                 .disabled(!writable || model.homes.isEmpty)
             }
         case .devices:
-            Button(action: onAdd) {
+            Button { dismissManagementSwipe(); onAdd() } label: {
                 Label("添加设备", systemImage: "plus").labelStyle(.iconOnly)
             }
             .accessibilityLabel("添加设备").accessibilityIdentifier("settings.addDevice")
@@ -566,16 +595,16 @@ struct SettingsDetail: View {
 
     @ViewBuilder private var loadNotice: some View {
         if !started {
-            Text("请先在连接与诊断中配置服务地址。").modifier(ManagementNotice(palette: palette))
+            Text("请先在连接与诊断中配置服务地址。").modifier(ManagementNotice(palette: palette, onDismissSwipe: dismissManagementSwipe))
         } else if model.refreshFailed || model.phase != .ready {
             Text(model.refreshFailed ? "刷新失败，保留上次记录。请下拉重试。" : "下拉刷新家庭数据")
-                .modifier(ManagementNotice(palette: palette))
+                .modifier(ManagementNotice(palette: palette, onDismissSwipe: dismissManagementSwipe))
         }
     }
     @ViewBuilder private var homes: some View {
         loadNotice
-        ManagementSection(title: "所有家庭", footer: "点击家庭可编辑，向左滑动可切换当前家庭或删除。只能删除不含房间及设备的家庭。", palette: palette) {
-            if model.homes.isEmpty { Text("暂无家庭").modifier(ManagementNotice(palette: palette)) }
+        ManagementSection(title: "所有家庭", footer: "点击家庭可编辑，向左滑动可切换当前家庭或删除。只能删除不含房间及设备的家庭。", palette: palette, onDismissSwipe: dismissManagementSwipe) {
+            if model.homes.isEmpty { Text("暂无家庭").modifier(ManagementNotice(palette: palette, onDismissSwipe: dismissManagementSwipe)) }
             ForEach(model.homes) { home in
                 let id = "settings.editHome." + home.id
                 let canDelete = writable && !model.rooms.contains { $0.homeId == home.id }
@@ -611,7 +640,7 @@ struct SettingsDetail: View {
         loadNotice
         ForEach(model.homes) { home in
             let homeRooms = model.rooms.filter { $0.homeId == home.id }
-            ManagementSection(title: home.name, palette: palette) {
+            ManagementSection(title: home.name, palette: palette, onDismissSwipe: dismissManagementSwipe) {
                 ForEach(homeRooms) { room in
                     let delete = ManagementSwipeAction(label: "删除房间 " + room.name, symbol: "trash",
                                                        tint: .red, enabled: writable && !model.cards.contains { $0.device.roomId == room.id }) {
@@ -630,11 +659,11 @@ struct SettingsDetail: View {
                     }
                 }
                 if homeRooms.isEmpty {
-                    Text("暂无房间").modifier(ManagementNotice(palette: palette))
+                    Text("暂无房间").modifier(ManagementNotice(palette: palette, onDismissSwipe: dismissManagementSwipe))
                 }
             }
         }
-        if model.homes.isEmpty { Text("请先创建家庭。").modifier(ManagementNotice(palette: palette)) }
+        if model.homes.isEmpty { Text("请先创建家庭。").modifier(ManagementNotice(palette: palette, onDismissSwipe: dismissManagementSwipe)) }
     }
     @ViewBuilder private var devices: some View {
         loadNotice
@@ -644,7 +673,7 @@ struct SettingsDetail: View {
         }
         ForEach(model.homes) { home in
             let homeCards = model.cards.filter { $0.device.homeId == home.id }
-            ManagementSection(title: home.name, palette: palette) {
+            ManagementSection(title: home.name, palette: palette, onDismissSwipe: dismissManagementSwipe) {
                 ForEach(homeCards) { card in
                     let unbind = ManagementSwipeAction(label: "解除绑定 " + card.device.name, symbol: "link",
                                                        tint: .red, enabled: writable) {
@@ -666,11 +695,11 @@ struct SettingsDetail: View {
                     }
                 }
                 if homeCards.isEmpty {
-                    Text("暂无设备").modifier(ManagementNotice(palette: palette))
+                    Text("暂无设备").modifier(ManagementNotice(palette: palette, onDismissSwipe: dismissManagementSwipe))
                 }
             }
         }
-        if model.homes.isEmpty && started { Text("请先创建家庭。").modifier(ManagementNotice(palette: palette)) }
+        if model.homes.isEmpty && started { Text("请先创建家庭。").modifier(ManagementNotice(palette: palette, onDismissSwipe: dismissManagementSwipe)) }
     }
     private var serverCheckMessage: String {
         switch server.state {

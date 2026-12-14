@@ -35,6 +35,14 @@ struct PendingSetupSection: View {
     let homes: [Home]
     let list: PendingSetupListState
     @Binding var openedRow: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func dismissSwipe() {
+        guard openedRow != nil else { return }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86)) {
+            openedRow = nil
+        }
+    }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     private var palette: HomePalette { HomePalette(scheme: scheme, contrast: contrast) }
@@ -46,9 +54,9 @@ struct PendingSetupSection: View {
     @State private var disconnected = false
 
     var body: some View {
-        ManagementSection(title: "未完成绑定", footer: "下拉刷新记录，向左滑动删除未完成或已过期的配网会话及对应的旧配对缓存，不会解除已完成绑定。", palette: palette) {
+        ManagementSection(title: "未完成绑定", footer: "下拉刷新记录，向左滑动删除未完成或已过期的配网会话及对应的旧配对缓存，不会解除已完成绑定。", palette: palette, onDismissSwipe: dismissSwipe) {
             if diagnostics == nil || !started {
-                Text("请先连接远端服务。").modifier(ManagementNotice(palette: palette))
+                Text("请先连接远端服务。").modifier(ManagementNotice(palette: palette, onDismissSwipe: dismissSwipe))
             } else {
                 HStack {
                     Text(list.feedback ?? (list.loaded ? (list.records.isEmpty ? "暂无未完成绑定记录" : "共 \(list.records.count) 条未完成绑定记录") : "尚未读取记录"))
@@ -57,7 +65,7 @@ struct PendingSetupSection: View {
                     Spacer(minLength: 8)
                     DeferredRequestSpinner(busy: busy && !removing).frame(width: 22, height: 22)
                 }.frame(minHeight: 44)
-                    .modifier(ManagementNotice(palette: palette))
+                    .modifier(ManagementNotice(palette: palette, onDismissSwipe: dismissSwipe))
                     .contentTransition(.identity)
                 ForEach(list.records) { record in
                     let delete = ManagementSwipeAction(label: "删除未完成记录 " + record.hardwareID,

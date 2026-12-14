@@ -203,6 +203,13 @@ final class StudioAcceptanceTests: XCTestCase {
         XCTAssertEqual(unbind.frame.width, unbind.frame.height, accuracy: 2, "Swipe action should be circular")
         XCTAssertEqual(unbind.frame.width, 48, accuracy: 2)
         capture("management-icon-only-swipe")
+        // Tapping a section header dismisses the open swipe without editing or deleting.
+        tap(app.staticTexts["未完成绑定"].firstMatch, scroll: false)
+        let headerDismissed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false OR hittable == false"), object: unbind)
+        XCTAssertEqual(XCTWaiter.wait(for: [headerDismissed], timeout: 5), .completed)
+        row.swipeLeft()
+        XCTAssertTrue(unbind.waitForExistence(timeout: 10))
         row.swipeRight()
         let hidden = NSPredicate(format: "exists == false OR hittable == false")
         expectation(for: hidden, evaluatedWith: unbind)
