@@ -69,6 +69,147 @@ struct SettingsMenu: View {
     }
 }
 
+
+// The content and revealed buttons have independent rounded surfaces.
+// Native swipeActions own the trailing mask, which cannot preserve these corners.
+private struct ManagementSwipeAction {
+    let label: String
+    let symbol: String
+    let tint: Color
+    let enabled: Bool
+    let perform: () -> Void
+}
+
+private struct ManagementSwipeRow<LabelContent: View>: View {
+    let id: String
+    @Binding var openedRow: String?
+    let palette: HomePalette
+    let first: Bool
+    let last: Bool
+    let enabled: Bool
+    let actions: [ManagementSwipeAction]
+    let onTap: () -> Void
+    @ViewBuilder let label: () -> LabelContent
+    @GestureState private var horizontalDrag: CGFloat? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let radius: CGFloat = 12
+    private let actionWidth: CGFloat = 68
+    private let spacing: CGFloat = 4
+    private let revealGap: CGFloat = 6
+    private var isOpen: Bool { openedRow == id }
+    private var actionsWidth: CGFloat {
+        CGFloat(actions.count) * actionWidth + CGFloat(max(0, actions.count - 1)) * spacing
+    }
+    private var maxReveal: CGFloat { actionsWidth + revealGap }
+    private var reveal: CGFloat {
+        guard enabled else { return 0 }
+        return min(maxReveal, max(0, (isOpen ? maxReveal : 0) - (horizontalDrag ?? 0)))
+    }
+    private var revealed: Bool { reveal > 0 }
+    private var rowShape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0,
+                               bottomLeadingRadius: last ? radius : 0,
+                               bottomTrailingRadius: last || revealed ? radius : 0,
+                               topTrailingRadius: first || revealed ? radius : 0)
+    }
+
+    var body: some View {
+        Button {
+            if openedRow != nil { closeOpenRow() }
+            else { onTap() }
+        } label: {
+            label()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(palette.primary)
+        .disabled(!enabled)
+        .accessibilityIdentifier(id)
+        .accessibilityActions {
+            ForEach(actions.filter { $0.enabled }, id: \.label) { action in
+                Button(action.label) { run(action) }
+            }
+        }
+        .background(palette.surface)
+        .overlay(alignment: .bottom) {
+            if !last && !revealed {
+                Rectangle().fill(palette.border).frame(height: 0.5)
+                    .padding(.leading, 16).allowsHitTesting(false)
+            }
+        }
+        .clipShape(rowShape)
+        .offset(x: -reveal)
+        .background(alignment: .trailing) {
+            if revealed {
+                HStack(spacing: spacing) {
+                    ForEach(actions, id: \.label) { action in
+                        Button { run(action) } label: {
+                            Image(systemName: action.symbol)
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: actionWidth)
+                                .frame(maxHeight: .infinity)
+                                .background(action.tint.opacity(action.enabled ? 1 : 0.45),
+                                            in: RoundedRectangle(cornerRadius: radius))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!action.enabled)
+                        .accessibilityLabel(action.label)
+                    }
+                }
+                .frame(width: actionsWidth)
+                .accessibilityHidden(!isOpen)
+                .allowsHitTesting(isOpen)
+                .transition(.identity)
+            }
+        }
+        .clipShape(rowShape)
+        .contentShape(Rectangle())
+        .simultaneousGesture(swipeGesture)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .onChange(of: enabled) { _, available in
+            if !available && isOpen { closeOpenRow() }
+        }
+    }
+
+    private var swipeGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .updating($horizontalDrag) { value, state, _ in
+                guard enabled else { return }
+                if state != nil || abs(value.translation.width) > abs(value.translation.height) * 1.25 {
+                    state = value.translation.width
+                }
+            }
+            .onEnded { value in
+                guard enabled, abs(value.translation.width) > abs(value.translation.height) * 1.25 else { return }
+                let distance = value.translation.width
+                let projected = value.predictedEndTranslation.width
+                if distance < -24 || (distance < -12 && projected < -45) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { openedRow = id }
+                } else if isOpen && (distance > 24 || (distance > 12 && projected > 45)) {
+                    closeOpenRow()
+                }
+            }
+    }
+
+    private func closeOpenRow() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { openedRow = nil }
+    }
+
+    private func run(_ action: ManagementSwipeAction) {
+        guard action.enabled else { return }
+        closeOpenRow()
+        action.perform()
+    }
+}
+
 @MainActor
 struct SettingsDetail: View {
     let category: SettingsCategory
@@ -84,6 +225,7 @@ struct SettingsDetail: View {
     @State private var server = ServerSettingsModel()
     @State private var editor: ResourceEditor?
     @State private var pendingDelete: DeleteTarget?
+    @State private var openedManagementRow: String?
     @State private var confirmServer = false
     @State private var scanningServer = false
     @State private var confirmDisconnect = false
@@ -129,9 +271,12 @@ struct SettingsDetail: View {
         content
         .refreshable {
             guard started, isManagement else { return }
+            openedManagementRow = nil
             await model.load()
             if category == .devices { await pendingSetups.reload(using: diagnostics) }
         }
+        .onChange(of: category) { _, _ in openedManagementRow = nil }
+        .onDisappear { openedManagementRow = nil }
         .navigationTitle(category.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -176,7 +321,7 @@ struct SettingsDetail: View {
     }
     @ViewBuilder private var content: some View {
         if isManagement {
-            // Native List provides trailing swipe actions and accessibility support.
+            // Native List retains scrolling and refresh; rows own their swipe masks.
             List {
                 switch category {
                 case .homes: homes
@@ -263,7 +408,25 @@ struct SettingsDetail: View {
         Section {
             if model.homes.isEmpty { Text("暂无家庭").foregroundStyle(palette.secondary).modifier(StudioRowTheme()) }
             ForEach(model.homes) { home in
-                Button { if writable { editor = .home(home) } } label: {
+                let id = "settings.editHome." + home.id
+                let canDelete = writable && !model.rooms.contains { $0.homeId == home.id }
+                    && !model.cards.contains { $0.device.homeId == home.id }
+                let delete = ManagementSwipeAction(label: "删除家庭 " + home.name, symbol: "trash",
+                                                   tint: .red, enabled: canDelete) {
+                    guard writable, !model.rooms.contains(where: { $0.homeId == home.id }),
+                          !model.cards.contains(where: { $0.device.homeId == home.id }) else { return }
+                    pendingDelete = DeleteTarget(id: home.id, name: home.name, kind: 0)
+                }
+                let select = ManagementSwipeAction(label: "将 " + home.name + " 设为当前家庭",
+                                                   symbol: "checkmark.circle", tint: .accentColor, enabled: writable) {
+                    guard writable else { return }
+                    model.selectHome(home.id)
+                }
+                ManagementSwipeRow(id: id, openedRow: $openedManagementRow, palette: palette,
+                                   first: model.homes.first?.id == home.id,
+                                   last: model.homes.last?.id == home.id, enabled: rowsAvailable,
+                                   actions: model.selectedHomeID == home.id ? [delete] : [select, delete],
+                                   onTap: { if writable { editor = .home(home) } }) {
                     HStack(spacing: 12) {
                         Label(home.name, systemImage: model.selectedHomeID == home.id ? "checkmark.circle.fill" : "house")
                         Spacer(minLength: 8)
@@ -272,35 +435,7 @@ struct SettingsDetail: View {
                         }
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                             .accessibilityHidden(true)
-                    }.frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(palette.primary)
-                .disabled(!rowsAvailable)
-                .modifier(StudioRowTheme())
-                .accessibilityIdentifier("settings.editHome." + home.id)
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    // A red action opens confirmation; it must not optimistically remove the row.
-                    Button {
-                        guard writable, !model.rooms.contains(where: { $0.homeId == home.id }),
-                              !model.cards.contains(where: { $0.device.homeId == home.id }) else { return }
-                        pendingDelete = DeleteTarget(id: home.id, name: home.name, kind: 0)
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .tint(.red)
-                    .disabled(!writable || model.rooms.contains { $0.homeId == home.id } || model.cards.contains { $0.device.homeId == home.id })
-                    .accessibilityLabel("删除家庭 " + home.name)
-                    if model.selectedHomeID != home.id {
-                        Button {
-                            guard writable else { return }
-                            model.selectHome(home.id)
-                        } label: {
-                            Image(systemName: "checkmark.circle")
-                        }
-                        .tint(.accentColor).disabled(!writable)
-                        .accessibilityLabel("将 " + home.name + " 设为当前家庭")
-                    }
+                    }.frame(minHeight: 44)
                 }
             }
         } header: { Text("所有家庭") } footer: { Text("点击家庭可编辑，向左滑动可切换当前家庭或删除。只能删除不含房间及设备的家庭。") }
@@ -308,34 +443,27 @@ struct SettingsDetail: View {
     @ViewBuilder private var rooms: some View {
         loadNotice
         ForEach(model.homes) { home in
+            let homeRooms = model.rooms.filter { $0.homeId == home.id }
             Section(home.name) {
-                ForEach(model.rooms.filter { $0.homeId == home.id }) { room in
-                    Button { if writable { editor = .room(home.id, room) } } label: {
+                ForEach(homeRooms) { room in
+                    let delete = ManagementSwipeAction(label: "删除房间 " + room.name, symbol: "trash",
+                                                       tint: .red, enabled: writable && !model.cards.contains { $0.device.roomId == room.id }) {
+                        guard writable, !model.cards.contains(where: { $0.device.roomId == room.id }) else { return }
+                        pendingDelete = DeleteTarget(id: room.id, name: room.name, kind: 1)
+                    }
+                    ManagementSwipeRow(id: "settings.editRoom." + room.id, openedRow: $openedManagementRow,
+                                       palette: palette, first: homeRooms.first?.id == room.id,
+                                       last: homeRooms.last?.id == room.id, enabled: rowsAvailable,
+                                       actions: [delete], onTap: { if writable { editor = .room(home.id, room) } }) {
                         HStack {
                             Label(room.name, systemImage: "square.grid.2x2")
                             Spacer(minLength: 8)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                                 .accessibilityHidden(true)
-                        }.frame(minHeight: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(palette.primary)
-                    .disabled(!rowsAvailable)
-                    .modifier(StudioRowTheme())
-                    .accessibilityIdentifier("settings.editRoom." + room.id)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button {
-                            guard writable, !model.cards.contains(where: { $0.device.roomId == room.id }) else { return }
-                            pendingDelete = DeleteTarget(id: room.id, name: room.name, kind: 1)
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .tint(.red)
-                        .disabled(!writable || model.cards.contains { $0.device.roomId == room.id })
-                        .accessibilityLabel("删除房间 " + room.name)
+                        }.frame(minHeight: 44)
                     }
                 }
-                if !model.rooms.contains(where: { $0.homeId == home.id }) {
+                if homeRooms.isEmpty {
                     Text("暂无房间").foregroundStyle(palette.secondary).modifier(StudioRowTheme())
                 }
             }
@@ -348,9 +476,18 @@ struct SettingsDetail: View {
             await model.load()
         }
         ForEach(model.homes) { home in
+            let homeCards = model.cards.filter { $0.device.homeId == home.id }
             Section(home.name) {
-                ForEach(model.cards.filter { $0.device.homeId == home.id }) { card in
-                    Button { if writable { editor = .device(card.device) } } label: {
+                ForEach(homeCards) { card in
+                    let unbind = ManagementSwipeAction(label: "解除绑定 " + card.device.name, symbol: "link",
+                                                       tint: .red, enabled: writable) {
+                        guard writable else { return }
+                        pendingDelete = DeleteTarget(id: card.id, name: card.device.name, kind: 2)
+                    }
+                    ManagementSwipeRow(id: "settings.editDevice." + card.id, openedRow: $openedManagementRow,
+                                       palette: palette, first: homeCards.first?.id == card.id,
+                                       last: homeCards.last?.id == card.id, enabled: rowsAvailable,
+                                       actions: [unbind], onTap: { if writable { editor = .device(card.device) } }) {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(card.device.name).foregroundStyle(palette.primary)
@@ -359,25 +496,10 @@ struct SettingsDetail: View {
                             Spacer(minLength: 8)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                                 .accessibilityHidden(true)
-                        }.contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(palette.primary)
-                    .disabled(!rowsAvailable)
-                    .modifier(StudioRowTheme())
-                    .accessibilityIdentifier("settings.editDevice." + card.id)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button {
-                            guard writable else { return }
-                            pendingDelete = DeleteTarget(id: card.id, name: card.device.name, kind: 2)
-                        } label: {
-                            Image(systemName: "link")
                         }
-                        .tint(.red).disabled(!writable)
-                        .accessibilityLabel("解除绑定 " + card.device.name)
                     }
                 }
-                if !model.cards.contains(where: { $0.device.homeId == home.id }) {
+                if homeCards.isEmpty {
                     Text("暂无设备").foregroundStyle(palette.secondary).modifier(StudioRowTheme())
                 }
             }
