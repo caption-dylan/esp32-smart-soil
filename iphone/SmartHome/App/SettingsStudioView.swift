@@ -32,11 +32,34 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 }
 
 struct SettingsMenu: View {
+    // Temporary on-device color isolation. Set false to restore the theme.
+    private let separatorColorDiagnostic = true
     let selected: SettingsCategory?
     let onSelect: (SettingsCategory) -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     private var palette: HomePalette { HomePalette(scheme: scheme, contrast: contrast) }
+    private var diagnosticPageBackground: Color {
+        separatorColorDiagnostic ? Color(red: 1, green: 0, blue: 1) : palette.background
+    }
+
+    private func rowBackground(_ category: SettingsCategory) -> Color {
+        guard separatorColorDiagnostic else { return palette.surface }
+        switch category {
+        case .connection: return Color(red: 1, green: 0.85, blue: 0.40)
+        case .identity: return Color(red: 0.55, green: 0.78, blue: 1)
+        default: return palette.surface
+        }
+    }
+
+    private func separatorColor(_ category: SettingsCategory) -> Color {
+        guard separatorColorDiagnostic else { return palette.border }
+        switch category {
+        case .connection, .identity, .permissions: return .red
+        default: return palette.border
+        }
+    }
+
     var body: some View {
         List {
             Section("家庭") { rows([.homes, .rooms, .devices]) }
@@ -47,7 +70,10 @@ struct SettingsMenu: View {
         // Rows within each grouped card must touch; otherwise the page
         // background can show through before the native separator begins.
         .listRowSpacing(0)
-        .modifier(StudioListTheme())
+        // Same modifier order as StudioListTheme, only the color changes.
+        .scrollContentBackground(.hidden)
+        .background(diagnosticPageBackground)
+        .tint(palette.accent)
         .navigationTitle("设置")
     }
     private func rows(_ categories: [SettingsCategory]) -> some View {
@@ -67,7 +93,9 @@ struct SettingsMenu: View {
                 .frame(minHeight: 44).contentShape(Rectangle())
                 .alignmentGuide(.listRowSeparatorLeading) { _ in 34 }
             }.buttonStyle(.plain)
-                .modifier(StudioRowTheme())
+                // Same native row/separator modifiers; do not add any line.
+                .listRowBackground(rowBackground(category))
+                .listRowSeparatorTint(separatorColor(category))
                 .accessibilityIdentifier("settings.category." + category.rawValue).accessibilityAddTraits(selected == category ? .isSelected : [])
         }
     }
