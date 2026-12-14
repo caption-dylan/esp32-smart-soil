@@ -70,9 +70,9 @@ struct SettingsMenu: View {
 }
 
 
-// The content and revealed buttons have independent rounded surfaces.
-// Native swipeActions own the trailing mask, which cannot preserve these corners.
-private struct ManagementSwipeAction {
+// Phone-style swipe: translate the complete card, never resize its content or
+// clip it to the original rounded mask. Circular actions occupy their own lane.
+struct ManagementSwipeAction {
     let label: String
     let symbol: String
     let tint: Color
@@ -80,98 +80,107 @@ private struct ManagementSwipeAction {
     let perform: () -> Void
 }
 
-private struct ManagementSwipeRow<LabelContent: View>: View {
+struct ManagementSwipeRow<LabelContent: View>: View {
     let id: String
     @Binding var openedRow: String?
     let palette: HomePalette
-    let first: Bool
-    let last: Bool
     let enabled: Bool
     let actions: [ManagementSwipeAction]
-    let onTap: () -> Void
+    let onTap: (() -> Void)?
     @ViewBuilder let label: () -> LabelContent
     @GestureState private var horizontalDrag: CGFloat? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let radius: CGFloat = 12
-    private let actionWidth: CGFloat = 68
-    private let spacing: CGFloat = 4
-    private let revealGap: CGFloat = 6
+    private let radius: CGFloat = 16
+    private let actionDiameter: CGFloat = 48
+    private let spacing: CGFloat = 8
+    private let revealGap: CGFloat = 10
+    private let trailingInset: CGFloat = 2
     private var isOpen: Bool { openedRow == id }
     private var actionsWidth: CGFloat {
-        CGFloat(actions.count) * actionWidth + CGFloat(max(0, actions.count - 1)) * spacing
+        CGFloat(actions.count) * actionDiameter + CGFloat(max(0, actions.count - 1)) * spacing
     }
-    private var maxReveal: CGFloat { actionsWidth + revealGap }
+    private var maxReveal: CGFloat { actionsWidth + revealGap + trailingInset }
     private var reveal: CGFloat {
-        guard enabled else { return 0 }
+        guard enabled, !actions.isEmpty else { return 0 }
         return min(maxReveal, max(0, (isOpen ? maxReveal : 0) - (horizontalDrag ?? 0)))
     }
-    private var revealed: Bool { reveal > 0 }
-    private var rowShape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0,
-                               bottomLeadingRadius: last ? radius : 0,
-                               bottomTrailingRadius: last || revealed ? radius : 0,
-                               topTrailingRadius: first || revealed ? radius : 0)
+    private var progress: CGFloat { reveal / maxReveal }
+    private var settleAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86)
+    }
+    private var cardShape: RoundedRectangle { RoundedRectangle(cornerRadius: radius, style: .continuous) }
+
+    @ViewBuilder private var cardContent: some View {
+        if let onTap {
+            Button {
+                if openedRow != nil { closeOpenRow() }
+                else { onTap() }
+            } label: {
+                paddedLabel
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+        } else {
+            paddedLabel
+                .onTapGesture { if openedRow != nil { closeOpenRow() } }
+                .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var paddedLabel: some View {
+        label()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
     }
 
     var body: some View {
-        Button {
-            if openedRow != nil { closeOpenRow() }
-            else { onTap() }
-        } label: {
-            label()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(palette.primary)
-        .disabled(!enabled)
-        .accessibilityIdentifier(id)
-        .accessibilityActions {
-            ForEach(actions.filter { $0.enabled }, id: \.label) { action in
-                Button(action.label) { run(action) }
-            }
-        }
-        .background(palette.surface)
-        .overlay(alignment: .bottom) {
-            if !last && !revealed {
-                Rectangle().fill(palette.border).frame(height: 0.5)
-                    .padding(.leading, 16).allowsHitTesting(false)
-            }
-        }
-        .clipShape(rowShape)
-        .offset(x: -reveal)
-        .background(alignment: .trailing) {
-            if revealed {
+        ZStack(alignment: .trailing) {
+            if reveal > 0 {
                 HStack(spacing: spacing) {
                     ForEach(actions, id: \.label) { action in
                         Button { run(action) } label: {
                             Image(systemName: action.symbol)
                                 .font(.system(size: 18, weight: .semibold))
                                 .foregroundStyle(.white)
-                                .frame(width: actionWidth)
-                                .frame(maxHeight: .infinity)
-                                .background(action.tint.opacity(action.enabled ? 1 : 0.45),
-                                            in: RoundedRectangle(cornerRadius: radius))
-                                .contentShape(Rectangle())
+                                .frame(width: actionDiameter, height: actionDiameter)
+                                .background(action.tint.opacity(action.enabled ? 1 : 0.45), in: Circle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .disabled(!action.enabled)
                         .accessibilityLabel(action.label)
                     }
                 }
-                .frame(width: actionsWidth)
+                .padding(.trailing, trailingInset)
+                .offset(x: maxReveal - reveal)
+                .opacity(Double(progress))
                 .accessibilityHidden(!isOpen)
-                .allowsHitTesting(isOpen)
+                .allowsHitTesting(isOpen && horizontalDrag == nil)
                 .transition(.identity)
             }
+
+            cardContent
+                .foregroundStyle(palette.primary)
+                .accessibilityIdentifier(id)
+                .accessibilityActions {
+                    ForEach(actions.filter { enabled && $0.enabled }, id: \.label) { action in
+                        Button(action.label) { run(action) }
+                    }
+                }
+                .background(palette.surface, in: cardShape)
+                .clipShape(cardShape)
+                .contentShape(cardShape)
+                .simultaneousGesture(swipeGesture)
+                .offset(x: -reveal)
         }
-        .clipShape(rowShape)
+        // Only the rectangular viewport clips offscreen content; the moving card
+        // retains its own four corners and the action circles are never stretched.
+        .clipped()
         .contentShape(Rectangle())
-        .simultaneousGesture(swipeGesture)
-        .listRowInsets(EdgeInsets())
+        .listRowInsets(EdgeInsets(top: 3, leading: 0, bottom: 3, trailing: 0))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .onChange(of: enabled) { _, available in
@@ -180,19 +189,21 @@ private struct ManagementSwipeRow<LabelContent: View>: View {
     }
 
     private var swipeGesture: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .updating($horizontalDrag) { value, state, _ in
-                guard enabled else { return }
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .updating($horizontalDrag) { value, state, transaction in
+                guard enabled, !actions.isEmpty else { return }
                 if state != nil || abs(value.translation.width) > abs(value.translation.height) * 1.25 {
+                    transaction.animation = nil
                     state = value.translation.width
                 }
             }
             .onEnded { value in
-                guard enabled, abs(value.translation.width) > abs(value.translation.height) * 1.25 else { return }
+                guard enabled, !actions.isEmpty,
+                      abs(value.translation.width) > abs(value.translation.height) * 1.25 else { return }
                 let distance = value.translation.width
                 let projected = value.predictedEndTranslation.width
                 if distance < -24 || (distance < -12 && projected < -45) {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { openedRow = id }
+                    withAnimation(settleAnimation) { openedRow = id }
                 } else if isOpen && (distance > 24 || (distance > 12 && projected > 45)) {
                     closeOpenRow()
                 }
@@ -200,11 +211,11 @@ private struct ManagementSwipeRow<LabelContent: View>: View {
     }
 
     private func closeOpenRow() {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { openedRow = nil }
+        withAnimation(settleAnimation) { openedRow = nil }
     }
 
     private func run(_ action: ManagementSwipeAction) {
-        guard action.enabled else { return }
+        guard enabled, action.enabled else { return }
         closeOpenRow()
         action.perform()
     }
@@ -422,9 +433,7 @@ struct SettingsDetail: View {
                     guard writable else { return }
                     model.selectHome(home.id)
                 }
-                ManagementSwipeRow(id: id, openedRow: $openedManagementRow, palette: palette,
-                                   first: model.homes.first?.id == home.id,
-                                   last: model.homes.last?.id == home.id, enabled: rowsAvailable,
+                ManagementSwipeRow(id: id, openedRow: $openedManagementRow, palette: palette, enabled: rowsAvailable,
                                    actions: model.selectedHomeID == home.id ? [delete] : [select, delete],
                                    onTap: { if writable { editor = .home(home) } }) {
                     HStack(spacing: 12) {
@@ -452,8 +461,7 @@ struct SettingsDetail: View {
                         pendingDelete = DeleteTarget(id: room.id, name: room.name, kind: 1)
                     }
                     ManagementSwipeRow(id: "settings.editRoom." + room.id, openedRow: $openedManagementRow,
-                                       palette: palette, first: homeRooms.first?.id == room.id,
-                                       last: homeRooms.last?.id == room.id, enabled: rowsAvailable,
+                                       palette: palette, enabled: rowsAvailable,
                                        actions: [delete], onTap: { if writable { editor = .room(home.id, room) } }) {
                         HStack {
                             Label(room.name, systemImage: "square.grid.2x2")
@@ -472,7 +480,8 @@ struct SettingsDetail: View {
     }
     @ViewBuilder private var devices: some View {
         loadNotice
-        PendingSetupSection(diagnostics: diagnostics, started: started, homes: model.homes, list: pendingSetups) {
+        PendingSetupSection(diagnostics: diagnostics, started: started, homes: model.homes, list: pendingSetups,
+                            openedRow: $openedManagementRow) {
             await model.load()
         }
         ForEach(model.homes) { home in
@@ -485,8 +494,7 @@ struct SettingsDetail: View {
                         pendingDelete = DeleteTarget(id: card.id, name: card.device.name, kind: 2)
                     }
                     ManagementSwipeRow(id: "settings.editDevice." + card.id, openedRow: $openedManagementRow,
-                                       palette: palette, first: homeCards.first?.id == card.id,
-                                       last: homeCards.last?.id == card.id, enabled: rowsAvailable,
+                                       palette: palette, enabled: rowsAvailable,
                                        actions: [unbind], onTap: { if writable { editor = .device(card.device) } }) {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {

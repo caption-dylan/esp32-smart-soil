@@ -34,6 +34,10 @@ struct PendingSetupSection: View {
     let started: Bool
     let homes: [Home]
     let list: PendingSetupListState
+    @Binding var openedRow: String?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var palette: HomePalette { HomePalette(scheme: scheme, contrast: contrast) }
     let onChange: () async -> Void
     private var busy: Bool { list.busy }
     @State private var removing = false
@@ -56,23 +60,21 @@ struct PendingSetupSection: View {
                     .modifier(StudioRowTheme())
                     .contentTransition(.identity)
                 ForEach(list.records) { record in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(record.hardwareID).font(.headline)
-                        Text((homes.first { $0.id == record.homeID }?.name ?? record.homeID) + " · " + statusTitle(record.status))
-                            .font(.caption).foregroundStyle(.secondary)
-                        if let date = record.createdAt { Text(date, style: .date).font(.caption).foregroundStyle(.secondary) }
+                    let delete = ManagementSwipeAction(label: "删除未完成记录 " + record.hardwareID,
+                                                       symbol: "trash", tint: .red, enabled: !busy) {
+                        guard !busy else { return }
+                        disconnected = false; removalFeedback = nil; selected = record
                     }
-                    .frame(minHeight: 44, alignment: .leading)
-                    .modifier(StudioRowTheme())
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button {
-                            disconnected = false; removalFeedback = nil; selected = record
-                        } label: {
-                            Image(systemName: "trash")
+                    ManagementSwipeRow(id: "settings.pendingSetup." + String(describing: record.id),
+                                       openedRow: $openedRow, palette: palette, enabled: !busy,
+                                       actions: [delete], onTap: nil) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(record.hardwareID).font(.headline)
+                            Text((homes.first { $0.id == record.homeID }?.name ?? record.homeID) + " · " + statusTitle(record.status))
+                                .font(.caption).foregroundStyle(.secondary)
+                            if let date = record.createdAt { Text(date, style: .date).font(.caption).foregroundStyle(.secondary) }
                         }
-                        .tint(.red)
-                        .disabled(busy)
-                        .accessibilityLabel("删除未完成记录 " + record.hardwareID)
+                        .frame(minHeight: 44, alignment: .leading)
                     }
                 }
             }
