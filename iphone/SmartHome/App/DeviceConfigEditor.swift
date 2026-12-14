@@ -190,7 +190,7 @@ struct DeviceConfigEditor: View {
             .navigationTitle("养护设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
                         guard canSave else { return }
@@ -202,6 +202,8 @@ struct DeviceConfigEditor: View {
                             if response == .applied || response == .pending || response == .uncertain { dismiss() }
                         }
                     } label: { ToolbarSaveLabel(busy: saving) }
+                    .accessibilityLabel("保存")
+                    .accessibilityValue(saving ? "正在保存" : "")
                     .buttonStyle(StableRequestButtonStyle(busy: saving))
                     .disabled(!canSave)
                     .accessibilityIdentifier("config.save")

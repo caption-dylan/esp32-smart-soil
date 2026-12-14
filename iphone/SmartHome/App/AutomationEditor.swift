@@ -437,14 +437,16 @@ struct AutomationEditor: View {
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Button("完成") { focusedField = nil }
+                Button { focusedField = nil } label: { SheetActionLabel(title: "完成", symbol: "checkmark") }
+                    .accessibilityLabel("完成")
                     .fontWeight(.semibold)
             }
             ToolbarItem(placement: .cancellationAction) {
-                Button("取消") { dismiss() }.disabled(saving)
+                Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }
+                    .accessibilityLabel("取消").disabled(saving)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(saving ? "保存中" : "保存") {
+                Button {
                     focusedField = nil
                     saving = true; failure = nil
                     Task {
@@ -452,7 +454,11 @@ struct AutomationEditor: View {
                         catch { failure = error.localizedDescription }
                         saving = false
                     }
-                }.disabled(!canSave)
+                } label: { ToolbarSaveLabel(busy: saving) }
+                .accessibilityLabel("保存")
+                .accessibilityValue(saving ? "正在保存" : "")
+                .buttonStyle(StableRequestButtonStyle(busy: saving))
+                .disabled(!canSave)
             }
         }
         .onChange(of: input.trigger.type) { _, newType in

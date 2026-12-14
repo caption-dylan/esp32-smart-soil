@@ -444,18 +444,35 @@ struct StableWaterButtonStyle: ButtonStyle {
     }
 }
 
+// Sheet toolbar actions use the native toolbar appearance and a stable icon-sized target.
+struct SheetActionLabel: View {
+    let title: String
+    let symbol: String
+    var busy = false
+
+    var body: some View {
+        ZStack {
+            if busy {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .semibold))
+            }
+        }
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(busy ? "正在处理" : "")
+        .transaction { $0.animation = nil }
+    }
+}
+
 struct ToolbarSaveLabel: View {
     let busy: Bool
     var body: some View {
-        Text("保存")
-            .fixedSize()
-            .padding(.horizontal, 20)
-            .overlay(alignment: .leading) {
-                DeferredRequestSpinner(busy: busy).frame(width: 16, height: 16)
-            }
-        .accessibilityLabel("保存")
-        .accessibilityValue(busy ? "正在保存" : "")
-        .transaction { $0.animation = nil }
+        SheetActionLabel(title: "保存", symbol: "checkmark", busy: busy)
+            .accessibilityValue(busy ? "正在保存" : "")
     }
 }
 

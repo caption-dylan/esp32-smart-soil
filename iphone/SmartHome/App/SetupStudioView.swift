@@ -65,11 +65,16 @@ struct SetupStudioView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(model.step == .complete ? "完成" : "关闭") {
+                    Button {
                         if model.step == .complete { onFinish(); dismiss() }
                         else if model.prepared { closing = true }
                         else { dismiss() }
-                    }.disabled(model.busy || camera.requesting)
+                    } label: {
+                        SheetActionLabel(title: model.step == .complete ? "完成" : "关闭",
+                                         symbol: model.step == .complete ? "checkmark" : "xmark")
+                    }
+                    .accessibilityLabel(model.step == .complete ? "完成" : "关闭")
+                    .disabled(model.busy || camera.requesting)
                 }
             }
             .confirmationDialog("退出设备设置？", isPresented: $closing, titleVisibility: .visible) {

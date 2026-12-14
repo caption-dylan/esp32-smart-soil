@@ -658,7 +658,7 @@ struct SettingsDetail: View {
             .background(palette.background)
             .navigationTitle(kind == .remote ? "远端服务地址" : "局域网设备")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { connectionEditor = nil }.disabled(server.checking || diagnosticBusy) } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button { connectionEditor = nil } label: { SheetActionLabel(title: "完成", symbol: "checkmark") }.accessibilityLabel("完成").disabled(server.checking || diagnosticBusy) } }
             .sheet(isPresented: $scanningServer) {
                 ServerQRScanView { value in
                     guard server.applyScannedAddress(value) else { return false }
@@ -889,7 +889,7 @@ struct DeviceLocationEditor: View {
                 .modifier(StudioListTheme())
                 .navigationTitle("编辑设备").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+                    ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
                     ToolbarItem(placement: .confirmationAction) {
                         Button {
                             busy = true
@@ -900,7 +900,7 @@ struct DeviceLocationEditor: View {
                             }
                         } label: {
                             ToolbarSaveLabel(busy: busy)
-                        }.buttonStyle(StableRequestButtonStyle(busy: busy)).disabled(!canSave)
+                        }.accessibilityLabel("保存").accessibilityValue(busy ? "正在保存" : "").buttonStyle(StableRequestButtonStyle(busy: busy)).disabled(!canSave)
                     }
                 }
         }.interactiveDismissDisabled(busy)
@@ -934,7 +934,7 @@ private struct SettingsNameEditor: View {
                 .modifier(StudioListTheme())
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+                    ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
                     ToolbarItem(placement: .confirmationAction) {
                         Button {
                             busy = true
@@ -945,7 +945,7 @@ private struct SettingsNameEditor: View {
                             }
                         } label: {
                             ToolbarSaveLabel(busy: busy)
-                        }.buttonStyle(StableRequestButtonStyle(busy: busy)).disabled(busy || !SetupInput.validName(name) || result == .uncertain)
+                        }.accessibilityLabel("保存").accessibilityValue(busy ? "正在保存" : "").buttonStyle(StableRequestButtonStyle(busy: busy)).disabled(busy || !SetupInput.validName(name) || result == .uncertain)
                     }
                 }
         }.interactiveDismissDisabled(busy)
@@ -983,7 +983,7 @@ private struct SettingsDeleteView: View {
             }.disabled(busy)
                 .modifier(StudioListTheme())
                 .navigationTitle(device ? "解除绑定" : "删除确认").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) } }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) } }
         }.interactiveDismissDisabled(busy)
     }
 }
