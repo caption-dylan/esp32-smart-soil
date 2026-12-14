@@ -95,15 +95,30 @@ struct PendingSetupSection: View {
                     Text("删除会取消尚未完成的服务端配网，并清除匹配的本地记录。若设备已注册但未完成绑定，可能需要物理重置后重新配网。已完成绑定不可在此删除。")
                     Toggle("已断开设备及水泵电源", isOn: $disconnected).frame(minHeight: 44)
                     if let removalFeedback { Text(removalFeedback).font(.subheadline) }
-                    Button(role: .destructive) { Task { await remove(record) } } label: {
-                        RequestActionLabel(title: "确认删除", busy: removing)
-                    }.buttonStyle(StableRequestButtonStyle(busy: removing)).disabled(!disconnected || busy || removalFeedback != nil)
                 }
+                .disabled(busy)
                 .modifier(StudioListTheme())
                 .navigationTitle("删除未完成记录")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { Button { selected = nil } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { selected = nil } label: { SheetActionLabel(title: "取消", symbol: "xmark") }
+                            .accessibilityLabel("取消")
+                            .disabled(busy)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(role: .destructive) {
+                            guard disconnected, !busy, removalFeedback == nil else { return }
+                            Task { await remove(record) }
+                        } label: {
+                            SheetActionLabel(title: "确认删除", symbol: "trash", busy: removing)
+                        }
+                        .tint(.red)
+                        .accessibilityLabel("确认删除")
+                        .accessibilityValue(removing ? "正在删除" : "")
+                        .accessibilityIdentifier("settings.confirmPendingDelete")
+                        .disabled(!disconnected || busy || removalFeedback != nil)
+                    }
                 }
             }.interactiveDismissDisabled(busy)
                 .modifier(StudioCompactSheet(height: nil))

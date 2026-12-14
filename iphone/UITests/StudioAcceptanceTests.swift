@@ -217,8 +217,17 @@ final class StudioAcceptanceTests: XCTestCase {
         row.swipeLeft()
         XCTAssertTrue(unbind.waitForExistence(timeout: 10))
         tap(unbind, scroll: false)
-        XCTAssertTrue(app.switches["已断开设备及水泵电源"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["确认解除绑定"].firstMatch.isEnabled)
+        let safetySwitch = app.switches["已断开设备及水泵电源"].firstMatch
+        XCTAssertTrue(safetySwitch.waitForExistence(timeout: 10))
+        let confirm = app.navigationBars.buttons["settings.confirmDelete"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirm.isHittable)
+        XCTAssertFalse(confirm.isEnabled)
+        XCTAssertGreaterThan(confirm.frame.midX, app.navigationBars.firstMatch.frame.midX)
+        safetySwitch.tap()
+        XCTAssertTrue(confirm.isEnabled)
+        safetySwitch.tap()
+        XCTAssertFalse(confirm.isEnabled)
         tap(app.buttons["取消"].firstMatch, scroll: false)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
     }

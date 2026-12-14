@@ -1165,20 +1165,35 @@ private struct SettingsDeleteView: View {
                     } else { Text("仅允许删除空家庭或空房间。此操作不可撤销。") }
                 }
                 if let result { Text(settingsResultText(result)).foregroundStyle(.secondary) }
-                Button(role: .destructive) {
-                    busy = true
-                    Task {
-                        let value = await execute()
-                        busy = false; result = value
-                        if value == .saved { dismiss() }
-                    }
-                } label: {
-                    RequestActionLabel(title: device ? "确认解除绑定" : "确认删除", busy: busy)
-                }.buttonStyle(StableRequestButtonStyle(busy: busy)).disabled(busy || (device && !disconnected) || result == .uncertain)
             }.disabled(busy)
                 .modifier(StudioListTheme())
                 .navigationTitle(device ? "解除绑定" : "删除确认").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) } }
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }
+                            .accessibilityLabel("取消")
+                            .disabled(busy)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(role: .destructive) {
+                            guard !busy, !device || disconnected, result != .uncertain else { return }
+                            busy = true
+                            Task {
+                                let value = await execute()
+                                busy = false; result = value
+                                if value == .saved { dismiss() }
+                            }
+                        } label: {
+                            SheetActionLabel(title: device ? "确认解除绑定" : "确认删除",
+                                             symbol: device ? "link" : "trash", busy: busy)
+                        }
+                        .tint(.red)
+                        .accessibilityLabel(device ? "确认解除绑定" : "确认删除")
+                        .accessibilityValue(busy ? "正在处理" : "")
+                        .accessibilityIdentifier("settings.confirmDelete")
+                        .disabled(busy || (device && !disconnected) || result == .uncertain)
+                    }
+                }
         }.interactiveDismissDisabled(busy)
     }
 }
