@@ -281,7 +281,7 @@ struct AutomationOverview: View {
                 .navigationTitle("执行记录")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    SheetToolbarItem(placement: .confirmationAction) {
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button { showingLogs = false } label: { SheetActionLabel(title: "关闭", symbol: "xmark") }
                             .accessibilityLabel("关闭")
                     }

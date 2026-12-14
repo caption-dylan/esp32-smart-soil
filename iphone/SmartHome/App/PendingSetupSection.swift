@@ -95,7 +95,7 @@ struct PendingSetupSection: View {
                 .navigationTitle("删除未完成记录")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    SheetToolbarItem(placement: .cancellationAction) { Button { selected = nil } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
+                    ToolbarItem(placement: .topBarLeading) { Button { selected = nil } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
                 }
             }.interactiveDismissDisabled(busy)
                 .modifier(StudioCompactSheet(height: nil))

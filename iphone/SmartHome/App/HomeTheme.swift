@@ -444,64 +444,21 @@ struct StableWaterButtonStyle: ButtonStyle {
     }
 }
 
-// Draw the round surface ourselves rather than nesting a wide label inside
-// the system's capsule-shaped shared toolbar background.
+// Match the management toolbar's plus button: the system determines its
+// shape, size, material and hit target. Do not add a second circular surface.
 struct SheetActionLabel: View {
     let title: String
     let symbol: String
     var busy = false
 
-    var body: some View {
-        ZStack {
-            if busy {
-                ProgressView().controlSize(.small)
-            } else {
-                Image(systemName: symbol)
-                    .font(.system(size: 16, weight: .semibold))
-            }
-        }
-        .frame(width: 34, height: 34)
-        .modifier(SheetActionSurface())
-        .frame(width: 44, height: 44)
-        .contentShape(Rectangle())
-        .fixedSize()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityValue(busy ? "正在处理" : "")
-        .transaction { $0.animation = nil }
-    }
-}
-
-private struct SheetActionSurface: ViewModifier {
-    @ViewBuilder func body(content: Content) -> some View {
-#if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: Circle())
+    @ViewBuilder var body: some View {
+        if busy {
+            ProgressView().controlSize(.small)
+                .accessibilityLabel(title)
+                .accessibilityValue("正在处理")
         } else {
-            content.background(.thinMaterial, in: Circle())
+            Label(title, systemImage: symbol).labelStyle(.iconOnly)
         }
-#else
-        content.background(.thinMaterial, in: Circle())
-#endif
-    }
-}
-
-// Keep native toolbar positioning, but suppress its extra shared pill on iOS 26.
-struct SheetToolbarItem<Content: View>: ToolbarContent {
-    let placement: ToolbarItemPlacement
-    @ViewBuilder let content: () -> Content
-
-    @ToolbarContentBuilder var body: some ToolbarContent {
-#if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            ToolbarItem(placement: placement) { content().buttonStyle(.plain) }
-                .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: placement) { content().buttonStyle(.plain) }
-        }
-#else
-        ToolbarItem(placement: placement) { content().buttonStyle(.plain) }
-#endif
     }
 }
 

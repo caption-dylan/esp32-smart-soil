@@ -64,7 +64,7 @@ struct SetupStudioView: View {
             .navigationTitle("添加设备")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                SheetToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button {
                         if model.step == .complete { onFinish(); dismiss() }
                         else if model.prepared { closing = true }

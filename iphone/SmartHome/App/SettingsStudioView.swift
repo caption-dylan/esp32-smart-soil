@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import SmartHomeCore
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
@@ -108,8 +109,8 @@ struct ManagementNotice: ViewModifier {
     }
 }
 
-// Phone-style swipe: translate the complete card, never resize its content or
-// clip it to the original rounded mask. Circular actions occupy their own lane.
+// Phone-style swipe: the complete card moves; the action state belongs to
+// the parent and is not reset when a gesture recognizer releases its touches.
 struct ManagementSwipeAction {
     let label: String
     let symbol: String
@@ -126,9 +127,6 @@ struct ManagementSwipeRow<LabelContent: View>: View {
     let actions: [ManagementSwipeAction]
     let onTap: (() -> Void)?
     @ViewBuilder let label: () -> LabelContent
-    private enum DragAxis { case horizontal, vertical }
-    @GestureState private var gestureActive = false
-    @State private var dragAxis: DragAxis?
     @State private var dragStart: CGFloat?
     @State private var dragTranslation: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -154,20 +152,12 @@ struct ManagementSwipeRow<LabelContent: View>: View {
     private var cardShape: RoundedRectangle { RoundedRectangle(cornerRadius: radius, style: .continuous) }
 
     @ViewBuilder private var cardContent: some View {
-        if let onTap {
-            Button {
-                guard dragAxis != .horizontal else { return }
-                if openedRow != nil { closeOpenRow() }
-                else { onTap() }
-            } label: {
-                paddedLabel
-            }
-            .buttonStyle(.plain)
-            .disabled(!enabled)
+        if onTap != nil {
+            Button(action: tapCard) { paddedLabel }
+                .buttonStyle(.plain)
+                .disabled(!enabled)
         } else {
-            paddedLabel
-                .onTapGesture { if openedRow != nil { closeOpenRow() } }
-                .accessibilityElement(children: .combine)
+            paddedLabel.accessibilityElement(children: .combine)
         }
     }
 
@@ -181,6 +171,29 @@ struct ManagementSwipeRow<LabelContent: View>: View {
 
     var body: some View {
         ZStack(alignment: .trailing) {
+            cardContent
+                .foregroundStyle(palette.primary)
+                .accessibilityIdentifier(id)
+                .accessibilityActions {
+                    ForEach(actions.filter { enabled && $0.enabled }, id: \.label) { action in
+                        Button(action.label) { run(action) }
+                    }
+                }
+                .background(palette.surface, in: cardShape)
+                .clipShape(cardShape)
+                .contentShape(cardShape)
+                .padding(.horizontal, horizontalInset)
+                .offset(x: -reveal)
+                .overlay {
+                    // The overlay uses the unshifted layout frame. Its size
+                    // always matches the complete row, even in a LazyVStack.
+                    ManagementSwipeTouchSurface(
+                        enabled: enabled, onTap: tapCard,
+                        onDrag: updateDrag, onFinish: finishDrag
+                    )
+                    .accessibilityHidden(true)
+                }
+
             if reveal > 0 {
                 HStack(spacing: spacing) {
                     ForEach(actions, id: \.label) { action in
@@ -204,33 +217,9 @@ struct ManagementSwipeRow<LabelContent: View>: View {
                 .allowsHitTesting(isOpen && dragStart == nil)
                 .transition(.identity)
             }
-
-            cardContent
-                .foregroundStyle(palette.primary)
-                .accessibilityIdentifier(id)
-                .accessibilityActions {
-                    ForEach(actions.filter { enabled && $0.enabled }, id: \.label) { action in
-                        Button(action.label) { run(action) }
-                    }
-                }
-                .background(palette.surface, in: cardShape)
-                .clipShape(cardShape)
-                .contentShape(cardShape)
-                .padding(.horizontal, horizontalInset)
-                .offset(x: -reveal)
         }
-        // The viewport is the full scroll width, not the original card bounds.
-        // The stable container receives the drag, even when the card moves away.
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .simultaneousGesture(swipeGesture)
-        .onChange(of: gestureActive) { _, active in
-            if !active && dragStart != nil {
-                withAnimation(settleAnimation) { resetDrag() }
-            } else if !active {
-                dragAxis = nil
-            }
-        }
         .onChange(of: enabled) { _, available in
             if !available {
                 resetDrag()
@@ -239,52 +228,44 @@ struct ManagementSwipeRow<LabelContent: View>: View {
         }
     }
 
-    private var swipeGesture: some Gesture {
-        DragGesture(minimumDistance: 8, coordinateSpace: .global)
-            .updating($gestureActive) { _, active, _ in active = true }
-            .onChanged { value in
-                guard enabled, !actions.isEmpty else { return }
-                let dx = value.translation.width
-                let dy = value.translation.height
-                if dragAxis == nil {
-                    guard max(abs(dx), abs(dy)) >= 8 else { return }
-                    dragAxis = abs(dx) >= abs(dy) ? .horizontal : .vertical
-                    if dragAxis == .horizontal {
-                        dragStart = isOpen ? maxReveal : 0
-                        if !isOpen && dx < 0 && openedRow != nil {
-                            withAnimation(settleAnimation) { openedRow = nil }
-                        }
-                    }
-                }
-                guard dragAxis == .horizontal else { return }
-                dragTranslation = dx
+    private func tapCard() {
+        guard enabled, dragStart == nil else { return }
+        if openedRow != nil { closeOpenRow() }
+        else { onTap?() }
+    }
+
+    private func updateDrag(_ dx: CGFloat) {
+        guard enabled, !actions.isEmpty else { return }
+        if dragStart == nil {
+            dragStart = isOpen ? maxReveal : 0
+            if !isOpen && dx < 0 && openedRow != nil {
+                withAnimation(settleAnimation) { openedRow = nil }
             }
-            .onEnded { value in
-                guard enabled, !actions.isEmpty else { resetDrag(); return }
-                let dx = value.translation.width
-                let dy = value.translation.height
-                // Preserve the initial axis lock rather than rejecting a slightly
-                // diagonal release. The final position is committed independently.
-                guard dragAxis != .vertical,
-                      dragAxis == .horizontal || abs(dx) >= abs(dy) else {
-                    resetDrag(); return
-                }
-                let projected = value.predictedEndTranslation.width
-                let wasOpen = isOpen
-                let shouldOpen = wasOpen
-                    ? !(dx >= 14 || (dx >= 7 && projected >= 25))
-                    : dx <= -14 || (dx <= -7 && projected <= -25)
-                withAnimation(settleAnimation) {
-                    openedRow = shouldOpen ? id : (wasOpen ? nil : openedRow)
-                    resetDrag()
-                }
-            }
+        }
+        dragTranslation = dx
+    }
+
+    private func finishDrag(_ dx: CGFloat, _ velocity: CGFloat, _ cancelled: Bool) {
+        guard enabled, let start = dragStart else { resetDrag(); return }
+        let wasOpen = start > 0
+        // Commit on release (or a system interruption after a valid drag).
+        // A tiny movement in the opposite direction does not dismiss an open row.
+        let shouldOpen: Bool
+        if wasOpen {
+            shouldOpen = !(dx >= 16 || (!cancelled && dx >= 7 && velocity >= 180))
+        } else {
+            shouldOpen = dx <= -12 || (!cancelled && dx <= -6 && velocity <= -180)
+        }
+        withAnimation(settleAnimation) {
+            if shouldOpen { openedRow = id }
+            else if openedRow == id { openedRow = nil }
+            resetDrag()
+        }
     }
 
     private func resetDrag() {
         dragStart = nil
         dragTranslation = 0
-        dragAxis = nil
     }
 
     private func closeOpenRow() {
@@ -298,6 +279,82 @@ struct ManagementSwipeRow<LabelContent: View>: View {
         guard enabled, action.enabled else { return }
         closeOpenRow()
         action.perform()
+    }
+}
+
+// UIKit provides direction gating before recognition and explicit end/cancel
+// events. Vertical pans remain available to the enclosing ScrollView.
+private struct ManagementSwipeTouchSurface: UIViewRepresentable {
+    let enabled: Bool
+    let onTap: () -> Void
+    let onDrag: (CGFloat) -> Void
+    let onFinish: (CGFloat, CGFloat, Bool) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isAccessibilityElement = false
+
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.panChanged(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+        tap.require(toFail: pan)
+        view.addGestureRecognizer(pan)
+        view.addGestureRecognizer(tap)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.parent = self
+        uiView.isUserInteractionEnabled = enabled
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: ManagementSwipeTouchSurface
+        private var lastTranslation: CGFloat = 0
+
+        init(_ parent: ManagementSwipeTouchSurface) { self.parent = parent }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard parent.enabled else { return false }
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+            let velocity = pan.velocity(in: pan.view?.window)
+            let translation = pan.translation(in: pan.view?.window)
+            let direction = abs(velocity.x) + abs(velocity.y) > 1 ? velocity : translation
+            return abs(direction.x) > abs(direction.y)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let scroll = otherGestureRecognizer.view as? UIScrollView else { return false }
+            return otherGestureRecognizer === scroll.panGestureRecognizer
+        }
+
+        @objc func tapped(_ recognizer: UITapGestureRecognizer) {
+            if recognizer.state == .ended && parent.enabled { parent.onTap() }
+        }
+
+        @objc func panChanged(_ recognizer: UIPanGestureRecognizer) {
+            let translation = recognizer.translation(in: recognizer.view?.window).x
+            let velocity = recognizer.velocity(in: recognizer.view?.window).x
+            switch recognizer.state {
+            case .began, .changed:
+                lastTranslation = translation
+                parent.onDrag(translation)
+            case .ended:
+                parent.onFinish(translation, velocity, false)
+                lastTranslation = 0
+            case .cancelled, .failed:
+                parent.onFinish(lastTranslation, 0, true)
+                lastTranslation = 0
+            default:
+                break
+            }
+        }
     }
 }
 
@@ -752,7 +809,7 @@ struct SettingsDetail: View {
             .background(palette.background)
             .navigationTitle(kind == .remote ? "远端服务地址" : "局域网设备")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { SheetToolbarItem(placement: .confirmationAction) { Button { connectionEditor = nil } label: { SheetActionLabel(title: "完成", symbol: "checkmark") }.accessibilityLabel("完成").disabled(server.checking || diagnosticBusy) } }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { connectionEditor = nil } label: { SheetActionLabel(title: "完成", symbol: "checkmark") }.accessibilityLabel("完成").disabled(server.checking || diagnosticBusy) } }
             .sheet(isPresented: $scanningServer) {
                 ServerQRScanView { value in
                     guard server.applyScannedAddress(value) else { return false }
@@ -983,8 +1040,8 @@ struct DeviceLocationEditor: View {
                 .modifier(StudioListTheme())
                 .navigationTitle("编辑设备").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    SheetToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
-                    SheetToolbarItem(placement: .confirmationAction) {
+                    ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button {
                             busy = true
                             Task {
@@ -994,7 +1051,7 @@ struct DeviceLocationEditor: View {
                             }
                         } label: {
                             ToolbarSaveLabel(busy: busy)
-                        }.accessibilityLabel("保存").accessibilityValue(busy ? "正在保存" : "").buttonStyle(StableRequestButtonStyle(busy: busy)).disabled(!canSave)
+                        }.accessibilityLabel("保存").accessibilityValue(busy ? "正在保存" : "").disabled(!canSave)
                     }
                 }
         }.interactiveDismissDisabled(busy)
@@ -1028,8 +1085,8 @@ private struct SettingsNameEditor: View {
                 .modifier(StudioListTheme())
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    SheetToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
-                    SheetToolbarItem(placement: .confirmationAction) {
+                    ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) }
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button {
                             busy = true
                             Task {
@@ -1039,7 +1096,7 @@ private struct SettingsNameEditor: View {
                             }
                         } label: {
                             ToolbarSaveLabel(busy: busy)
-                        }.accessibilityLabel("保存").accessibilityValue(busy ? "正在保存" : "").buttonStyle(StableRequestButtonStyle(busy: busy)).disabled(busy || !SetupInput.validName(name) || result == .uncertain)
+                        }.accessibilityLabel("保存").accessibilityValue(busy ? "正在保存" : "").disabled(busy || !SetupInput.validName(name) || result == .uncertain)
                     }
                 }
         }.interactiveDismissDisabled(busy)
@@ -1077,7 +1134,7 @@ private struct SettingsDeleteView: View {
             }.disabled(busy)
                 .modifier(StudioListTheme())
                 .navigationTitle(device ? "解除绑定" : "删除确认").navigationBarTitleDisplayMode(.inline)
-                .toolbar { SheetToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) } }
+                .toolbar { ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }.accessibilityLabel("取消").disabled(busy) } }
         }.interactiveDismissDisabled(busy)
     }
 }

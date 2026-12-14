@@ -439,14 +439,12 @@ struct AutomationEditor: View {
                 Spacer()
                 Button { focusedField = nil } label: { SheetActionLabel(title: "完成", symbol: "checkmark") }
                     .accessibilityLabel("完成")
-                    .buttonStyle(.plain)
-                    .fontWeight(.semibold)
             }
-            SheetToolbarItem(placement: .cancellationAction) {
+            ToolbarItem(placement: .topBarLeading) {
                 Button { dismiss() } label: { SheetActionLabel(title: "取消", symbol: "xmark") }
                     .accessibilityLabel("取消").disabled(saving)
             }
-            SheetToolbarItem(placement: .confirmationAction) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     focusedField = nil
                     saving = true; failure = nil
@@ -458,7 +456,6 @@ struct AutomationEditor: View {
                 } label: { ToolbarSaveLabel(busy: saving) }
                 .accessibilityLabel("保存")
                 .accessibilityValue(saving ? "正在保存" : "")
-                .buttonStyle(StableRequestButtonStyle(busy: saving))
                 .disabled(!canSave)
             }
         }
