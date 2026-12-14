@@ -34,6 +34,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 struct SettingsMenu: View {
     let selected: SettingsCategory?
     let onSelect: (SettingsCategory) -> Void
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     private var palette: HomePalette { HomePalette(scheme: scheme, contrast: contrast) }
@@ -62,9 +63,21 @@ struct SettingsMenu: View {
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
                 }
                 .frame(minHeight: 44).contentShape(Rectangle())
-                .alignmentGuide(.listRowSeparatorLeading) { _ in 34 }
             }.buttonStyle(.plain)
                 .modifier(StudioRowTheme())
+                // Do not let the native separator draw a differently tinted
+                // leading segment under the icon. Draw only the text-side line.
+                .listRowSeparator(.hidden)
+                .overlay(alignment: .bottomLeading) {
+                    if category != categories.last {
+                        Rectangle()
+                            .fill(palette.border)
+                            .frame(height: 1 / max(displayScale, 1))
+                            .padding(.leading, 34)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .accessibilityIdentifier("settings.category." + category.rawValue).accessibilityAddTraits(selected == category ? .isSelected : [])
         }
     }
