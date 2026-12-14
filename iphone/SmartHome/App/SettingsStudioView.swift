@@ -44,12 +44,15 @@ struct SettingsMenu: View {
             Section("应用") { rows([.appearance, .about]) }
         }
         .listStyle(.insetGrouped)
+        // Rows within each grouped card must touch; otherwise the page
+        // background can show through before the native separator begins.
+        .listRowSpacing(0)
         .modifier(StudioListTheme())
         .navigationTitle("设置")
     }
     private func rows(_ categories: [SettingsCategory]) -> some View {
         ForEach(categories) { category in
-            let row = Button { onSelect(category) } label: {
+            Button { onSelect(category) } label: {
                 HStack(spacing: 10) {
                     Image(systemName: category.symbol)
                         .font(.body)
@@ -66,14 +69,6 @@ struct SettingsMenu: View {
             }.buttonStyle(.plain)
                 .modifier(StudioRowTheme())
                 .accessibilityIdentifier("settings.category." + category.rawValue).accessibilityAddTraits(selected == category ? .isSelected : [])
-
-            if category == .connection {
-                // Set the native separator's leading guide on the actual row,
-                // not just the label nested inside the button.
-                row.alignmentGuide(.listRowSeparatorLeading) { _ in 34 }
-            } else {
-                row
-            }
         }
     }
 }
