@@ -33,6 +33,8 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 
 struct SettingsMenu: View {
     let selected: SettingsCategory?
+    @Environment(\.displayScale) private var displayScale
+    @State private var connectionLabelFrame: CGRect = .zero
     let onSelect: (SettingsCategory) -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -62,26 +64,68 @@ struct SettingsMenu: View {
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
                 }
                 .frame(minHeight: 44).contentShape(Rectangle())
+                .background {
+                    if category == .connection {
+                        GeometryReader { proxy in
+                            Color.clear.preference(
+                                key: SettingsConnectionLabelFrameKey.self,
+                                value: proxy.frame(in: .global)
+                            )
+                        }
+                    }
+                }
                 .alignmentGuide(.listRowSeparatorLeading) { _ in 34 }
             }.buttonStyle(.plain)
                 .modifier(StudioRowTheme())
                 .accessibilityIdentifier("settings.category." + category.rawValue).accessibilityAddTraits(selected == category ? .isSelected : [])
 
-            if category == .connection || category == .identity {
-                // Both rows contribute to their shared native separator.
-                // Explicitly inset both endpoints at the outer row, rather
-                // than relying only on the guide inside the Button label.
+            if category == .connection {
+                // Suppress the native bottom edge at this boundary only.
+                // Draw the replacement inside the actual cell background,
+                // not at the bottom of the inset Button label.
                 row
-                    .alignmentGuide(.listRowSeparatorLeading) { dimensions in
-                        dimensions[.leading] + 34
+                    .listRowSeparator(.hidden, edges: .bottom)
+                    .listRowBackground(connectionRowBackground)
+                    .onPreferenceChange(SettingsConnectionLabelFrameKey.self) { frame in
+                        if !frame.isEmpty && connectionLabelFrame != frame {
+                            connectionLabelFrame = frame
+                        }
                     }
-                    .alignmentGuide(.listRowSeparatorTrailing) { dimensions in
-                        dimensions[.trailing]
-                    }
+            } else if category == .identity {
+                // The next row can also supply a separator on the shared edge.
+                // Its bottom edge (identity / permissions) remains native.
+                row.listRowSeparator(.hidden, edges: .top)
             } else {
                 row
             }
         }
+    }
+
+    private var connectionRowBackground: some View {
+        GeometryReader { proxy in
+            let cell = proxy.frame(in: .global)
+            let hasMeasurement = !connectionLabelFrame.isEmpty && cell.width > 0
+            let leading = hasMeasurement ? max(0, connectionLabelFrame.minX - cell.minX + 34) : 54
+            let trailing = hasMeasurement ? max(0, cell.maxX - connectionLabelFrame.maxX) : 20
+            palette.surface
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(palette.border)
+                        .frame(height: 1 / max(displayScale, 1))
+                        .padding(.leading, leading)
+                        .padding(.trailing, trailing)
+                }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct SettingsConnectionLabelFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if !next.isEmpty { value = next }
     }
 }
 
