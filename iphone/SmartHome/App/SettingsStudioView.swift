@@ -36,106 +36,94 @@ struct SettingsMenu: View {
     let onSelect: (SettingsCategory) -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @State private var measuredVerticalInset: CGFloat?
     private var palette: HomePalette { HomePalette(scheme: scheme, contrast: contrast) }
 
-    private var internalVerticalInset: CGFloat {
-        if let measuredVerticalInset { return measuredVerticalInset }
+    var body: some View {
+        List {
+            group("家庭", categories: [.homes, .rooms, .devices])
+            group("连接与安全", categories: [.connection, .identity, .permissions])
+            group("应用", categories: [.appearance, .about])
+        }
+        .listStyle(.insetGrouped)
+        .modifier(StudioListTheme())
+        .navigationTitle("设置")
+    }
+
+    private func group(_ title: String, categories: [SettingsCategory]) -> some View {
+        Section(title) {
+            SettingsMenuGroup(categories: categories, selected: selected,
+                              palette: palette, onSelect: onSelect)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                .listRowBackground(palette.surface)
+                .listRowSeparator(.hidden)
+                .listSectionSeparator(.hidden)
+        }
+    }
+}
+
+// One native List cell per section; every menu item has the same layout
+// and shares its group's continuous background. No per-category exceptions.
+private struct SettingsMenuGroup: View {
+    let categories: [SettingsCategory]
+    let selected: SettingsCategory?
+    let palette: HomePalette
+    let onSelect: (SettingsCategory) -> Void
+
+    private let horizontalInset: CGFloat = 20
+    private let iconWidth: CGFloat = 24
+    private let itemSpacing: CGFloat = 10
+    private var verticalInset: CGFloat {
         if #available(iOS 26.0, *) { return 16 }
         return 8
     }
 
     var body: some View {
-        List {
-            Section("家庭") { rows([.homes, .rooms, .devices]) }
-            Section("连接与安全") {
-                connectionAndIdentity
-                rows([.permissions])
-            }
-            Section("应用") { rows([.appearance, .about]) }
-        }
-        .listStyle(.insetGrouped)
-        .modifier(StudioListTheme())
-        .onPreferenceChange(SettingsMenuReferenceFrames.self) { frames in
-            // Match the existing native row spacing without guessing the
-            // current OS's List insets or changing the reference rows.
-            guard let home = frames[.homes], let room = frames[.rooms] else { return }
-            let spacing = room.minY - home.maxY
-            guard spacing >= 0, spacing <= 80 else { return }
-            let inset = spacing / 2
-            if measuredVerticalInset.map({ abs($0 - inset) > 0.25 }) ?? true {
-                measuredVerticalInset = inset
+        VStack(spacing: 0) {
+            ForEach(categories) { category in
+                item(category)
+                    .overlay(alignment: .bottom) {
+                        if category != categories.last {
+                            Rectangle()
+                                .fill(palette.border)
+                                .frame(height: 1)
+                                .padding(.leading, horizontalInset + iconWidth + itemSpacing)
+                                .padding(.trailing, horizontalInset)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
             }
         }
-        .navigationTitle("设置")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface)
+        .accessibilityElement(children: .contain)
     }
 
-    private func menuButton(_ category: SettingsCategory, top: CGFloat = 0, bottom: CGFloat = 0) -> some View {
+    private func item(_ category: SettingsCategory) -> some View {
         Button { onSelect(category) } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: itemSpacing) {
                 Image(systemName: category.symbol)
                     .font(.body)
                     .foregroundStyle(palette.accent)
-                    .frame(width: 24)
+                    .frame(width: iconWidth)
                     .accessibilityHidden(true)
-                Text(category.title).foregroundStyle(palette.primary)
+                Text(category.title)
+                    .foregroundStyle(palette.primary)
                 Spacer(minLength: 8)
                 Image(systemName: selected == category ? "checkmark" : "chevron.right")
-                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
             .frame(minHeight: 44)
-            .padding(.top, top)
-            .padding(.bottom, bottom)
+            .padding(.vertical, verticalInset)
+            .padding(.horizontal, horizontalInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .alignmentGuide(.listRowSeparatorLeading) { _ in 34 }
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("settings.category." + category.rawValue)
         .accessibilityAddTraits(selected == category ? .isSelected : [])
-    }
-
-    private func rows(_ categories: [SettingsCategory]) -> some View {
-        ForEach(categories) { category in
-            menuButton(category)
-                .background {
-                    if category == .homes || category == .rooms {
-                        GeometryReader { proxy in
-                            Color.clear.preference(
-                                key: SettingsMenuReferenceFrames.self,
-                                value: [category: proxy.frame(in: .global)]
-                            )
-                        }
-                    }
-                }
-                .modifier(StudioRowTheme())
-        }
-    }
-
-    private var connectionAndIdentity: some View {
-        // Both buttons now live inside a single native List cell. There is
-        // no UIKit cell-to-cell edge at their internal boundary, so neither
-        // a native separator nor a hairline in the cell background can appear.
-        VStack(spacing: 0) {
-            menuButton(.connection, bottom: internalVerticalInset)
-            menuButton(.identity, top: internalVerticalInset)
-                .overlay(alignment: .topLeading) {
-                    Rectangle()
-                        .fill(palette.border)
-                        .frame(height: 1)
-                        .padding(.leading, 34)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-        }
-        .alignmentGuide(.listRowSeparatorLeading) { _ in 34 }
-        .modifier(StudioRowTheme())
-    }
-}
-
-private struct SettingsMenuReferenceFrames: PreferenceKey {
-    static let defaultValue: [SettingsCategory: CGRect] = [:]
-    static func reduce(value: inout [SettingsCategory: CGRect], nextValue: () -> [SettingsCategory: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
     }
 }
 
