@@ -49,14 +49,14 @@ struct SetupStudioView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if model.step != .network {
                     VStack(spacing: 0) {
-                        Divider()
+                        if model.step != .identify { Divider() }
                         footer
                             .padding(.horizontal, 20)
                             .padding(.vertical, 12)
                             .frame(maxWidth: 540)
                             .frame(maxWidth: .infinity)
                     }
-                    .background(palette.surface)
+                    .background(model.step == .identify ? Color.clear : palette.surface)
                 }
             }
             .background(palette.background)
@@ -441,9 +441,9 @@ struct SetupStudioView: View {
             switch model.step {
             case .identify:
                 if scanner {
-                    primary("停止扫描", symbol: "xmark") { scanner = false }
+                    scanAction("停止扫描", symbol: "xmark") { scanner = false }
                 } else {
-                    primary("扫描二维码", symbol: "qrcode.viewfinder") { requestCamera() }
+                    scanAction("扫描二维码", symbol: "qrcode.viewfinder") { requestCamera() }
                 }
             case .connect:
                 primary("连接设备热点", symbol: "wifi") { Task { await model.connect() } }
@@ -506,6 +506,36 @@ struct SetupStudioView: View {
             .padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .modifier(HomeCardSurface(palette: palette))
     }
+    // The identification footer is transparent. Let the system supply
+    // the glass capsule rather than adding a second background or tint fill.
+    @ViewBuilder
+    private func scanAction(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        let button = Button(action: action) {
+            HStack(spacing: 10) {
+                if model.busy || camera.requesting {
+                    ProgressView().controlSize(.small).tint(palette.accent)
+                } else {
+                    Image(systemName: symbol)
+                }
+                Text(title).fontWeight(.semibold)
+            }
+            .foregroundStyle(palette.accent)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            button.buttonStyle(.glass)
+        } else {
+            button.buttonStyle(.plain)
+        }
+#else
+        button.buttonStyle(.plain)
+#endif
+    }
+
     private func primary(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
