@@ -358,6 +358,25 @@ struct DeviceStudioView: View {
         panel("设备信息") {
             row("型号", card.device.model)
             row("固件版本", card.device.firmwareVersion)
+            if card.device.isSoil, card.reading?.state.properties["otaAvailable"]?.bool == true {
+                let version = card.reading?.state.properties["otaVersion"]?.string ?? "新版本"
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("发现固件更新", systemImage: "arrow.down.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                    Text("可升级至 \(version)。确认后设备会停止水泵、下载固件并自动重启。")
+                        .font(.caption).foregroundStyle(palette.secondary)
+                    Button {
+                        Task { await model.requestFirmwareUpdate(deviceID: deviceID) }
+                    } label: {
+                        RequestActionLabel(title: "确认升级", busy: model.isBusy(deviceID))
+                    }
+                    .buttonStyle(StableRequestButtonStyle(busy: model.isBusy(deviceID)))
+                    .disabled(model.isBusy(deviceID) || model.refreshing || card.reading?.isLive != true)
+                    .accessibilityIdentifier("detail.firmwareUpdate")
+                }
+                .padding(12)
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 12))
+            }
             row("协议版本", String(card.device.protocolVersion))
             row("Wi-Fi 信号", card.reading?.state.wifiRssi.map { "\($0) dBm" } ?? "未知")
             if card.device.isSoil, let raw = card.reading?.state.properties["soilRaw"]?.double {
