@@ -54,6 +54,7 @@ xcodebuild -version >/dev/null || fail 'Select full Xcode using xcode-select.'
 [[ "$BUNDLE_ID" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || fail 'Invalid bundle identifier.'
 if [[ "$INSTALL" == 1 ]]; then
     [[ -n "$DEVICE" ]] || fail '--install requires --device <hardware UDID>.'
+    [[ "$METHOD" == development || "$METHOD" == ad-hoc ]] || fail '--install supports development or ad-hoc profiles, not app-store-connect exports.'
     xcrun --find devicectl >/dev/null 2>&1 || fail 'Xcode devicectl is required for device installation.'
 fi
 
@@ -146,6 +147,10 @@ APPS=("$VERIFY/Payload/"*.app)
 codesign --verify --deep --strict "${APPS[0]}" || fail 'Exported IPA signature verification failed.'
 EXPORTED_BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APPS[0]}/Info.plist")"
 [[ "$EXPORTED_BUNDLE" == "$BUNDLE_ID" ]] || fail "Exported IPA bundle ID mismatch: $EXPORTED_BUNDLE"
+PROFILE="${APPS[0]}/embedded.mobileprovision"
+python3 "$ROOT/scripts/verify-signing-profile.py" \\
+    --profile "$PROFILE" --team "$TEAM" --bundle-id "$BUNDLE_ID" --method "$METHOD" \\
+    ${DEVICE:+--device "$DEVICE"} || fail 'Exported IPA provisioning profile is invalid; IPA was not published or installed.'
 
 OUTPUT="$DIST_DIR/SmartHome-$METHOD.ipa"
 cp "${IPAS[0]}" "$OUTPUT"
