@@ -8,6 +8,7 @@
 #include "config.h"
 #include "device_runtime.h"
 #include "device_network.h"
+#include "device_ota.h"
 
 /* FLASH/GPIO0 is a strapping pin; press only after normal startup. */
 static bool reset_button_init(void)
@@ -65,6 +66,7 @@ static void soil_task(void *arg)
 void app_main(void)
 {
     if (!device_runtime_init()) { printf("DEVICE INIT FAILED\r\n"); return; }
+    device_ota_boot_guard();
     if (!reset_button_init()) { device_runtime_stop(); printf("RESET GPIO INIT FAILED\r\n"); return; }
     printf("BOOT: ESP8266 SDK v3.4 SMART SOIL; pump starts off\r\n");
     printf("TLS buffers: fixed RX=%u TX=%u; firmware built %s %s\r\n",
