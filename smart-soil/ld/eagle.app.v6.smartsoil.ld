@@ -1,4 +1,4 @@
-/* NodeMCU 4 MB, non-OTA layout.
+/* NodeMCU 4 MB, dual-OTA image layout.
  * Keep the SDK RAM regions and IROM origin; expand IROM to 0xF0000
  * flash offset (below the SDK 1 MB mapped instruction window).
  * Persistent data is reserved at 0x3F0000–0x3F2FFF.
