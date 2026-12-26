@@ -114,7 +114,7 @@ func(s *Server)enqueue(q *request,d model.Device,in commandInput)model.Command{
 	if v,exists:=s.existing(q,d,in);exists{return v}
 	if !s.online(d.ID){fail(503,"DEVICE_OFFLINE","Device is offline")}
 	p:=s.devices[d.ID];if len(p.out)>=cap(p.out){fail(429,"RATE_LIMITED","Device command queue is full")}
-	t:=now();expiry:=t.Add(10*time.Second)
+	t:=now();expiry:=t.Add(10*time.Second);if in.Action=="OTA_INSTALL"{expiry=t.Add(20*time.Minute)}
 	if in.ExpiresAt!=nil{expiry=*in.ExpiresAt;if !expiry.After(t)||expiry.After(t.Add(60*time.Second)){invalid("Invalid command expiry")}}
 	v:=model.Command{ID:in.CommandID,DeviceID:d.ID,Action:in.Action,Params:in.Params,Source:"REMOTE",Status:"SENT",IssuedBy:q.owner,CreatedAt:t,ExpiresAt:expiry}
 	save(q.q,"device_commands",v.ID,d.ID,v)
