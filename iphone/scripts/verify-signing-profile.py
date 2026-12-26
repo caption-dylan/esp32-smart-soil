@@ -3,6 +3,7 @@
 import argparse
 import datetime as dt
 import fnmatch
+import hashlib
 import plistlib
 import subprocess
 import sys
@@ -15,6 +16,7 @@ def fail(message: str) -> None:
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--profile", required=True)
+parser.add_argument("--app", required=True, help="Signed .app bundle to inspect")
 parser.add_argument("--team", required=True)
 parser.add_argument("--bundle-id", required=True)
 parser.add_argument("--method", choices=("development", "ad-hoc", "app-store-connect"), default="development")
@@ -68,23 +70,68 @@ if args.method in ("development", "ad-hoc") and not devices:
 if args.device and args.method in ("development", "ad-hoc") and args.device not in devices:
     fail(f"device {args.device} is not included in this profile; register its UDID and refresh the profile")
 
+# Inspect the entitlements embedded in the actual code signature, not only the profile.
+try:
+    signed_result = subprocess.run(
+        ["codesign", "-d", "--entitlements", ":-", args.app],
+        check=True, capture_output=True
+    )
+    signed_entitlements = plistlib.loads(signed_result.stdout)
+except (subprocess.CalledProcessError, plistlib.InvalidFileException, OSError) as exc:
+    fail(f"cannot read signed app entitlements ({exc})")
+
+if signed_entitlements.get("application-identifier") != expected_identifier:
+    fail(f"signed application-identifier is {signed_entitlements.get('application-identifier')!r}; expected {expected_identifier!r}")
+if signed_entitlements.get("com.apple.developer.team-identifier") != args.team:
+    fail("signed app com.apple.developer.team-identifier does not match the selected Team ID")
+if signed_entitlements.get("get-task-allow") is not get_task_allow:
+    fail("signed app get-task-allow does not match the provisioning profile")
+
+def entitlement_allowed(actual, allowed):
+    if isinstance(actual, dict):
+        return isinstance(allowed, dict) and all(
+            key in allowed and entitlement_allowed(value, allowed[key])
+            for key, value in actual.items()
+        )
+    if isinstance(actual, list):
+        if not isinstance(allowed, list):
+            return False
+        return all(any(entitlement_allowed(item, candidate) for candidate in allowed) for item in actual)
+    if isinstance(actual, str) and isinstance(allowed, str):
+        return fnmatch.fnmatchcase(actual, allowed)
+    return actual == allowed
+
+for key, value in signed_entitlements.items():
+    if key not in entitlements or not entitlement_allowed(value, entitlements[key]):
+        fail(f"signed entitlement {key!r} is not authorized by the embedded provisioning profile")
+
+# Ensure the certificate actually used to sign the app is one of the profile's
+# developer certificates and that this exact certificate is still time-valid.
 certificates = profile.get("DeveloperCertificates", [])
 if not certificates:
     fail("profile contains no DeveloperCertificates")
-valid_certificate_found = False
 with tempfile.TemporaryDirectory(prefix="smartsoil-profile-") as temp_dir:
-    for index, certificate in enumerate(certificates):
-        cert_path = Path(temp_dir) / f"developer-{index}.der"
-        cert_path.write_bytes(certificate)
-        check = subprocess.run(
-            ["openssl", "x509", "-inform", "DER", "-in", str(cert_path), "-checkend", "0", "-noout"],
-            capture_output=True, text=True
+    try:
+        subprocess.run(
+            ["codesign", "-d", "--extract-certificates", args.app],
+            cwd=temp_dir, check=True, capture_output=True
         )
-        if check.returncode == 0:
-            valid_certificate_found = True
-            break
-if not valid_certificate_found:
-    fail("all developer certificates embedded in the profile are expired or invalid")
+    except (subprocess.CalledProcessError, OSError) as exc:
+        fail(f"cannot extract the app signing certificate ({exc})")
+    signing_certificate = Path(temp_dir) / "codesign0"
+    if not signing_certificate.is_file():
+        fail("codesign did not expose the app's leaf signing certificate")
+    signing_der = signing_certificate.read_bytes()
+    signing_digest = hashlib.sha256(signing_der).digest()
+    profile_digests = {hashlib.sha256(cert).digest() for cert in certificates}
+    if signing_digest not in profile_digests:
+        fail("the app signing certificate is not included in this provisioning profile")
+    check = subprocess.run(
+        ["openssl", "x509", "-inform", "DER", "-in", str(signing_certificate), "-checkend", "0", "-noout"],
+        capture_output=True, text=True
+    )
+    if check.returncode != 0:
+        fail("the actual app signing certificate has expired or is not yet valid")
 
 print(f"Profile: {profile.get('Name', '(unnamed)')}")
 print(f"Profile expires: {expires.astimezone().isoformat()}")
