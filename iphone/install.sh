@@ -188,7 +188,12 @@ app="$build_dir/Build/Products/$configuration-iphoneos/SmartHome.app"
 [[ -d "$app" ]] || fail "Signed app not found: $app"
 actual_bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
 [[ "$actual_bundle" == "$bundle_id" ]] || fail "Unexpected bundle ID: $actual_bundle"
-codesign --verify --strict "$app" || fail 'App signature verification failed.'
+profile="$app/embedded.mobileprovision"
+python3 "$ROOT/scripts/verify-signing-profile.py" \\
+    --profile "$profile" --team "$team" --bundle-id "$bundle_id" \\
+    --method development --device "$udid" || \\
+    fail 'Provisioning profile validation failed; app was not installed. Check Xcode automatic signing, profile expiry and registered device UDID.'
+codesign --verify --deep --strict --verbose=2 "$app" || fail 'App signature verification failed.'
 # Remember only after Xcode actually signs successfully. Never persist a guessed team.
 if team_tmp="$(mktemp "$build_dir/team-id.XXXXXX")"; then
     if printf '%s\n' "$team" > "$team_tmp" && mv -f "$team_tmp" "$team_file"; then
