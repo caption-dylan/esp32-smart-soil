@@ -486,7 +486,7 @@ public final class HomeStudioModel {
                                                        action: "OTA_INSTALL", params: [:])
             guard receipt.id == id else { throw SmartHomeError.invalidResponse }
             feedback[deviceID] = receipt.status == "FAILED" ? .rejected : .accepted
-        } catch SmartHomeError.rejected {
+        } catch SmartHomeError.rejected(_, _) {
             feedback[deviceID] = .rejected
         } catch {
             feedback[deviceID] = .uncertain
