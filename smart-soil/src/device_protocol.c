@@ -356,7 +356,6 @@ bool device_cloud_message(device_tls_t *t,const char *id,char *json,bool *reboot
     }
     if(!result_message(t,"COMMAND_ACK",id,cmd,"ACKNOWLEDGED",NULL)){ok=false;goto done;}
     bool changed=false;device_result_t result;
-    const char *action=device_json_string(p,"action");
     if(action && !strcmp(action,"OTA_INSTALL")){
         result=device_ota_available()?DEVICE_OK:DEVICE_INVALID;
         if(result==DEVICE_OK)*ota_install=true;
