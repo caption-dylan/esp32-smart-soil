@@ -150,7 +150,7 @@ EXPORTED_BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APP
 PROFILE="${APPS[0]}/embedded.mobileprovision"
 PROFILE_ARGS=(--profile "$PROFILE" --app "${APPS[0]}" --team "$TEAM" --bundle-id "$BUNDLE_ID" --method "$METHOD")
 if [[ -n "$DEVICE" ]]; then PROFILE_ARGS+=(--device "$DEVICE"); fi
-python3 "$ROOT/scripts/verify-signing-profile.py" "${PROFILE_ARGS[@]}" || \\
+python3 "$ROOT/scripts/verify-signing-profile.py" "${PROFILE_ARGS[@]}" || \
     fail 'Exported IPA provisioning profile is invalid; IPA was not published or installed.'
 
 OUTPUT="$DIST_DIR/SmartHome-$METHOD.ipa"
