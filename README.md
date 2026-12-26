@@ -6,6 +6,8 @@
 
 **ESP8266 TLS 可信 CA、IP 地址校验、时间同步及证书更新见 [TLS 信任与迁移说明](docs/TLS_TRUST.md)。**
 
+**ESP8266 双分区 Wi-Fi OTA、独立固件服务器及首次迁移见 [SDK OTA 使用说明](docs/ESP8266_SDK_34.md)。**
+
 **自动化规则、定时场景、执行日志及安全限制见 [自动化使用与接口说明](docs/AUTOMATION.md)。**
 
 | 目录 | 用途 |
