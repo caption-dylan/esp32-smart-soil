@@ -148,9 +148,10 @@ codesign --verify --deep --strict "${APPS[0]}" || fail 'Exported IPA signature v
 EXPORTED_BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APPS[0]}/Info.plist")"
 [[ "$EXPORTED_BUNDLE" == "$BUNDLE_ID" ]] || fail "Exported IPA bundle ID mismatch: $EXPORTED_BUNDLE"
 PROFILE="${APPS[0]}/embedded.mobileprovision"
-python3 "$ROOT/scripts/verify-signing-profile.py" \\
-    --profile "$PROFILE" --team "$TEAM" --bundle-id "$BUNDLE_ID" --method "$METHOD" \\
-    ${DEVICE:+--device "$DEVICE"} || fail 'Exported IPA provisioning profile is invalid; IPA was not published or installed.'
+PROFILE_ARGS=(--profile "$PROFILE" --team "$TEAM" --bundle-id "$BUNDLE_ID" --method "$METHOD")
+if [[ -n "$DEVICE" ]]; then PROFILE_ARGS+=(--device "$DEVICE"); fi
+python3 "$ROOT/scripts/verify-signing-profile.py" "${PROFILE_ARGS[@]}" || \\
+    fail 'Exported IPA provisioning profile is invalid; IPA was not published or installed.'
 
 OUTPUT="$DIST_DIR/SmartHome-$METHOD.ipa"
 cp "${IPAS[0]}" "$OUTPUT"
