@@ -9,6 +9,8 @@
 #include "esp_system.h"
 #include "nvs.h"
 #include "mbedtls/sha256.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +20,7 @@
 #define OTA_GUARD_NS "otaguard"
 #define OTA_GUARD_PENDING "pending"
 #define OTA_GUARD_PREVIOUS "previous"
-#define OTA_ROLLBACK_MS 90000U
+#define OTA_ROLLBACK_MS 180000U
 
 static bool available;
 static char offered_version[32];
@@ -77,7 +79,7 @@ static bool hex_digest(const char *text,unsigned char out[32])
     }
     return true;
 }
-static esp_http_client_handle_t client_for(const char *url,void *user_data,esp_http_client_event_cb event_cb)
+static esp_http_client_handle_t client_for(const char *url,void *user_data,http_event_handle_cb event_cb)
 {
     esp_http_client_config_t cfg={0};
     cfg.url=url;cfg.cert_pem=DEVICE_OTA_CA_PEM;cfg.timeout_ms=20000;
@@ -187,7 +189,8 @@ bool device_ota_install(void)
         total+=(uint32_t)n;
     }
     mbedtls_sha256_finish_ret(&sha,actual);mbedtls_sha256_free(&sha);
-    if(total!=offered_size || memcmp(actual,expected,sizeof actual)!=0 ||
+    int extra=esp_http_client_read(client,(char*)buffer,1);
+    if(total!=offered_size || memcmp(actual,expected,sizeof actual)!=0 || extra!=0 ||
        !esp_http_client_is_complete_data_received(client))goto done;
     if(esp_ota_end(handle)!=ESP_OK){begun=false;goto done;}
     begun=false;
