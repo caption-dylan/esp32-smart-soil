@@ -5,6 +5,7 @@
 #include "device_wifi.h"
 #include "device_time.h"
 #include "device_trust.h"
+#include "device_ota.h"
 #include "esp_system.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,7 +13,7 @@
 #include <math.h>
 #include <time.h>
 
-#define FW_VERSION "2.2.0-watering-hours"
+#define FW_VERSION SMART_SOIL_FIRMWARE_VERSION
 static char boot_id[32];
 static uint32_t sequence, clock_tick;
 static uint64_t clock_epoch_ms;
@@ -163,6 +164,9 @@ cJSON *device_state_json(const char *id,bool online)
     cJSON_AddBoolToObject(p,"autoMode",s.config.auto_mode);
     cJSON_AddBoolToObject(p,"wateringTimeAllowed",s.schedule_valid && s.clock_valid && soil_schedule_allowed(&s.schedule,s.local_minute));
     cJSON_AddNumberToObject(p,"trustVersion",device_trust_version());
+    cJSON_AddBoolToObject(p,"otaAvailable",device_ota_available());
+    cJSON_AddStringToObject(p,"otaVersion",device_ota_version());
+    cJSON_AddNumberToObject(p,"otaSizeBytes",device_ota_size());
     cJSON_AddNumberToObject(p,"moistureThreshold",s.config.threshold);
     uint32_t pump_elapsed_ms=s.running?(uint32_t)(device_now_ms()-s.started_ms):0U;
     uint32_t pump_remaining_ms=s.running && s.duration_ms>pump_elapsed_ms?s.duration_ms-pump_elapsed_ms:0U;
@@ -332,9 +336,9 @@ static bool result_message(device_tls_t *t,const char *type,const char *device,c
     if(error)cJSON_AddStringToObject(o,"errorCode",error);
     return device_send_message(t,type,device,o);
 }
-bool device_cloud_message(device_tls_t *t,const char *id,char *json,bool *reboot)
+bool device_cloud_message(device_tls_t *t,const char *id,char *json,bool *reboot,bool *ota_install)
 {
-    *reboot=false;
+    *reboot=false;*ota_install=false;
     cJSON *o=device_json_parse(json);if(!o)return false;
     const char *type=device_json_string(o,"type"),*target=device_json_string(o,"deviceId");
     cJSON *p=item(o,"payload");bool ok=true;
@@ -349,7 +353,10 @@ bool device_cloud_message(device_tls_t *t,const char *id,char *json,bool *reboot
     if(!result_message(t,"COMMAND_ACK",id,cmd,"ACKNOWLEDGED",NULL)){ok=false;goto done;}
     bool changed=false;device_result_t result;
     const char *action=device_json_string(p,"action");
-    if(action && !strcmp(action,"TRUST_UPDATE")){
+    if(action && !strcmp(action,"OTA_INSTALL")){
+        result=device_ota_available()?DEVICE_OK:DEVICE_INVALID;
+        if(result==DEVICE_OK)*ota_install=true;
+    }else if(action && !strcmp(action,"TRUST_UPDATE")){
         cJSON *params=item(p,"params");uint32_t version=0;
         const char *pem=device_json_string(params,"caPem");
         result=device_json_uint(params,"version",1000000,&version) &&
