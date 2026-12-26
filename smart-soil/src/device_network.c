@@ -180,7 +180,7 @@ static void network_task(void *arg)
     configure_station(b);
     last_register=device_now_ms()-5000U;cloud_retry=device_now_ms()-1000U;cloud_wait=1000;
     uint32_t mdns_attempt=device_now_ms()-5000U;
-    uint32_t ota_check_at=device_now_ms()-10000U;
+    uint32_t ota_check_at=device_now_ms()-6U*60U*60U*1000U;
     for(;;){
         if(!device_runtime_binding(b)||b->revoked){
             cloud_close();listener_close();device_mdns_stop();device_wifi_stop();delay_ms(1000);continue;
