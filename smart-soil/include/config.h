@@ -2,6 +2,8 @@
 #define APP_CONFIG_H
 
 /* ADC 配置 */
+#define SMART_SOIL_FIRMWARE_VERSION "2.3.0"
+
 #define SOIL_SAMPLE_COUNT       8U
 #define SOIL_ADC_MAX         1023U
 #define SOIL_INTERVAL_MS      200U
