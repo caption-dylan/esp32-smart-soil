@@ -1,6 +1,12 @@
 #include "device_ota.h"
 #ifdef SMART_SOIL_PROVISIONED
 #include "device_secrets.h"
+#ifndef DEVICE_OTA_MANIFEST_URL
+#define DEVICE_OTA_MANIFEST_URL ""
+#endif
+#ifndef DEVICE_OTA_CA_PEM
+#define DEVICE_OTA_CA_PEM DEVICE_CLOUD_CA_PEM
+#endif
 #include "config.h"
 #include "device_protocol.h"
 #include "esp_http_client.h"
