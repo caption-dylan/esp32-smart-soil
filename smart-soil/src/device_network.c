@@ -17,6 +17,7 @@ bool device_network_start(void)
 #include "device_protocol.h"
 #include "device_local.h"
 #include "device_mdns.h"
+#include "device_ota.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -118,18 +119,20 @@ static bool open_cloud(const device_binding_t *b)
     device_tls_timeout(cloud,200);
     if(!device_send_hello(cloud,b->device_id)){retry_cloud(true);return false;}
     cloud_open=true;cloud_wait=1000;
+    device_ota_confirm();
     printf("Cloud WSS connected: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());
     heartbeat_at=report_at=device_now_ms();
     soil_control_t s;device_runtime_snapshot(&s);last_running=s.running;last_healthy=s.healthy;last_config=s.config.version;
     last_cooling=soil_control_cooldown_remaining(&s,device_now_ms())>0;
     return true;
 }
-static bool cloud_step(const device_binding_t *b,char *rx)
+static bool cloud_step(const device_binding_t *b,char *rx,bool *ota_install)
 {
-    int n=device_ws_read(cloud,rx,HTTP_LIMIT+1);bool reboot=false;
+    int n=device_ws_read(cloud,rx,HTTP_LIMIT+1);bool reboot=false;*ota_install=false;
     if(n<0){printf("Cloud WSS read failed: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());return false;}
-    if(n>0&&!device_cloud_message(cloud,b->device_id,rx,&reboot)){printf("Cloud WSS message rejected\r\n");return false;}
+    if(n>0&&!device_cloud_message(cloud,b->device_id,rx,&reboot,ota_install)){printf("Cloud WSS message rejected\r\n");return false;}
     if(reboot){device_runtime_stop();delay_ms(100);esp_restart();return false;}
+    if(*ota_install)return true;
     if(!device_clock_fresh()&&elapsed(heartbeat_at,12000U)){printf("Cloud heartbeat acknowledgement expired\r\n");return false;}
     if(elapsed(heartbeat_at,15000U)){
         heartbeat_at=device_now_ms();if(!device_send_message(cloud,"HEARTBEAT",b->device_id,cJSON_CreateObject()))return false;
@@ -177,6 +180,7 @@ static void network_task(void *arg)
     configure_station(b);
     last_register=device_now_ms()-5000U;cloud_retry=device_now_ms()-1000U;cloud_wait=1000;
     uint32_t mdns_attempt=device_now_ms()-5000U;
+    uint32_t ota_check_at=device_now_ms()-10000U;
     for(;;){
         if(!device_runtime_binding(b)||b->revoked){
             cloud_close();listener_close();device_mdns_stop();device_wifi_stop();delay_ms(1000);continue;
@@ -224,8 +228,21 @@ static void network_task(void *arg)
             uint32_t ip;
             if(elapsed(mdns_attempt,5000U)){mdns_attempt=device_now_ms();if(device_wifi_ip(&ip))device_mdns_start(ip);}
             device_mdns_poll();
+            if(device_time_ready() && elapsed(ota_check_at,6U*60U*60U*1000U)){
+                ota_check_at=device_now_ms();
+                if(cloud_open)retry_cloud(false); /* Only one TLS connection fits safely in ESP8266 RAM. */
+                (void)device_ota_check();
+            }
             if(!cloud_open&&elapsed(cloud_retry,cloud_wait))open_cloud(b);
-            if(cloud_open&&!cloud_step(b,cloud_rx))retry_cloud(true);
+            if(cloud_open){
+                bool ota_install=false;
+                if(!cloud_step(b,cloud_rx,&ota_install))retry_cloud(true);
+                else if(ota_install){
+                    device_runtime_stop();
+                    retry_cloud(false);
+                    (void)device_ota_install();
+                }
+            }
         }
         delay_ms(100);
     }
