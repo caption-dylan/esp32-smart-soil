@@ -190,7 +190,7 @@ actual_bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/In
 [[ "$actual_bundle" == "$bundle_id" ]] || fail "Unexpected bundle ID: $actual_bundle"
 profile="$app/embedded.mobileprovision"
 python3 "$ROOT/scripts/verify-signing-profile.py" \\
-    --profile "$profile" --team "$team" --bundle-id "$bundle_id" \\
+    --profile "$profile" --app "$app" --team "$team" --bundle-id "$bundle_id" \\
     --method development --device "$udid" || \\
     fail 'Provisioning profile validation failed; app was not installed. Check Xcode automatic signing, profile expiry and registered device UDID.'
 codesign --verify --deep --strict --verbose=2 "$app" || fail 'App signature verification failed.'
