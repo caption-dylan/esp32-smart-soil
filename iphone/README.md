@@ -14,6 +14,26 @@ Choose an iPhone or iPad simulator in Xcode. For physical device use a personal 
     swift test
     xcodebuild -project SmartHome.xcodeproj -scheme SmartHome -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 
+## Signed release package (IPA)
+
+Create a signed Release archive and export an installable IPA using the same XcodeGen signing configuration as the device installer:
+
+```bash
+# Export a signed Development IPA (default; for registered development devices)
+bash iphone/build-release.sh
+
+# Specify the Apple Developer Team and bundle ID
+bash iphone/build-release.sh --team ABCDE12345 --bundle-id com.captiondylan.smartsoil
+
+# Export and install directly to a connected, registered iPhone
+bash iphone/build-release.sh --team ABCDE12345 --install --device YOUR_DEVICE_UDID
+
+# Include Hotspot Configuration only when the selected team/profile supports it
+bash iphone/build-release.sh --hotspot
+```
+
+The script archives with automatic signing and provisioning updates, exports and verifies the signed IPA, then writes `dist/iphone/SmartHome-development.ipa` (or the selected export method). Supported export methods are `development`, `ad-hoc` and `app-store-connect`; distribution methods require the corresponding Apple Developer account, certificates, profiles and capabilities. Development export is the default for personal-device installation. The optional `--install` path installs the exported app with `devicectl`; specify the physical device UDID explicitly. Signing logs and derived data are kept under `iphone/.build/release/`, while the IPA is written to the repository-level `dist/iphone/` directory. Team ID is read from the explicit argument/environment, existing Xcode target settings or the last successfully signed install configuration; it is not hardcoded.
+
 ## Install on a physical iPhone or iPad
 
 Requires macOS, full Xcode 15+ with the appropriate device OS support, XcodeGen and Python 3. In Xcode Settings > Accounts, add your Apple ID and ensure the signing team has an Apple Development certificate. Connect and unlock the device, trust the Mac and enable Developer Mode when required.
