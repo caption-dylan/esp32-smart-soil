@@ -45,7 +45,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ "$(uname -s)" == Darwin ]] || fail 'macOS with full Xcode is required.'
-for cmd in xcodebuild xcrun xcodegen python3 codesign ditto; do
+for cmd in xcodebuild xcrun xcodegen python3 codesign ditto security openssl; do
     command -v "$cmd" >/dev/null || fail "Missing command: $cmd"
 done
 xcodebuild -version >/dev/null || fail 'Select full Xcode using xcode-select.'
