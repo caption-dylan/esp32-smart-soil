@@ -84,6 +84,21 @@ with tempfile.TemporaryDirectory() as tmp:
     local_der = run("openssl", "x509", "-in", cert, "-outform", "DER")
 ap_password = secrets.token_urlsafe(18)
 ap_ssid = "SmartSoil-" + hashlib.sha256(d["hardwareId"].encode()).hexdigest()[:8]
+ota_url = args.ota_manifest_url.strip()
+ota_ca_text = ""
+if ota_url:
+    from urllib.parse import urlparse
+    parsed = urlparse(ota_url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        p.error("--ota-manifest-url must be an HTTPS URL without credentials, query or fragment")
+    ota_ca_path = args.ota_ca or args.cloud_ca
+    ota_ca_text = Path(ota_ca_path).read_text()
+    if not (100 <= len(ota_ca_text) < 3072):
+        p.error("OTA CA bundle must be 100..3071 bytes")
+    try:
+        ssl.create_default_context(cafile=ota_ca_path)
+    except ssl.SSLError as exc:
+        p.error(f"Invalid OTA CA trust bundle: {exc}")
 values = {
     "DEVICE_HARDWARE_ID": d["hardwareId"],
     "DEVICE_PUBLIC_KEY": d["publicKey"],
@@ -95,6 +110,8 @@ values = {
     "DEVICE_CLOUD_PORT": str(args.port),
     "DEVICE_CLOUD_PATH": args.cloud_path,
     "DEVICE_CLOUD_CA_PEM": ca_text,
+    "DEVICE_OTA_MANIFEST_URL": ota_url,
+    "DEVICE_OTA_CA_PEM": ota_ca_text,
     "DEVICE_LOCAL_CERT": local_pem,
     "DEVICE_LOCAL_KEY": local_key,
 }
