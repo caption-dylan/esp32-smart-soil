@@ -15,6 +15,7 @@ void device_clock_reset(void);
 bool device_clock_update(const char *utc);
 bool device_clock_fresh(void);
 bool device_command_fresh(const char *expiry);
+bool device_command_fresh_limit(const char *expiry,uint32_t max_seconds);
 cJSON *device_state_json(const char *id,bool online);
 cJSON *device_config_json(const char *id);
 cJSON *device_registration_json(const device_binding_t *binding);
