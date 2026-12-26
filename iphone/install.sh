@@ -48,7 +48,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 [[ "$(uname -s)" == Darwin ]] || fail 'macOS with full Xcode is required.'
-for cmd in xcodebuild xcrun xcodegen python3; do
+for cmd in xcodebuild xcrun xcodegen python3 codesign security openssl; do
     command -v "$cmd" >/dev/null || fail "Missing $cmd. Install Xcode and run: brew install xcodegen"
 done
 xcodebuild -version >/dev/null || fail 'Select full Xcode using xcode-select; complete first-launch setup.'
