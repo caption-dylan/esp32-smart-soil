@@ -3,6 +3,11 @@ set -euo pipefail
 build="${1:?build directory required}"
 firmware_root="$(cd "$(dirname "$0")/.." && pwd)"
 [[ -f "$build/sdkconfig" && -f "$build/smart-soil.elf" ]]
+grep -Fxq CONFIG_PARTITION_TABLE_TWO_OTA=y "$build/sdkconfig" || { echo "Dual OTA partition table is required" >&2; exit 1; }
+if [[ -f "$build/smart-soil.bin" ]]; then
+    image_size=$(wc -c < "$build/smart-soil.bin" | tr -d " ")
+    (( image_size > 0 && image_size <= 983040 )) || { echo "Firmware image exceeds the 960KB OTA slot: $image_size bytes" >&2; exit 1; }
+fi
 for option in CONFIG_MBEDTLS_HAVE_TIME_DATE=y CONFIG_MBEDTLS_GCM_C=y CONFIG_MBEDTLS_ECDH_C=y CONFIG_MBEDTLS_ECDSA_C=y CONFIG_MBEDTLS_KEY_EXCHANGE_ECDHE_RSA=y CONFIG_MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA=y CONFIG_MBEDTLS_ECP_DP_SECP384R1_ENABLED=y CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=16384 CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=2048; do
     grep -Fxq "$option" "$build/sdkconfig" || { echo "Missing TLS setting: $option" >&2; exit 1; }
 done
@@ -37,4 +42,4 @@ fi
 if grep -Eq '[[:space:]]max_content_len$' "$symbols"; then
     echo "Unexpected legacy max_content_len symbol" >&2; exit 1
 fi
-echo "SDK v3.4 TLS configuration and linked symbols verified"
+echo "SDK v3.4 TLS configuration, dual OTA partition table, image size and linked symbols verified"
