@@ -23,6 +23,6 @@ device_result_t device_execute(cJSON *cmd,bool remote,bool *reboot,bool *config_
 bool device_send_message(device_tls_t *t,const char *type,const char *id,cJSON *payload);
 bool device_send_state(device_tls_t *t,const char *id);
 bool device_send_hello(device_tls_t *t,const char *id);
-bool device_cloud_message(device_tls_t *t,const char *id,char *json,bool *reboot);
+bool device_cloud_message(device_tls_t *t,const char *id,char *json,bool *reboot,bool *ota_install);
 #endif
 #endif
