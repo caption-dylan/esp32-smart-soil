@@ -60,7 +60,10 @@ func validateCommand(d model.Device,c model.DeviceConfig,in commandInput){
 		var v struct{DryRaw,WetRaw *int64};parseParams(in.Params,&v);if v.DryRaw==nil||v.WetRaw==nil{invalid("Calibration values required")};c.DryRaw=v.DryRaw;c.WetRaw=v.WetRaw;validateConfig(c)
 	case "REQUEST_STATE","REBOOT":
 		var v struct{};parseParams(in.Params,&v)
-    case "TRUST_UPDATE":
+    case "OTA_INSTALL":
+        if !d.IsSoil() { fail(422,"UNSUPPORTED_COMMAND","OTA is only supported by Smart Soil firmware") }
+        var v struct{};parseParams(in.Params,&v)
+	case "TRUST_UPDATE":
         var v struct {
             Version uint32 `json:"version"`
             CAPEM string `json:"caPem"`
@@ -123,6 +126,14 @@ func(s *Server)commandRoutes(){
 		d:=q.device(q.id());var in commandInput;decode(q.r,&in);if len(in.Params)==0{in.Params=json.RawMessage("{}")}
 		if v,exists:=s.existing(q,d,in);exists{return accepted(v)}
 		var c model.DeviceConfig;if d.IsSoil(){c=get[model.DeviceConfig](q.q,"device_configs",d.ID)};validateCommand(d,c,in)
+        if in.Action=="OTA_INSTALL" {
+            state:=get[model.DeviceState](q.q,"device_states",d.ID)
+            var properties map[string]json.RawMessage
+            var available bool
+            if json.Unmarshal(state.Properties,&properties)!=nil || json.Unmarshal(properties["otaAvailable"],&available)!=nil || !available {
+                fail(409,"OTA_NOT_AVAILABLE","No verified firmware update is currently available")
+            }
+        }
 		// Device configuration is authoritative only after CONFIG_REPORT/STATE_REPORT.
 		// Configuration actions use the versioned configuration endpoint to prevent drift.
 		switch in.Action{
