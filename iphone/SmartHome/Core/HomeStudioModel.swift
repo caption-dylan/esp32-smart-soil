@@ -472,6 +472,28 @@ public final class HomeStudioModel {
         await load()
         if let createdID { selectHome(createdID) }
     }
+    public func requestFirmwareUpdate(deviceID: String) async {
+        guard !refreshing, !isBusy(deviceID), let card = card(deviceID),
+              card.device.isSoil, card.reading?.isLive == true,
+              card.reading?.state.properties["otaAvailable"]?.bool == true else { return }
+        readEpoch &+= 1
+        actionIDs.insert(deviceID)
+        feedback[deviceID] = .sending
+        defer { actionIDs.remove(deviceID) }
+        let id = UUID().uuidString
+        do {
+            let receipt = try await repository.command(deviceID: deviceID, commandID: id,
+                                                       action: "OTA_INSTALL", params: [:])
+            guard receipt.id == id else { throw SmartHomeError.invalidResponse }
+            feedback[deviceID] = receipt.status == "FAILED" ? .rejected : .accepted
+        } catch SmartHomeError.rejected {
+            feedback[deviceID] = .rejected
+        } catch {
+            feedback[deviceID] = .uncertain
+        }
+        await readbackDevice(deviceID, ownedWrite: true)
+    }
+
     public func water(deviceID: String, enabled: Bool, duration: Int = 5) async {
         guard !refreshing, let card = card(deviceID),
               (enabled ? startAllowed(deviceID) : stopAllowed(deviceID)) else { return }
