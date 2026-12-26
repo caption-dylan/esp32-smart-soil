@@ -127,14 +127,14 @@ bool device_clock_update(const char *utc)
 }
 bool device_clock_fresh(void){return clock_valid&&(uint32_t)(device_now_ms()-clock_tick)<45000U;}
 static uint64_t epoch_now(void){return clock_epoch_ms+(uint32_t)(device_now_ms()-clock_tick);}
-bool device_command_fresh(const char *expiry)
+bool device_command_fresh_limit(const char *expiry,uint32_t max_seconds)
 {
     uint64_t end;
-    if(!device_clock_fresh()||!parse_time(expiry,&end))return false;
+    if(!device_clock_fresh()||!parse_time(expiry,&end)||max_seconds==0||max_seconds>1200)return false;
     uint64_t now=epoch_now();
-    /* Conservative 1-second transit allowance; no starts on unknown time. */
-    return end>now+1000&&end<=now+61000;
+    return end>now+1000&&end<=now+(uint64_t)max_seconds*1000ULL+1000ULL;
 }
+bool device_command_fresh(const char *expiry){return device_command_fresh_limit(expiry,60);}
 static void timestamp(char out[32])
 {
     if(!device_clock_fresh()){strcpy(out,"0001-01-01T00:00:00Z");return;}
@@ -347,7 +347,11 @@ bool device_cloud_message(device_tls_t *t,const char *id,char *json,bool *reboot
     if(strcmp(type,"COMMAND"))goto done;
     const char *cmd=device_json_string(p,"id"),*dev=device_json_string(p,"deviceId");
     if(!device_id_valid(cmd)||!dev||strcmp(dev,id)){ok=false;goto done;}
-    if(!device_command_fresh(device_json_string(p,"expiresAt"))){
+    const char *action=device_json_string(p,"action");
+    bool fresh=action && !strcmp(action,"OTA_INSTALL") ?
+        device_command_fresh_limit(device_json_string(p,"expiresAt"),1200) :
+        device_command_fresh(device_json_string(p,"expiresAt"));
+    if(!fresh){
         ok=result_message(t,"COMMAND_RESULT",id,cmd,"FAILED","COMMAND_TIMEOUT");goto done;
     }
     if(!result_message(t,"COMMAND_ACK",id,cmd,"ACKNOWLEDGED",NULL)){ok=false;goto done;}
