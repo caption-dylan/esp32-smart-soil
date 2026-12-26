@@ -7,3 +7,8 @@ The ignored `include/device_secrets.h` and `device-qr.json` must never be commit
 Device-specific protocol: [Smart Soil integration contract](protocol/stage-3b.md). Shared cloud and local contracts: [protocol index](../protocol/README.md).
 
 云端不再固定叶证书 SHA-256，升级前必须给现有私有头文件添加可信 CA：参见 [TLS 信任与迁移说明](../docs/TLS_TRUST.md)。原有身份文件和配对二维码不能重新生成。
+
+
+## Wi-Fi OTA
+
+4MB devices use the SDK two-OTA partition layout. Firmware releases are published to an independent HTTPS static host using `python3 scripts/publish-ota.py`; see [SDK guide](../docs/ESP8266_SDK_34.md) for host setup, CA configuration and the one-time USB partition migration. Existing private `include/device_secrets.h` files need `DEVICE_OTA_MANIFEST_URL` and `DEVICE_OTA_CA_PEM`; builds without those macros remain OTA-disabled. The device checks for releases periodically, but installation only starts after the user confirms in the iPhone device details.
