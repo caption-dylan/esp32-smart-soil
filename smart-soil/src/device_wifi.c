@@ -22,7 +22,7 @@ static void event(void *arg, esp_event_base_t base, int32_t id, void *data)
         esp_err_t config_result = esp_wifi_get_config(WIFI_IF_AP, &ap);
         esp_err_t mode_result = esp_wifi_get_mode(&mode);
         esp_err_t ip_result = tcpip_adapter_get_ip_info(TCPIP_ADAPTER_IF_AP, &info);
-        printf("WiFi AP started: config=%s mode=%s ssid=%.*s channel=%u ip=%u.%u.%u.%u\\r\\n",
+        printf("WiFi AP started: config=%s mode=%s ssid=%.*s channel=%u ip=%u.%u.%u.%u\r\n",
             esp_err_to_name(config_result), esp_err_to_name(mode_result),
             config_result == ESP_OK ? (int)strnlen((const char *)ap.ap.ssid, sizeof ap.ap.ssid) : 0,
             config_result == ESP_OK ? (const char *)ap.ap.ssid : "",
@@ -33,7 +33,7 @@ static void event(void *arg, esp_event_base_t base, int32_t id, void *data)
             ip_result == ESP_OK ? ip4_addr4(&info.ip) : 0);
         memset(&ap, 0, sizeof ap);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STOP) {
-        printf("WiFi AP stopped\\r\\n");
+        printf("WiFi AP stopped\r\n");
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         status = DEVICE_STA_GOT_IP;
     } else if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
@@ -77,7 +77,7 @@ bool device_wifi_start_ap(const char *ssid, const char *password)
 {
     if (!initialized || started || !ssid || !password ||
         !strlen(ssid) || strlen(ssid)>32 || strlen(password)<16 || strlen(password)>63) {
-        printf("WiFi AP start rejected: initialized=%d started=%d ssid_valid=%d password_valid=%d\\r\\n",
+        printf("WiFi AP start rejected: initialized=%d started=%d ssid_valid=%d password_valid=%d\r\n",
             initialized, started, ssid && strlen(ssid)>0 && strlen(ssid)<=32,
             password && strlen(password)>=16 && strlen(password)<=63);
         return false;
@@ -89,24 +89,24 @@ bool device_wifi_start_ap(const char *ssid, const char *password)
 
     esp_err_t result = esp_wifi_set_mode(WIFI_MODE_APSTA);
     if (result != ESP_OK) {
-        printf("WiFi AP set mode failed: %s\\r\\n", esp_err_to_name(result));
+        printf("WiFi AP set mode failed: %s\r\n", esp_err_to_name(result));
         memset(&cfg, 0, sizeof cfg); return false;
     }
     result = esp_wifi_set_config(WIFI_IF_AP, &cfg);
     if (result != ESP_OK) {
-        printf("WiFi AP set config failed: %s\\r\\n", esp_err_to_name(result));
+        printf("WiFi AP set config failed: %s\r\n", esp_err_to_name(result));
         memset(&cfg, 0, sizeof cfg); return false;
     }
     result = esp_wifi_start();
     memset(&cfg, 0, sizeof cfg);
     if (result != ESP_OK) {
-        printf("WiFi AP start failed: %s\\r\\n", esp_err_to_name(result));
+        printf("WiFi AP start failed: %s\r\n", esp_err_to_name(result));
         return false;
     }
     started = true;
     result = esp_wifi_set_ps(WIFI_PS_NONE);
-    if (result != ESP_OK) printf("WiFi AP disable power save failed: %s\\r\\n", esp_err_to_name(result));
-    printf("WiFi AP start requested: ssid=%s channel=1\\r\\n", ssid);
+    if (result != ESP_OK) printf("WiFi AP disable power save failed: %s\r\n", esp_err_to_name(result));
+    printf("WiFi AP start requested: ssid=%s channel=1\r\n", ssid);
     return true;
 }
 
