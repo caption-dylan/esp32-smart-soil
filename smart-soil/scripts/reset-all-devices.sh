@@ -84,9 +84,13 @@ chmod 0600 "$WORK/generated/"*
 
 SSH_ARGS=(-p "$SSH_PORT")
 SCP_ARGS=(-P "$SSH_PORT")
-REMOTE_TMP="/tmp/smart-home-reset-$STAMP-$$"
+REMOTE_TMP="/tmp/smart-home-reset-$STAMP-$"
+cleanup_remote() {
+  ssh "${SSH_ARGS[@]}" "$SERVER" "rm -rf '$REMOTE_TMP'" >/dev/null 2>&1 || true
+}
 printf '\nUploading reset helper and new enrollment to %s...\n' "$SERVER"
 ssh "${SSH_ARGS[@]}" "$SERVER" "umask 077; mkdir -p '$REMOTE_TMP'"
+trap cleanup_remote EXIT
 scp "${SCP_ARGS[@]}" "$REMOTE_SCRIPT" "$SERVER:$REMOTE_TMP/reset-all-remote.sh"
 scp "${SCP_ARGS[@]}" "$WORK/generated/enrollment.json" "$SERVER:$REMOTE_TMP/enrollment.json"
 
@@ -95,7 +99,8 @@ read -r -p 'Type RESET-ALL-SMART-HOME-DATA to continue: ' CONFIRM
 [[ "$CONFIRM" == "RESET-ALL-SMART-HOME-DATA" ]] || fail "Cancelled. No server data was changed."
 
 ssh -t "${SSH_ARGS[@]}" "$SERVER" "sudo bash '$REMOTE_TMP/reset-all-remote.sh' --enrollment-file '$REMOTE_TMP/enrollment.json' --confirm RESET-ALL-SMART-HOME-DATA"
-ssh "${SSH_ARGS[@]}" "$SERVER" "rm -rf '$REMOTE_TMP'"
+cleanup_remote
+trap - EXIT
 
 BACKUP="$WORK/previous-local-identity"
 mkdir -p "$BACKUP"
