@@ -75,7 +75,16 @@ func(s *Server)deviceSocket(w http.ResponseWriter,r *http.Request){
 }
 func(s *Server)authorizeDevice(r *http.Request,id,hash string)bool{
 	s.mu.Lock();defer s.mu.Unlock();s.limit(r)
-	v,e:=db.Get[model.DeviceCredential](s.store.DB,"device_credentials",id);return e==nil&&v.TokenHash==hash
+	v,e:=db.Get[model.DeviceCredential](s.store.DB,"device_credentials",id)
+	if e!=nil||v.TokenHash!=hash{
+		slog.Warn("device websocket authentication rejected",
+			"device",diagnosticID(id),
+			"credential_found",e==nil,
+			"token_match",e==nil&&v.TokenHash==hash,
+			"remote_addr",r.RemoteAddr)
+		return false
+	}
+	return true
 }
 func(s *Server)clientSocket(w http.ResponseWriter,r *http.Request){
 	defer recoverHTTP(w)
