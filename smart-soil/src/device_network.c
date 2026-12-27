@@ -86,18 +86,18 @@ static bool provision_ready(void)
 static bool register_cloud(const device_binding_t *b)
 {
     if(!b->session_id[0]||!b->claim_token[0]){
-        printf("REGISTRATION: skipped; session or claim missing\\r\\n");return false;
+        printf("REGISTRATION: skipped; session or claim missing\r\n");return false;
     }
-    printf("REGISTRATION: attempt session_prefix=%.*s hardware_id=%s\\r\\n",
+    printf("REGISTRATION: attempt session_prefix=%.*s hardware_id=%s\r\n",
         8,b->session_id,DEVICE_HARDWARE_ID);
-    cJSON *body=device_registration_json(b);if(!body){registration_error="INVALID_DEVICE_PROOF";printf("REGISTRATION: request build failed\\r\\n");return false;}
+    cJSON *body=device_registration_json(b);if(!body){registration_error="INVALID_DEVICE_PROOF";printf("REGISTRATION: request build failed\r\n");return false;}
     char *json=cJSON_PrintUnformatted(body);cJSON_Delete(body);
     char *reply=malloc(HTTP_LIMIT+1);device_tls_t *tls=calloc(1,sizeof *tls);
     if(!json||!reply||!tls){free(json);free(reply);free(tls);registration_error="STORAGE_ERROR";return false;}
     device_tls_init(tls);int status=0;
     bool tls_ok=device_tls_cloud(tls);
     bool received=tls_ok&&device_http_register(tls,json,reply,HTTP_LIMIT+1,&status);
-    printf("REGISTRATION: transport=%s tls=%s http_status=%d\\r\\n",
+    printf("REGISTRATION: transport=%s tls=%s http_status=%d\r\n",
         received?"RESPONSE":"FAILED",tls_ok?"OK":"FAILED",status);
     device_tls_close(tls);free(tls);memset(json,0,strlen(json));free(json);
     bool ok=false;
@@ -107,16 +107,16 @@ static bool register_cloud(const device_binding_t *b)
         const char *id=device_json_string(data,"deviceId"),*token=device_json_string(data,"deviceToken");
         if(id&&token&&device_runtime_register(id,token)){
             ok=true;registration_error=NULL;
-            printf("REGISTRATION: accepted device_prefix=%.*s binding_saved=YES\\r\\n",8,id);
+            printf("REGISTRATION: accepted device_prefix=%.*s binding_saved=YES\r\n",8,id);
         }else{
             registration_error="STORAGE_ERROR";
-            printf("REGISTRATION: server accepted but local binding save failed\\r\\n");
+            printf("REGISTRATION: server accepted but local binding save failed\r\n");
         }
         cJSON_Delete(o);
     }else {
         registration_error=!received?"NETWORK_UNREACHABLE":status==410?"SESSION_EXPIRED":
             status==403?"INVALID_DEVICE_PROOF":status==409?"RESOURCE_CONFLICT":"PROVISIONING_FAILED";
-        printf("REGISTRATION: rejected error=%s http_status=%d\\r\\n",registration_error,status);
+        printf("REGISTRATION: rejected error=%s http_status=%d\r\n",registration_error,status);
     }
     memset(reply,0,HTTP_LIMIT+1);free(reply);return ok;
 }
