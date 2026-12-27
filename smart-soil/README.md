@@ -11,4 +11,15 @@ Device-specific protocol: [Smart Soil integration contract](protocol/stage-3b.md
 
 ## Wi-Fi OTA
 
-4MB devices use the SDK two-OTA partition layout. Firmware releases are published to an independent HTTPS static host using `python3 scripts/publish-ota.py`; see [SDK guide](../docs/ESP8266_SDK_34.md) for host setup, CA configuration and the one-time USB partition migration. Existing private `include/device_secrets.h` files need `DEVICE_OTA_MANIFEST_URL` and `DEVICE_OTA_CA_PEM`; builds without those macros remain OTA-disabled. The device checks for releases periodically, but installation only starts after the user confirms in the iPhone device details.
+4MB devices use the SDK two-OTA partition layout. Firmware images are now served by the existing Go service; no separate static firmware host or OTA-specific credentials are required. Configure `SMART_HOME_FIRMWARE_DIR=/var/lib/smart-home/firmware` in the Go service environment, then publish a release into that directory:
+
+```bash
+python3 scripts/publish-ota.py \
+  --firmware .sdk-build/<build-directory>/smart-soil.bin \
+  --version 2.4.0 \
+  --output-dir /var/lib/smart-home/firmware
+```
+
+The directory contains `manifest.json` and `<version>/smart-soil.bin`. The Go manifest and download endpoints require both `Authorization: Bearer <DeviceToken>` and a matching `X-Device-ID`; the server also checks that the device remains registered and is a Smart Soil device. ESP8266 uses its existing cloud CA, Device Token and device ID for both requests. SHA-256, image size, HTTPS identity verification, two-partition installation and rollback remain enforced.
+
+See [SDK guide](../docs/ESP8266_SDK_34.md) for the one-time USB partition migration. The device checks for releases periodically, but installation only starts after the user confirms in the iPhone device details.
