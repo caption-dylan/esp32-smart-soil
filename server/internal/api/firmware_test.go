@@ -1,15 +1,16 @@
 package api
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/caption-dylan/esp32-smart-soil/server/internal/model"
 	db "github.com/caption-dylan/esp32-smart-soil/server/internal/repository/sqlite"
@@ -126,12 +127,11 @@ func TestAuthenticatedFirmwareManifestAndDownload(t *testing.T) {
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("download HTTP status: %d", res.StatusCode)
 	}
-	downloaded, err := os.ReadFile(imagePath)
+	downloaded, err := io.ReadAll(res.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.ContentLength != int64(len(downloaded)) {
-		t.Fatalf("download Content-Length %d, want %d", res.ContentLength, len(downloaded))
+	if !bytes.Equal(downloaded, image) {
+		t.Fatalf("downloaded firmware mismatch: %q", downloaded)
 	}
-	_ = time.Second
 }
