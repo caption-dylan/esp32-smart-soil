@@ -117,11 +117,11 @@ public actor LiveSetupService: SetupService {
             guard device.id == id, device.hardwareId == value.hardwareID, device.homeId == value.homeID else { throw SetupIssue.proof }
             value.registeredID = id
             try persist(value)
+            // Registration is an identity/binding milestone. Do not gate it on telemetry:
+            // a newly registered device may need time to publish its first sensor reading.
+            // Device liveness is evaluated independently by the device detail experience.
             if session.status == "COMPLETED" { return .completed(device) }
-            do {
-                let reading = try await remote.reading(deviceID: id)
-                return reading.isLive ? .ready(device) : .waiting
-            } catch SmartHomeError.rejected(let status, _) where status == 404 { return .waiting }
+            return .ready(device)
         default: throw SetupIssue.unknown
         }
     }
