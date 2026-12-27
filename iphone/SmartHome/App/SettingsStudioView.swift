@@ -450,6 +450,7 @@ struct SettingsDetail: View {
     let started: Bool
     let onHelp: () -> Void
     let onAdd: () -> Void
+    let onResumePending: (PendingSetupRecord) -> Void
     @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
     @AppStorage("serverOrigin.v1") private var savedOrigin = ""
     @AppStorage("serverOriginConfigured.v1") private var configured = false
@@ -725,9 +726,9 @@ struct SettingsDetail: View {
     @ViewBuilder private var devices: some View {
         loadNotice
         PendingSetupSection(diagnostics: diagnostics, started: started, homes: model.homes, list: pendingSetups,
-                            openedRow: $openedManagementRow) {
+                            openedRow: $openedManagementRow, onChange: {
             await model.load()
-        }
+        }, onResume: onResumePending)
         ForEach(model.homes) { home in
             let homeCards = model.cards.filter { $0.device.homeId == home.id }
             ManagementSection(title: home.name, palette: palette, onDismissSwipe: dismissManagementSwipe) {
