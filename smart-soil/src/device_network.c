@@ -235,6 +235,13 @@ static void network_task(void *arg)
             cloud_close();listener_close();device_mdns_stop();device_wifi_stop();delay_ms(1000);continue;
         }
         bool bound=b->device_id[0]!=0;
+        if(ap_mode&&elapsed(ap_started,AP_TTL_MS)){
+            listener_close();device_local_reset_session();device_wifi_stop();ap_mode=false;
+            printf("Provisioning window expired; reboot to retry\r\n");
+            for(;;)delay_ms(1000);
+        }
+        device_sta_status_t st=device_wifi_status();
+        bool online=st==DEVICE_STA_GOT_IP;
         if(elapsed(last_network_diag,10000U)){
             uint32_t now=device_now_ms();
             uint32_t retry_in=cloud_open||elapsed(cloud_retry,cloud_wait)?0U:cloud_wait-(uint32_t)(now-cloud_retry);
@@ -244,13 +251,6 @@ static void network_task(void *arg)
                 device_time_ready()?"YES":"NO",cloud_open?"YES":"NO",
                 (unsigned)retry_in,(unsigned)esp_get_free_heap_size());
         }
-        if(ap_mode&&elapsed(ap_started,AP_TTL_MS)){
-            listener_close();device_local_reset_session();device_wifi_stop();ap_mode=false;
-            printf("Provisioning window expired; reboot to retry\r\n");
-            for(;;)delay_ms(1000);
-        }
-        device_sta_status_t st=device_wifi_status();
-        bool online=st==DEVICE_STA_GOT_IP;
         if(!online){
             if(cloud_open){printf("Cloud WSS disconnected: station not ready\r\n");retry_cloud(true);}
             device_mdns_stop();
