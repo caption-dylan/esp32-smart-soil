@@ -127,10 +127,15 @@ func (s *Server) firmwareManifest(w http.ResponseWriter, r *http.Request) {
 	}
 	manifest.URL = strings.TrimRight(s.publicURL, "/") + prefix +
 		"/devices/" + r.PathValue("id") + "/firmware/download?version=" + manifest.Version
+	body, err := json.Marshal(manifest)
+	if err != nil {
+		respond(w, 500, "STORAGE_ERROR", "Unable to encode firmware manifest", nil)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Length", strconv.Itoa(len(raw(manifest))))
-	_ = json.NewEncoder(w).Encode(manifest)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	_, _ = w.Write(body)
 }
 
 func (s *Server) firmwareDownload(w http.ResponseWriter, r *http.Request) {
