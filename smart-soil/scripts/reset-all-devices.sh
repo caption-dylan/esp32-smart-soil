@@ -101,8 +101,17 @@ BACKUP="$WORK/previous-local-identity"
 mkdir -p "$BACKUP"
 [[ ! -f "$FIRMWARE_ROOT/include/device_secrets.h" ]] || cp -p "$FIRMWARE_ROOT/include/device_secrets.h" "$BACKUP/device_secrets.h"
 [[ ! -f "$FIRMWARE_ROOT/device-qr.json" ]] || cp -p "$FIRMWARE_ROOT/device-qr.json" "$BACKUP/device-qr.json"
+[[ ! -f "$FIRMWARE_ROOT/device-qr.png" ]] || cp -p "$FIRMWARE_ROOT/device-qr.png" "$BACKUP/device-qr.png"
 install -m 0600 "$WORK/generated/device_secrets.h" "$FIRMWARE_ROOT/include/device_secrets.h"
 install -m 0600 "$WORK/generated/device-qr.json" "$FIRMWARE_ROOT/device-qr.json"
+if command -v qrencode >/dev/null 2>&1; then
+  qrencode -o "$FIRMWARE_ROOT/device-qr.png" -s 8 -m 2 < "$FIRMWARE_ROOT/device-qr.json"
+  chmod 0600 "$FIRMWARE_ROOT/device-qr.png"
+  echo "New QR image: $FIRMWARE_ROOT/device-qr.png"
+else
+  echo "QR image not generated: install it with 'brew install qrencode', then run:"
+  echo "  qrencode -o smart-soil/device-qr.png -s 8 -m 2 < smart-soil/device-qr.json"
+fi
 
 printf '\nFULL RESET COMPLETED\n'
 printf 'New private identity and enrollment: %s/generated/\n' "$WORK"
