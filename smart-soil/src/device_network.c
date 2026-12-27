@@ -132,7 +132,12 @@ static bool open_cloud(const device_binding_t *b)
     cloud=calloc(1,sizeof *cloud);if(!cloud){retry_cloud(true);return false;}
     device_tls_init(cloud);int status=0;
     if(!device_tls_cloud(cloud)||!device_ws_upgrade(cloud,b->device_id,b->device_token,&status)){
-        if(status==401){device_runtime_revoke();printf("Cloud credential revoked; physical reset required\r\n");}
+        if(status==401){
+            printf("Cloud WebSocket rejected credentials: device_prefix=%.*s; binding preserved for diagnosis\r\n",
+                8,b->device_id);
+        }else if(status>0){
+            printf("Cloud WebSocket upgrade rejected: HTTP %d\r\n",status);
+        }
         retry_cloud(true);return false;
     }
     cloud_rx=malloc(HTTP_LIMIT+1);
