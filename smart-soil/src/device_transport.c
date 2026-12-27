@@ -137,10 +137,17 @@ static bool handshake(device_tls_t *t)
 }
 bool device_tls_cloud(device_tls_t *t)
 {
-    if (!DEVICE_CLOUD_HOST[0] || !device_time_ready()) {
-        printf("Cloud TLS waiting for synchronized UTC or host\r\n");return false;
+    bool time_ready=device_time_ready();
+    if (!DEVICE_CLOUD_HOST[0] || !time_ready) {
+        printf("Cloud TLS waiting: host_configured=%s utc_ready=%s\r\n",
+            DEVICE_CLOUD_HOST[0]?"YES":"NO",time_ready?"YES":"NO");
+        return false;
     }
-    if (!config_tls(t,MBEDTLS_SSL_IS_CLIENT) || !device_trust_load(&t->trust))return false;
+    printf("Cloud TLS begin: host=%s port=%s free_heap=%u\r\n",
+        DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,(unsigned)esp_get_free_heap_size());
+    if (!config_tls(t,MBEDTLS_SSL_IS_CLIENT))return false;
+    printf("Cloud TLS trust loading\r\n");
+    if(!device_trust_load(&t->trust))return false;
     /* CA chain, key usage and dates are mandatory.
      * SDK mbedTLS 2.16 only matches DNS SAN. For an IP literal, don't
      * request DNS name matching; check iPAddress SAN after REQUIRED CA TLS. */
@@ -148,9 +155,13 @@ bool device_tls_cloud(device_tls_t *t)
     mbedtls_ssl_conf_authmode(&t->config,MBEDTLS_SSL_VERIFY_REQUIRED);
     uint8_t ip[4];bool is_ip=device_parse_ipv4(DEVICE_CLOUD_HOST,ip);
     if (!tls_result("cloud setup",mbedtls_ssl_setup(&t->ssl,&t->config)) ||
-        (!is_ip && !tls_result("cloud hostname",mbedtls_ssl_set_hostname(&t->ssl,DEVICE_CLOUD_HOST))) ||
-        !tls_result("cloud connect",mbedtls_net_connect(&t->net,DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,MBEDTLS_NET_PROTO_TCP)) ||
-        !handshake(t))return false;
+        (!is_ip && !tls_result("cloud hostname",mbedtls_ssl_set_hostname(&t->ssl,DEVICE_CLOUD_HOST))))
+        return false;
+    printf("Cloud TCP connect begin: host=%s port=%s\r\n",DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT);
+    int connect_rc=mbedtls_net_connect(&t->net,DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,MBEDTLS_NET_PROTO_TCP);
+    if(!tls_result("cloud connect",connect_rc))return false;
+    printf("Cloud TCP connected; TLS handshake begin\r\n");
+    if(!handshake(t))return false;
     uint32_t flags=mbedtls_ssl_get_verify_result(&t->ssl);
     const mbedtls_x509_crt *peer=mbedtls_ssl_get_peer_cert(&t->ssl);
     if (flags!=0 || !peer || !peer->raw.p ||
