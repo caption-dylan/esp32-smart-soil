@@ -58,6 +58,7 @@ rollback(){
   local rc=$?
   if [[ $rc -ne 0 ]]; then
     echo "Reset failed; restoring previous database and enrollment." >&2
+    systemctl stop "$SERVICE" 2>/dev/null || true
     if [[ -s "$DB_BACKUP" ]]; then
       rm -f "$DB_PATH-wal" "$DB_PATH-shm"
       cp -a "$DB_BACKUP" "$DB_PATH"
