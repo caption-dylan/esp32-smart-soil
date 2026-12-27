@@ -47,6 +47,7 @@ struct PendingSetupSection: View {
     @Environment(\.colorSchemeContrast) private var contrast
     private var palette: HomePalette { HomePalette(scheme: scheme, contrast: contrast) }
     let onChange: () async -> Void
+    let onResume: (PendingSetupRecord) -> Void
     private var busy: Bool { list.busy }
     @State private var removing = false
     @State private var removalFeedback: String?
@@ -75,12 +76,13 @@ struct PendingSetupSection: View {
                     }
                     ManagementSwipeRow(id: "settings.pendingSetup." + String(describing: record.id),
                                        openedRow: $openedRow, palette: palette, enabled: !busy,
-                                       actions: [delete], onTap: nil) {
+                                       actions: [delete], onTap: { onResume(record) }) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(record.hardwareID).font(.headline)
                             Text((homes.first { $0.id == record.homeID }?.name ?? record.homeID) + " · " + statusTitle(record.status))
                                 .font(.caption).foregroundStyle(.secondary)
                             if let date = record.createdAt { Text(date, style: .date).font(.caption).foregroundStyle(.secondary) }
+                            Text("点击重新扫码，继续此绑定").font(.caption).foregroundStyle(.tint)
                         }
                         .frame(minHeight: 44, alignment: .leading)
                     }
