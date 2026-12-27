@@ -124,7 +124,13 @@ func(s *Server)provisionRoutes(){
 		p:=q.provision(q.id());var in struct{DeviceID string};decode(q.r,&in)
 		if p.DeviceID==nil||*p.DeviceID!=in.DeviceID||p.Status=="CANCELLED"{conflict("Device has not registered in this session")}
 		d:=q.device(in.DeviceID)
-		if p.Status!="COMPLETED"{if !s.online(d.ID){fail(503,"DEVICE_OFFLINE","Device not connected")};t:=now();p.Status="COMPLETED";p.CompletedAt=&t;p.ClaimDigest="";save(q.q,"provisioning_sessions",p.ID,p.HomeID,p)}
+		// Provisioning completion is an ownership/binding operation, not a
+		// realtime connectivity check. Registration already authenticated the
+		// device using its enrolled Ed25519 key and consumed the claim token.
+		// A device may be offline immediately after registration (for example,
+		// while its WebSocket reconnects); that must not block adding it to a
+		// home. Online state remains independently reported by the device socket.
+		if p.Status!="COMPLETED"{t:=now();p.Status="COMPLETED";p.CompletedAt=&t;p.ClaimDigest="";save(q.q,"provisioning_sessions",p.ID,p.HomeID,p)}
 		return ok(map[string]any{"device":d,"bindingStatus":p.Status})
 	})
 	s.route("DELETE "+prefix+"/provisioning/sessions/{id}",true,func(q *request)result{
