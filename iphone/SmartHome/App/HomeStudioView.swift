@@ -272,7 +272,11 @@ struct HomeStudioRoot: View {
     }
     private func settingsDetail(_ category: SettingsCategory) -> some View {
         SettingsDetail(category: category, model: model, diagnostics: diagnostics, activeOrigin: activeOrigin,
-                       started: hasService, onHelp: showHelp, onAdd: { showingAdd = true })
+                       started: hasService, onHelp: showHelp, onAdd: { showingAdd = true },
+                       onResumePending: { record in
+                           model.selectHome(record.homeID)
+                           showingAdd = true
+                       })
     }
 }
 
