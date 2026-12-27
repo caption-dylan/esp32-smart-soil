@@ -122,6 +122,32 @@ Terminate TLS at Caddy or an equivalent trusted reverse proxy. See deploy/Caddyf
 See [protocol/stage-3.md](../protocol/stage-3.md) for exact payloads, endpoint inventory and device message format.
 
 
+## Full destructive reset (all installations, homes and devices)
+
+**Danger: this permanently removes all server-side app installations/auth sessions, homes, rooms, memberships, devices, device credentials, device states/configs, commands, history, provisioning sessions, and automation data.** It also replaces the server enrollment file with a newly generated device identity. The script makes a private backup first; backups contain sensitive credentials and must be protected. This does not erase the physical ESP8266 flash automatically.
+
+Run on the Mac from the repository root. Use the same cloud host/port/path and trusted CA bundle as the current firmware. For the IP-based deployment described above:
+
+    bash smart-soil/scripts/reset-all-devices.sh \
+      --server root@YOUR_SERVER_IP \
+      --cloud-host YOUR_SERVER_IP \
+      --port 443 \
+      --cloud-path /soil \
+      --cloud-ca /path/to/trusted-cloud-ca.pem \
+      --hardware-id soil-01
+
+If the service is served from the root path rather than /soil, omit `--cloud-path /soil`. The script generates a new Ed25519 enrollment/private device identity, uploads the new enrollment file, runs the guarded remote reset, replaces the local ignored `smart-soil/include/device_secrets.h` and `smart-soil/device-qr.json`, and preserves the previous local files under `~/.smart-home-reset/<timestamp>/previous-local-identity`. It also creates `smart-soil/device-qr.png` when `qrencode` is installed (`brew install qrencode`).
+
+The remote reset helper stops the service, backs up the SQLite database and old enrollment file under `/var/backups/smart-home-reset/<UTC timestamp>/`, clears every application table in one SQLite transaction, installs the new enrollment, restarts the service and checks `/healthz`. If the reset or health check fails, it restores the database and enrollment backup. The script requires root/sudo on the server and the `sqlite3`, `curl`, and `python3` commands there.
+
+After the script succeeds, disconnect pump power and erase the ESP8266's old NVS/binding before flashing the new identity:
+
+    bash smart-soil/scripts/sdk-build.sh release backup /dev/cu.usbserial-110
+    bash smart-soil/scripts/sdk-build.sh release erase /dev/cu.usbserial-110
+    bash smart-soil/scripts/sdk-build.sh release flash /dev/cu.usbserial-110
+
+The erase command asks for the exact confirmation `ERASE-ESP8266`. Then open SmartHome, authenticate again if prompted, create/select a new home, scan the new QR and complete provisioning. Keep the generated `device-private.json`, `enrollment.json`, `device_secrets.h`, QR payload and server backups private. Do not commit or send them in chat.
+
 ## Authenticated ESP8266 firmware OTA
 
 Set `SMART_HOME_FIRMWARE_DIR=/var/lib/smart-home/firmware` in `/etc/smart-home/server.env`. The service user must be able to read the published directory. The deploy service already permits writes beneath `/var/lib/smart-home`; keep firmware files private and do not expose this directory through Caddy as a static file root.
