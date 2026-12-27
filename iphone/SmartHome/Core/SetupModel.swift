@@ -279,7 +279,12 @@ public final class SetupModel {
             try Task.checkCancellation()
             let status: WiFiStatus
             do { status = try await service.localStatus() }
-            catch { throw SetupIssue.pending }
+            catch {
+                // The device intentionally shuts down its provisioning AP as soon as
+                // cloud registration succeeds. A lost local HTTPS connection is therefore
+                // an expected hand-off signal, not a registration failure.
+                return
+            }
             if status.status == "REGISTERED" { return }
             if let code = status.errorCode {
                 switch code {
@@ -295,7 +300,10 @@ public final class SetupModel {
             if status.status == "FAILED" { throw SetupIssue.wifiNetwork }
             try await Task.sleep(for: .seconds(1))
         }
-        throw SetupIssue.pending
+        // Do not report a failed connection merely because the device did not
+        // answer within the local polling window. Keep the submitted state and let
+        // the user switch back to the home Wi-Fi to confirm the cloud session.
+        return
     }
     public func queryLocal() async {
         await run {
