@@ -1,14 +1,12 @@
 #include "device_ota.h"
 #ifdef SMART_SOIL_PROVISIONED
 #include "device_secrets.h"
-#ifndef DEVICE_OTA_MANIFEST_URL
-#define DEVICE_OTA_MANIFEST_URL ""
-#endif
-#ifndef DEVICE_OTA_CA_PEM
-#define DEVICE_OTA_CA_PEM DEVICE_CLOUD_CA_PEM
+#ifndef DEVICE_CLOUD_PATH
+#define DEVICE_CLOUD_PATH ""
 #endif
 #include "config.h"
 #include "device_protocol.h"
+#include "device_runtime.h"
 #include "esp_http_client.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
@@ -85,19 +83,40 @@ static bool hex_digest(const char *text,unsigned char out[32])
     }
     return true;
 }
-static esp_http_client_handle_t client_for(const char *url,void *user_data,http_event_handle_cb event_cb)
+static bool build_manifest_url(char *out,size_t cap,const device_binding_t *binding)
 {
+    if(!binding||!binding->device_id[0]||!binding->device_token[0]||
+       !DEVICE_CLOUD_HOST[0]||!DEVICE_CLOUD_CA_PEM[0])return false;
+    int n=snprintf(out,cap,"https://%s:%s%s/api/v1/devices/%s/firmware/manifest",
+        DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,DEVICE_CLOUD_PATH,binding->device_id);
+    return n>0&&(size_t)n<cap;
+}
+static esp_http_client_handle_t client_for(const char *url,const device_binding_t *binding,
+                                            void *user_data,http_event_handle_cb event_cb)
+{
+    if(!binding||!binding->device_id[0]||!binding->device_token[0])return NULL;
     esp_http_client_config_t cfg={0};
-    cfg.url=url;cfg.cert_pem=DEVICE_OTA_CA_PEM;cfg.timeout_ms=20000;
+    cfg.url=url;cfg.cert_pem=DEVICE_CLOUD_CA_PEM;cfg.timeout_ms=20000;
     cfg.buffer_size=1024;cfg.buffer_size_tx=512;cfg.disable_auto_redirect=true;
     cfg.event_handler=event_cb;cfg.user_data=user_data;
-    return esp_http_client_init(&cfg);
+    esp_http_client_handle_t client=esp_http_client_init(&cfg);
+    if(!client)return NULL;
+    char authorization[DEVICE_TOKEN_CAP+16];
+    int n=snprintf(authorization,sizeof authorization,"Bearer %s",binding->device_token);
+    if(n<=0||(size_t)n>=sizeof authorization||
+       esp_http_client_set_header(client,"Authorization",authorization)!=ESP_OK||
+       esp_http_client_set_header(client,"X-Device-ID",binding->device_id)!=ESP_OK){
+        esp_http_client_cleanup(client);return NULL;
+    }
+    return client;
 }
 bool device_ota_check(void)
 {
-    if(!DEVICE_OTA_MANIFEST_URL[0] || !DEVICE_OTA_CA_PEM[0])return false;
+    device_binding_t binding={0};char manifest_url[OTA_URL_CAP];
+    if(!device_runtime_binding(&binding)||binding.revoked||
+       !build_manifest_url(manifest_url,sizeof manifest_url,&binding))return false;
     manifest_buffer_t body={0};
-    esp_http_client_handle_t client=client_for(DEVICE_OTA_MANIFEST_URL,&body,manifest_event);
+    esp_http_client_handle_t client=client_for(manifest_url,&binding,&body,manifest_event);
     if(!client)return false;
     esp_err_t result=esp_http_client_perform(client);
     int status=esp_http_client_get_status_code(client);
@@ -111,18 +130,18 @@ bool device_ota_check(void)
     const esp_partition_t *target=esp_ota_get_next_update_partition(NULL);
     unsigned char parsed_digest[32];
     bool valid=version && strlen(version)<sizeof offered_version &&
-        url && https_url(url) && same_origin(DEVICE_OTA_MANIFEST_URL,url) &&
+        url && https_url(url) && same_origin(manifest_url,url) &&
         device_json_uint(json,"size",target?target->size:0,&size) && size>0 &&
         digest && hex_digest(digest,parsed_digest) && target &&
         newer_version(version,SMART_SOIL_FIRMWARE_VERSION);
     if(valid){
         strcpy(offered_version,version);strcpy(offered_url,url);strcpy(offered_sha256,digest);
         offered_size=size;available=true;
-        printf("OTA available: version=%s size=%lu free_heap=%u\r\n",offered_version,(unsigned long)offered_size,(unsigned)esp_get_free_heap_size());
-    }else if(version && !newer_version(version,SMART_SOIL_FIRMWARE_VERSION)){
+        printf("OTA available: version=%s size=%lu free_heap=%u\\r\\n",offered_version,(unsigned long)offered_size,(unsigned)esp_get_free_heap_size());
+    }else{
         available=false;offered_version[0]=0;offered_url[0]=0;offered_sha256[0]=0;offered_size=0;
     }
-    cJSON_Delete(json);memset(&body,0,sizeof body);return valid;
+    cJSON_Delete(json);memset(&body,0,sizeof body);memset(&binding,0,sizeof binding);return valid;
 }
 bool device_ota_available(void){return available;}
 const char *device_ota_version(void){return offered_version;}
@@ -171,11 +190,13 @@ void device_ota_boot_guard(void)
 static void finish_handle(esp_ota_handle_t handle){(void)esp_ota_end(handle);}
 bool device_ota_install(void)
 {
-    if(!available || !device_ota_check() || !available)return false;
+    device_binding_t binding={0};
+    if(!available || !device_ota_check() || !available ||
+       !device_runtime_binding(&binding) || binding.revoked)return false;
     const esp_partition_t *target=esp_ota_get_next_update_partition(NULL);
     const esp_partition_t *running=esp_ota_get_running_partition();
     if(!target||!running||offered_size==0||offered_size>target->size)return false;
-    esp_http_client_handle_t client=client_for(offered_url,NULL,NULL);if(!client)return false;
+    esp_http_client_handle_t client=client_for(offered_url,&binding,NULL,NULL);if(!client)return false;
     esp_ota_handle_t handle=0;bool begun=false,success=false;
     if(esp_http_client_open(client,0)!=ESP_OK)goto done;
     int length=esp_http_client_fetch_headers(client);
