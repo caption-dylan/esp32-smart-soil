@@ -137,7 +137,7 @@ bool device_ota_check(void)
     if(valid){
         strcpy(offered_version,version);strcpy(offered_url,url);strcpy(offered_sha256,digest);
         offered_size=size;available=true;
-        printf("OTA available: version=%s size=%lu free_heap=%u\\r\\n",offered_version,(unsigned long)offered_size,(unsigned)esp_get_free_heap_size());
+        printf("OTA available: version=%s size=%lu free_heap=%u\r\n",offered_version,(unsigned long)offered_size,(unsigned)esp_get_free_heap_size());
     }else{
         available=false;offered_version[0]=0;offered_url[0]=0;offered_sha256[0]=0;offered_size=0;
     }
