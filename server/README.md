@@ -47,9 +47,18 @@ A pump start requires an enrolled, online device advertising the pump capability
 
 ## Build and deploy
 
-### One-command deployment from macOS/Linux
+### One-command update and deployment from macOS/Linux
 
-From the repository root (requires local Go, SSH, SCP and tar; target Linux with systemd, root or sudo access, flock, and curl for health checks):
+From the repository root, use the update wrapper to fetch and fast-forward the local main branch, cross-compile for the remote Linux architecture, upload, install, restart, and verify health:
+
+    bash server/scripts/update.sh root@your-server
+    bash server/scripts/update.sh -p 2222 -i ~/.ssh/id_ed25519 ubuntu@your-server
+    bash server/scripts/update.sh my-ssh-alias
+    bash server/scripts/update.sh --health-url http://127.0.0.1:8767/healthz root@your-server
+
+The wrapper requires the local checkout to be on main with a clean working tree. It uses `git fetch origin main` and `git pull --ff-only origin main`; it will not create a merge commit or overwrite local edits. Use `--no-pull` to deploy the current checkout without fetching. All other options are forwarded to `deploy.sh`.
+
+The lower-level deployment script remains available when the code has already been updated:
 
     bash server/scripts/deploy.sh root@your-server
     bash server/scripts/deploy.sh -p 2222 -i ~/.ssh/id_ed25519 ubuntu@your-server
