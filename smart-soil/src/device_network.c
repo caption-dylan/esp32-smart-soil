@@ -278,7 +278,9 @@ static void network_task(void *arg)
 bool device_network_start(void)
 {
     if(!provision_ready())return false;
-    if(xTaskCreate(network_task,"soil_net",6144,NULL,1,NULL)==pdPASS)return true;
+    /* TLS certificate parsing and SNTP callbacks share this task. Keep headroom
+     * for the SDK mbedTLS SHA-512 path; 6144 bytes trips the stack canary. */
+    if(xTaskCreate(network_task,"soil_net",8192,NULL,1,NULL)==pdPASS)return true;
     device_wifi_stop();return false;
 }
 #endif
