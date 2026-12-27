@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -84,6 +85,10 @@ func(s *Server)homeRoutes(){
 	})
 }
 type storedProvision struct{model.ProvisioningSession; ClaimDigest string}
+func diagnosticID(value string) string {
+	if len(value) <= 8 { return value }
+	return value[:8]
+}
 func(q *request)provision(id string)storedProvision{v:=get[storedProvision](q.q,"provisioning_sessions",id);q.home(v.HomeID);return v}
 func(s *Server)provisionRoutes(){
 	s.route("GET "+prefix+"/provisioning/sessions",true,func(q *request)result{
@@ -108,7 +113,7 @@ func(s *Server)provisionRoutes(){
 		save(q.q,"provisioning_sessions",p.ID,p.HomeID,p)
 		return created(map[string]any{"sessionId":p.ID,"claimToken":token,"expiresAt":p.ExpiresAt})
 	})
-	s.route("GET "+prefix+"/provisioning/sessions/{id}",true,func(q *request)result{p:=q.provision(q.id());if now().After(p.ExpiresAt)&&p.Status=="PENDING"{p.Status="EXPIRED"};return ok(p.ProvisioningSession)})
+	s.route("GET "+prefix+"/provisioning/sessions/{id}",true,func(q *request)result{p:=q.provision(q.id());if now().After(p.ExpiresAt)&&p.Status=="PENDING"{p.Status="EXPIRED"};slog.Info("provisioning session queried","session",diagnosticID(p.ID),"status",p.Status,"hardware_id",p.HardwareID,"home",diagnosticID(p.HomeID),"device",func()string{if p.DeviceID==nil{return ""};return diagnosticID(*p.DeviceID)}());return ok(p.ProvisioningSession)})
 	s.route("POST "+prefix+"/provisioning/sessions/{id}/retry",true,func(q *request)result{
 		p:=q.provision(q.id());if p.DeviceID!=nil||p.Status=="COMPLETED"||p.Status=="CANCELLED"{conflict("Session cannot be retried")};q.validateRoom(p.HomeID,p.RoomID)
 		for _,other:=range list[storedProvision](q.q,"provisioning_sessions",nil){if other.ID!=p.ID&&other.HardwareID==p.HardwareID&&other.Status=="PENDING"&&now().Before(other.ExpiresAt){conflict("Another session is active")}}
@@ -145,6 +150,7 @@ func(s *Server)provisionRoutes(){
 		if d.IsSoil(){save(q.q,"device_configs",d.ID,d.ID,model.DefaultConfig(d.ID))}
 		save(q.q,"device_states",d.ID,d.ID,model.DeviceState{DeviceID:d.ID,Properties:json.RawMessage("{}"),ReceivedAt:now()})
 		p.DeviceID=&d.ID;p.Status="REGISTERED";p.ClaimDigest="";save(q.q,"provisioning_sessions",p.ID,p.HomeID,p)
+		slog.Info("device registration accepted","session",diagnosticID(p.ID),"hardware_id",d.HardwareID,"home",diagnosticID(d.HomeID),"device",diagnosticID(d.ID),"firmware",d.FirmwareVersion)
 		wsURL:=strings.Replace(s.publicURL,"https://","wss://",1)+prefix+"/ws/device"
 		return created(map[string]any{"deviceId":d.ID,"deviceToken":token,"heartbeatInterval":15,"wsUrl":wsURL})
 	})
@@ -165,7 +171,7 @@ func(s *Server)deviceRoutes(){
 		}}
 		return ok(map[string]any{"items":items})
 	})
-	s.route("GET "+prefix+"/devices/{id}",true,func(q *request)result{return ok(q.device(q.id()))})
+	s.route("GET "+prefix+"/devices/{id}",true,func(q *request)result{d:=q.device(q.id());slog.Info("provisioning device queried","device",diagnosticID(d.ID),"hardware_id",d.HardwareID,"home",diagnosticID(d.HomeID));return ok(d)})
 	s.route("PATCH "+prefix+"/devices/{id}",true,func(q *request)result{
 		d:=q.device(q.id());var in struct{Name *string;HomeID json.RawMessage;RoomID json.RawMessage;SortOrder *int64};decode(q.r,&in)
 		oldHome:=d.HomeID
