@@ -36,15 +36,6 @@ static uint32_t offered_size;
 
 typedef struct { char data[OTA_MANIFEST_CAP]; size_t used; } manifest_buffer_t;
 
-static esp_err_t manifest_event(esp_http_client_event_t *event)
-{
-    if(event->event_id!=HTTP_EVENT_ON_DATA || !event->data || event->data_len<=0)return ESP_OK;
-    manifest_buffer_t *b=(manifest_buffer_t*)event->user_data;
-    if(!b || (size_t)event->data_len>=sizeof b->data-b->used)return ESP_FAIL;
-    memcpy(b->data+b->used,event->data,(size_t)event->data_len);
-    b->used+=(size_t)event->data_len;b->data[b->used]=0;
-    return ESP_OK;
-}
 static bool https_url(const char *url)
 {
     return url && strncmp(url,"https://",8)==0 && strlen(url)<OTA_URL_CAP &&
@@ -148,7 +139,9 @@ bool device_ota_check(void)
         (size_t)response.length<sizeof body.data&&
         device_http_body(&tls,&response,body.data,sizeof body.data,true);
     device_tls_close(&tls);
-    if(!received||body.used==0)return false;
+    if(!received)return false;
+    body.used=strlen(body.data);
+    if(body.used==0)return false;
     cJSON *json=device_json_parse(body.data);if(!json)return false;
     const char *version=device_json_string(json,"version");
     const char *url=device_json_string(json,"url");
@@ -212,7 +205,6 @@ void device_ota_boot_guard(void)
     if(r==ESP_OK && pending==1 && xTaskCreate(rollback_task,"ota_guard",2048,NULL,2,NULL)!=pdPASS)
         printf("OTA rollback guard task could not start\r\n");
 }
-static void finish_handle(esp_ota_handle_t handle){(void)esp_ota_end(handle);}
 bool device_ota_install(void)
 {
     device_binding_t binding={0};
