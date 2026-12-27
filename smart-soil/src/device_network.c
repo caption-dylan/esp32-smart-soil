@@ -58,9 +58,15 @@ static bool listener_start(void)
 }
 static bool configure_ap(void)
 {
-    if(!device_wifi_start_ap(DEVICE_AP_SSID,DEVICE_AP_PASSWORD))return false;
+    printf("NETWORK: starting AP provisioning mode, ssid=%s\r\n",DEVICE_AP_SSID);
+    if(!device_wifi_start_ap(DEVICE_AP_SSID,DEVICE_AP_PASSWORD)){
+        printf("NETWORK: AP provisioning start failed\r\n");
+        return false;
+    }
     ap_mode=true;ap_started=device_now_ms();
-    device_local_reset_session();return true;
+    device_local_reset_session();
+    printf("NETWORK: AP provisioning mode active; address=https://192.168.4.1:8443\r\n");
+    return true;
 }
 static bool configure_station(const device_binding_t *b)
 {
@@ -169,15 +175,37 @@ static void network_task(void *arg)
 {
     (void)arg;
     device_binding_t *b=malloc(sizeof *b);
-    if(!b||!provision_ready()||!device_runtime_binding(b)||b->revoked||!device_wifi_init()){
-        free(b);device_wifi_stop();printf("NETWORK CONFIG INVALID OR REVOKED\r\n");vTaskDelete(NULL);return;
+    if(!b){
+        printf("NETWORK: binding allocation failed\r\n");
+        device_wifi_stop();vTaskDelete(NULL);return;
+    }
+    if(!provision_ready()){
+        printf("NETWORK: static provisioning configuration invalid\r\n");
+        memset(b,0,sizeof *b);free(b);device_wifi_stop();vTaskDelete(NULL);return;
+    }
+    if(!device_runtime_binding(b)){
+        printf("NETWORK: runtime binding unavailable (NVS/storage error)\r\n");
+        memset(b,0,sizeof *b);free(b);device_wifi_stop();vTaskDelete(NULL);return;
+    }
+    if(b->revoked){
+        printf("NETWORK: device credentials revoked; AP provisioning disabled\r\n");
+        memset(b,0,sizeof *b);free(b);device_wifi_stop();vTaskDelete(NULL);return;
+    }
+    printf("NETWORK: binding=%s saved_wifi=%s\r\n",
+        b->device_id[0]?"BOUND":"UNBOUND",b->ssid[0]?"YES":"NO");
+    if(!device_wifi_init()){
+        printf("NETWORK: Wi-Fi driver initialization failed\r\n");
+        memset(b,0,sizeof *b);free(b);device_wifi_stop();vTaskDelete(NULL);return;
     }
     bool ready=b->device_id[0]?device_wifi_start_station():configure_ap();
+    printf("NETWORK: initial Wi-Fi mode=%s result=%s\r\n",
+        b->device_id[0]?"STA":"AP",ready?"OK":"FAILED");
     /* Wi-Fi must be active before generating the cryptographic boot ID. */
     if(!ready||!device_protocol_init()){
+        if(ready)printf("NETWORK: protocol initialization failed\r\n");
         device_wifi_stop();memset(b,0,sizeof *b);free(b);vTaskDelete(NULL);return;
     }
-    configure_station(b);
+    if(b->device_id[0])configure_station(b);
     last_register=device_now_ms()-5000U;cloud_retry=device_now_ms()-1000U;cloud_wait=1000;
     uint32_t mdns_attempt=device_now_ms()-5000U;
     uint32_t ota_check_at=device_now_ms()-6U*60U*60U*1000U;
