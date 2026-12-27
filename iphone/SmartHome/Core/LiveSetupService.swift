@@ -115,8 +115,8 @@ public actor LiveSetupService: SetupService {
     public func diagnosticSnapshot() -> [String] { registrationDiagnostics }
 
     private func checkedSession(_ value: SetupJournal) async throws -> ProvisioningSession {
-        let suffix = String(value.sessionID.suffix(8))
-        registrationDiagnostics = ["Session 查询：请求中（ID 尾码 \(suffix)）",
+        let suffix = String(value.sessionID.prefix(8))
+        registrationDiagnostics = ["Session 查询：请求中（ID 前缀 \(suffix)）",
                                    "二维码 Hardware ID：\(value.hardwareID)",
                                    "目标 Home ID：\(value.homeID)"]
         let session: ProvisioningSession
@@ -163,7 +163,7 @@ public actor LiveSetupService: SetupService {
                 registrationDiagnostics.append("设备查询：未执行，本地记录与 Session Device ID 不一致")
                 throw SetupIssue.proof
             }
-            registrationDiagnostics.append("设备详情查询：请求中（Device ID 尾码 \(id.suffix(8))）")
+            registrationDiagnostics.append("设备详情查询：请求中（Device ID 前缀 \(id.prefix(8))）")
             let device: Device
             do {
                 device = try await remote.deviceInfo(deviceID: id)
