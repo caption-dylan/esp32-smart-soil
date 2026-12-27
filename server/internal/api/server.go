@@ -84,17 +84,20 @@ func respond(w http.ResponseWriter,status int,code,msg string,data any){
 	w.Header().Set("Content-Type","application/json");w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"code":code,"message":msg,"data":data,"requestId":secret(),"timestamp":now()})
 }
-func recoverHTTP(w http.ResponseWriter){ recoverHTTPRoute(w, "") }
-func recoverHTTPRoute(w http.ResponseWriter, route string){
-	if v:=recover();v!=nil{
-		if p,ok:=v.(problem);ok{
-			slog.Warn("api request rejected","route",route,"status",p.Status,"code",p.Code)
-			respond(w,p.Status,p.Code,p.Message,nil)
-		}else{
-			slog.Error("api request failed","route",route,"error",fmt.Sprint(v))
-			respond(w,500,"STORAGE_ERROR","Internal service error",nil)
-		}
+func handleHTTPPanic(w http.ResponseWriter, route string, v any) {
+	if p,ok:=v.(problem);ok{
+		slog.Warn("api request rejected","route",route,"status",p.Status,"code",p.Code)
+		respond(w,p.Status,p.Code,p.Message,nil)
+	}else{
+		slog.Error("api request failed","route",route,"error",fmt.Sprint(v))
+		respond(w,500,"STORAGE_ERROR","Internal service error",nil)
 	}
+}
+func recoverHTTP(w http.ResponseWriter){
+	if v:=recover();v!=nil{handleHTTPPanic(w,"",v)}
+}
+func recoverHTTPRoute(w http.ResponseWriter, route string){
+	if v:=recover();v!=nil{handleHTTPPanic(w,route,v)}
 }
 func(s *Server)limit(r *http.Request){
 	ip,_,e:=net.SplitHostPort(r.RemoteAddr);if e!=nil{ip=r.RemoteAddr}
