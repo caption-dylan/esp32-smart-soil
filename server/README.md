@@ -111,3 +111,24 @@ Terminate TLS at Caddy or an equivalent trusted reverse proxy. See deploy/Caddyf
 - Existing firmware does not yet implement networking or independent safe pump state machine. Never assume cloud checks alone provide hardware safety. Test on a disconnected pump or simulated device first.
 
 See [protocol/stage-3.md](../protocol/stage-3.md) for exact payloads, endpoint inventory and device message format.
+
+
+## Authenticated ESP8266 firmware OTA
+
+Set `SMART_HOME_FIRMWARE_DIR=/var/lib/smart-home/firmware` in `/etc/smart-home/server.env`. The service user must be able to read the published directory. The deploy service already permits writes beneath `/var/lib/smart-home`; keep firmware files private and do not expose this directory through Caddy as a static file root.
+
+Publish a built image from the firmware project:
+
+```bash
+python3 smart-soil/scripts/publish-ota.py \
+  --firmware smart-soil/.sdk-build/<build-directory>/smart-soil.bin \
+  --version 2.4.0 \
+  --output-dir /var/lib/smart-home/firmware
+```
+
+The publisher writes `manifest.json` and `<version>/smart-soil.bin`. The authenticated endpoints are:
+
+- `GET /api/v1/devices/{id}/firmware/manifest`
+- `GET /api/v1/devices/{id}/firmware/download?version={version}`
+
+Both require the device's existing `Authorization: Bearer <DeviceToken>` and `X-Device-ID: {id}` headers. The token hash must match the credential stored for that exact device, and the device must still be registered as Smart Soil. The manifest is checked against the actual image size and SHA-256 before it is returned; the download is streamed with HTTP range support. Do not put the firmware directory behind a public static route.
