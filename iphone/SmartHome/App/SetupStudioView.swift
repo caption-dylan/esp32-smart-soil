@@ -355,6 +355,18 @@ struct SetupStudioView: View {
                     Button("续期配网会话") { Task { await model.renewClaim() } }.frame(minHeight: 44)
                 }
             }
+            if !model.registrationDiagnostics.isEmpty {
+                panel {
+                    DisclosureGroup("连接诊断（不含凭证）") {
+                        VStack(alignment: .leading, spacing: 7) {
+                            ForEach(Array(model.registrationDiagnostics.enumerated()), id: \.offset) { _, line in
+                                Text(line).font(.caption.monospaced()).foregroundStyle(palette.secondary)
+                                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }.padding(.top, 6)
+                    }
+                }
+            }
             panel {
                 DisclosureGroup("设备仍在配网模式？") {
                     Text("仅重新读取设备状态，不会重复发送 Wi-Fi 密码。")
