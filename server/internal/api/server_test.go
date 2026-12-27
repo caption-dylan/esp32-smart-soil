@@ -127,7 +127,15 @@ func TestProvisionAndDeviceLifecycle(t *testing.T){
         "expectedVersion":1,"commandId":"legacy-schedule",
         "changes":map[string]any{"wateringSchedule":model.DefaultWateringSchedule()},
     },422)
-	a.call("POST",prov+"/"+sid+"/complete",token,map[string]string{"deviceId":id},503)
+	// Binding must complete after authenticated registration even when the
+	// device has not opened its realtime socket yet. Connectivity is tracked
+	// independently and remains offline until HELLO arrives.
+	completed:=a.call("POST",prov+"/"+sid+"/complete",token,map[string]string{"deviceId":id},200)
+	if completed["bindingStatus"]!="COMPLETED"{t.Fatal("binding did not complete while device was offline",completed)}
+	stateBeforeSocket:=a.call("GET",base+"/state",token,nil,200)
+	if stateBeforeSocket["online"]!=false{t.Fatal("newly registered device should remain offline until its socket HELLO",stateBeforeSocket)}
+	// Completion is idempotent; retrying it must not require the device to be online.
+	a.call("POST",prov+"/"+sid+"/complete",token,map[string]string{"deviceId":id},200)
 	command:=map[string]any{"commandId":"cmd-1","action":"SET_PUMP","params":map[string]any{"enabled":true,"durationSeconds":10}}
 	a.call("POST",base+"/commands",token,command,503)
 	client:=a.socket(prefix+"/ws/client",token,"")
