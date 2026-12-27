@@ -65,4 +65,4 @@ printf 'Preparing isolated deployment worktree...\n'
 git -C "$ROOT" worktree add --detach "$worktree" "origin/$BRANCH"
 
 printf 'Deploying origin/%s at %s...\n' "$BRANCH" "$(git -C "$worktree" rev-parse --short HEAD)"
-exec bash "$worktree/server/scripts/deploy.sh" "${args[@]}"
+bash "$worktree/server/scripts/deploy.sh" "${args[@]}"
