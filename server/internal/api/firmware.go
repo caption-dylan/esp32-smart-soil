@@ -19,7 +19,7 @@ import (
 
 const maxOTAFirmwareSize = 0xF0000
 
-var otaVersionPattern = regexp.MustCompile(`^[0-9]+\\.[0-9]+\\.[0-9]+$`)
+var otaVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 type otaManifest struct {
 	Version string `json:"version"`
