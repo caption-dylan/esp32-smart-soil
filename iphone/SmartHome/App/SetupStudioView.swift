@@ -359,8 +359,8 @@ struct SetupStudioView: View {
                 panel {
                     DisclosureGroup("连接诊断（不含凭证）") {
                         VStack(alignment: .leading, spacing: 7) {
-                            ForEach(Array(model.registrationDiagnostics.enumerated()), id: \.offset) { _, line in
-                                Text(line).font(.caption.monospaced()).foregroundStyle(palette.secondary)
+                            ForEach(Array(model.registrationDiagnostics.enumerated()), id: \.offset) { item in
+                                Text(item.element).font(.caption.monospaced()).foregroundStyle(palette.secondary)
                                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }.padding(.top, 6)
