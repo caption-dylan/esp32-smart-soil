@@ -7,7 +7,9 @@
 #include "config.h"
 #include "device_protocol.h"
 #include "device_runtime.h"
-#include "esp_http_client.h"
+#include "device_transport.h"
+#include "device_http.h"
+#include "device_time.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_system.h"
@@ -91,48 +93,71 @@ static bool build_manifest_url(char *out,size_t cap,const device_binding_t *bind
         DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,DEVICE_CLOUD_PATH,binding->device_id);
     return n>0&&(size_t)n<cap;
 }
-static esp_http_client_handle_t client_for(const char *url,const device_binding_t *binding,
-                                            void *user_data,http_event_handle_cb event_cb)
+static bool request_open(device_tls_t *tls,const char *url,const device_binding_t *binding,
+                          const char *method,device_http_header_t *response)
 {
-    if(!binding||!binding->device_id[0]||!binding->device_token[0])return NULL;
-    esp_http_client_config_t cfg={0};
-    cfg.url=url;cfg.cert_pem=DEVICE_CLOUD_CA_PEM;cfg.timeout_ms=20000;
-    cfg.buffer_size=1024;cfg.buffer_size_tx=512;cfg.disable_auto_redirect=true;
-    cfg.event_handler=event_cb;cfg.user_data=user_data;
-    esp_http_client_handle_t client=esp_http_client_init(&cfg);
-    if(!client)return NULL;
-    char authorization[DEVICE_TOKEN_CAP+16];
-    int n=snprintf(authorization,sizeof authorization,"Bearer %s",binding->device_token);
-    if(n<=0||(size_t)n>=sizeof authorization||
-       esp_http_client_set_header(client,"Authorization",authorization)!=ESP_OK||
-       esp_http_client_set_header(client,"X-Device-ID",binding->device_id)!=ESP_OK){
-        esp_http_client_cleanup(client);return NULL;
+    if(!tls||!https_url(url)||!binding||!binding->device_id[0]||!binding->device_token[0])return false;
+    size_t origin=origin_length(url);
+    const char *path=url+origin;
+    if(!origin||!path[0]||path[0]!='/'||strchr(path,'\r')||strchr(path,'\n'))return false;
+    device_tls_init(tls);
+    if(!device_tls_cloud(tls)){device_tls_close(tls);return false;}
+    char request[1024],authorization[DEVICE_TOKEN_CAP+16];
+    int an=snprintf(authorization,sizeof authorization,"Bearer %s",binding->device_token);
+    if(an<=0||(size_t)an>=sizeof authorization){device_tls_close(tls);return false;}
+    int n=snprintf(request,sizeof request,
+        "%s %s HTTP/1.1\r\nHost: %s:%s\r\nAuthorization: %s\r\n"
+        "X-Device-ID: %s\r\nAccept: application/json, application/octet-stream\r\n"
+        "Connection: close\r\n\r\n",
+        method,path,DEVICE_CLOUD_HOST,DEVICE_CLOUD_PORT,authorization,binding->device_id);
+    memset(authorization,0,sizeof authorization);
+    if(n<=0||(size_t)n>=sizeof request||!device_tls_write(tls,request,(size_t)n)||
+       !device_http_header(tls,response,true)){device_tls_close(tls);return false;}
+    return true;
+}
+static bool read_firmware_bytes(device_tls_t *tls,unsigned char *buffer,size_t wanted,
+                                mbedtls_sha256_context *sha,esp_ota_handle_t handle)
+{
+    if(!tls||!buffer||!sha||wanted==0||wanted>1024U)return false;
+    size_t received=0;uint32_t start=device_now_ms();
+    while(received<wanted){
+        int n=device_tls_read(tls,buffer+received,wanted-received);
+        if(n==MBEDTLS_ERR_SSL_WANT_READ||n==MBEDTLS_ERR_SSL_WANT_WRITE||n==MBEDTLS_ERR_SSL_TIMEOUT){
+            if((uint32_t)(device_now_ms()-start)>30000U)return false;
+            continue;
+        }
+        if(n<=0||(size_t)n>wanted-received)return false;
+        if(mbedtls_sha256_update_ret(sha,buffer,(size_t)n)!=0||
+           esp_ota_write(handle,buffer,(size_t)n)!=ESP_OK)return false;
+        received+=(size_t)n;
     }
-    return client;
+    return true;
 }
 bool device_ota_check(void)
 {
     device_binding_t binding={0};char manifest_url[OTA_URL_CAP];
     if(!device_runtime_binding(&binding)||binding.revoked||
-       !build_manifest_url(manifest_url,sizeof manifest_url,&binding))return false;
-    manifest_buffer_t body={0};
-    esp_http_client_handle_t client=client_for(manifest_url,&binding,&body,manifest_event);
-    if(!client){memset(&binding,0,sizeof binding);return false;}
-    esp_err_t result=esp_http_client_perform(client);
-    int status=esp_http_client_get_status_code(client);
-    esp_http_client_cleanup(client);
-    if(result!=ESP_OK || status!=200 || body.used==0)return false;
+       !build_manifest_url(manifest_url,sizeof manifest_url,&binding)){
+        memset(&binding,0,sizeof binding);return false;
+    }
+    device_tls_t tls;device_http_header_t response;manifest_buffer_t body={0};
+    bool opened=request_open(&tls,manifest_url,&binding,"GET",&response);
+    memset(&binding,0,sizeof binding);
+    if(!opened)return false;
+    bool received=response.status==200&&response.length>=0&&!response.chunked&&
+        (size_t)response.length<sizeof body.data&&
+        device_http_body(&tls,&response,body.data,sizeof body.data,true);
+    device_tls_close(&tls);
+    if(!received||body.used==0)return false;
     cJSON *json=device_json_parse(body.data);if(!json)return false;
     const char *version=device_json_string(json,"version");
     const char *url=device_json_string(json,"url");
     const char *digest=device_json_string(json,"sha256");
-    uint32_t size=0;
-    const esp_partition_t *target=esp_ota_get_next_update_partition(NULL);
+    uint32_t size=0;const esp_partition_t *target=esp_ota_get_next_update_partition(NULL);
     unsigned char parsed_digest[32];
-    bool valid=version && strlen(version)<sizeof offered_version &&
-        url && https_url(url) && same_origin(manifest_url,url) &&
-        device_json_uint(json,"size",target?target->size:0,&size) && size>0 &&
-        digest && hex_digest(digest,parsed_digest) && target &&
+    bool valid=version&&strlen(version)<sizeof offered_version&&url&&https_url(url)&&
+        same_origin(manifest_url,url)&&device_json_uint(json,"size",target?target->size:0,&size)&&
+        size>0&&digest&&hex_digest(digest,parsed_digest)&&target&&
         newer_version(version,SMART_SOIL_FIRMWARE_VERSION);
     if(valid){
         strcpy(offered_version,version);strcpy(offered_url,url);strcpy(offered_sha256,digest);
@@ -141,7 +166,7 @@ bool device_ota_check(void)
     }else{
         available=false;offered_version[0]=0;offered_url[0]=0;offered_sha256[0]=0;offered_size=0;
     }
-    cJSON_Delete(json);memset(&body,0,sizeof body);memset(&binding,0,sizeof binding);return valid;
+    cJSON_Delete(json);memset(&body,0,sizeof body);return valid;
 }
 bool device_ota_available(void){return available;}
 const char *device_ota_version(void){return offered_version;}
@@ -191,16 +216,20 @@ static void finish_handle(esp_ota_handle_t handle){(void)esp_ota_end(handle);}
 bool device_ota_install(void)
 {
     device_binding_t binding={0};
-    if(!available || !device_ota_check() || !available ||
-       !device_runtime_binding(&binding) || binding.revoked)return false;
+    if(!available||!device_ota_check()||!available||
+       !device_runtime_binding(&binding)||binding.revoked)return false;
     const esp_partition_t *target=esp_ota_get_next_update_partition(NULL);
     const esp_partition_t *running=esp_ota_get_running_partition();
     if(!target||!running||offered_size==0||offered_size>target->size){memset(&binding,0,sizeof binding);return false;}
-    esp_http_client_handle_t client=client_for(offered_url,&binding,NULL,NULL);if(!client){memset(&binding,0,sizeof binding);return false;}
+    device_tls_t tls;device_http_header_t response;
+    bool opened=request_open(&tls,offered_url,&binding,"GET",&response);
+    memset(&binding,0,sizeof binding);
+    if(!opened)return false;
+    if(response.status!=200||response.length<0||(uint32_t)response.length!=offered_size||response.chunked){
+        printf("OTA download response rejected: status=%d length=%d chunked=%d\r\n",response.status,response.length,response.chunked);
+        device_tls_close(&tls);return false;
+    }
     esp_ota_handle_t handle=0;bool begun=false,success=false;
-    if(esp_http_client_open(client,0)!=ESP_OK)goto done;
-    int length=esp_http_client_fetch_headers(client);
-    if(esp_http_client_get_status_code(client)!=200 || length<0 || (uint32_t)length!=offered_size)goto done;
     if(esp_ota_begin(target,offered_size,&handle)!=ESP_OK)goto done;
     begun=true;
     mbedtls_sha256_context sha;mbedtls_sha256_init(&sha);
@@ -209,28 +238,26 @@ bool device_ota_install(void)
     if(!hex_digest(offered_sha256,expected)){mbedtls_sha256_free(&sha);goto done;}
     uint32_t total=0;
     while(total<offered_size){
-        int n=esp_http_client_read(client,(char*)buffer,sizeof buffer);
-        if(n<=0 || (uint32_t)n>offered_size-total){mbedtls_sha256_free(&sha);goto done;}
-        if(mbedtls_sha256_update_ret(&sha,buffer,(size_t)n)!=0 ||
-           esp_ota_write(handle,buffer,(size_t)n)!=ESP_OK){mbedtls_sha256_free(&sha);goto done;}
-        total+=(uint32_t)n;
+        size_t chunk=(offered_size-total)>sizeof buffer?sizeof buffer:(size_t)(offered_size-total);
+        if(!read_firmware_bytes(&tls,buffer,chunk,&sha,handle)){mbedtls_sha256_free(&sha);goto done;}
+        total+=(uint32_t)chunk;
     }
-    mbedtls_sha256_finish_ret(&sha,actual);mbedtls_sha256_free(&sha);
-    int extra=esp_http_client_read(client,(char*)buffer,1);
-    if(total!=offered_size || memcmp(actual,expected,sizeof actual)!=0 || extra!=0 ||
-       !esp_http_client_is_complete_data_received(client))goto done;
+    if(mbedtls_sha256_finish_ret(&sha,actual)!=0){mbedtls_sha256_free(&sha);goto done;}
+    mbedtls_sha256_free(&sha);
+    if(total!=offered_size||memcmp(actual,expected,sizeof actual)!=0)goto done;
     if(esp_ota_end(handle)!=ESP_OK){begun=false;goto done;}
     begun=false;
     if(!set_rollback_guard(running->subtype))goto done;
     if(esp_ota_set_boot_partition(target)!=ESP_OK){device_ota_confirm();goto done;}
     printf("OTA image verified; switching partition %u -> %u, rebooting\r\n",running->subtype,target->subtype);
-    success=true;esp_http_client_cleanup(client);esp_restart();return true;
+    success=true;device_tls_close(&tls);esp_restart();return true;
 done:
-    if(begun)finish_handle(handle);
-    esp_http_client_close(client);esp_http_client_cleanup(client);
+    if(begun)(void)esp_ota_end(handle);
+    device_tls_close(&tls);
     if(!success)printf("OTA installation failed; current firmware retained\r\n");
     return false;
 }
+
 #else
 bool device_ota_check(void){return false;}
 bool device_ota_available(void){return false;}
