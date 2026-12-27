@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <limits.h>
 
 static bool same(const char *a,const char *b)
 {
@@ -91,7 +92,7 @@ bool device_http_header(device_tls_t *t,device_http_header_t *h,bool response)
         while(*p==' '||*p=='\t')p++;
         if(same(b,"Content-Length")){
             if(h->length>=0||!*p)return false;
-            unsigned n=0;for(;*p;p++){if(!isdigit((unsigned char)*p))return false;unsigned digit=(unsigned)(*p-'0');if(n>(HTTP_LIMIT-digit)/10U)return false;n=n*10U+digit;}
+            unsigned n=0;unsigned limit=response?(unsigned)INT_MAX:HTTP_LIMIT;for(;*p;p++){if(!isdigit((unsigned char)*p))return false;unsigned digit=(unsigned)(*p-'0');if(n>(limit-digit)/10U)return false;n=n*10U+digit;}
             h->length=(int)n;
         }else if(same(b,"Transfer-Encoding")){
             if(!same(p,"chunked"))return header_fail("unsupported transfer encoding");
