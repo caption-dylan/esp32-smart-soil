@@ -17,7 +17,7 @@ parser.add_argument(
 )
 args = parser.parse_args()
 
-if not re.fullmatch(r"[0-9]+\\.[0-9]+\\.[0-9]+", args.version):
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.version):
     parser.error("--version must be MAJOR.MINOR.PATCH")
 
 firmware = Path(args.firmware).resolve()
@@ -38,7 +38,7 @@ temporary.replace(target)
 
 manifest = {"version": args.version, "size": size, "sha256": digest}
 tmp = root / "manifest.json.tmp"
-tmp.write_text(json.dumps(manifest, separators=(",", ":")) + "\\n", encoding="utf-8")
+tmp.write_text(json.dumps(manifest, separators=(",", ":")) + "\n", encoding="utf-8")
 tmp.replace(root / "manifest.json")
 print(f"Published {target}")
 print(f"Manifest: {root / 'manifest.json'}")
