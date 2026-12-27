@@ -50,12 +50,14 @@ public protocol SetupService: Sendable {
     func localStatus() async throws -> WiFiStatus
     func leave() async
     func registration() async throws -> SetupRegistration
+    func diagnosticSnapshot() async -> [String]
     func finish(name: String, roomID: String?) async throws -> Device
     func renew() async throws
     func cancel() async throws
     func attachLAN(host: String) async throws
 }
 public extension SetupService {
+    func diagnosticSnapshot() async -> [String] { [] }
     func attachLAN(host: String) async throws { throw SetupIssue.pending }
 }
 public protocol SetupHotspot: Sendable {
@@ -156,6 +158,7 @@ public final class SetupModel {
     public private(set) var step: SetupStep = .identify
     public private(set) var issue: SetupIssue?
     public private(set) var pairingDiagnostic: String?
+    public private(set) var registrationDiagnostics: [String] = []
     public private(set) var busy = false
     public private(set) var networks: [WiFiNetwork] = []
     public private(set) var device: Device?
@@ -201,6 +204,7 @@ public final class SetupModel {
         }
         catch SmartHomeError.keychain(_) { issue = .storage }
         catch { issue = .unknown }
+        registrationDiagnostics = await service.diagnosticSnapshot()
     }
     public func identify(_ text: String) async {
         await run {
