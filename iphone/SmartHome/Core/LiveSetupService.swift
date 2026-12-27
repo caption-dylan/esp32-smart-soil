@@ -23,6 +23,7 @@ public actor LiveSetupService: SetupService {
     private var local: LocalProvisioningClient?
     private var journal: SetupJournal?
     private var boundID: String?
+    private var registrationDiagnostics: [String] = []
 
     public init(remote: RemoteRepository, provider: KeychainLocalProvider,
                 store: any SecretStore, scope: String, hotspot: any SetupHotspot) {
@@ -98,31 +99,95 @@ public actor LiveSetupService: SetupService {
     public func leave() async {
         if let code { await hotspot.leave(ssid: code.ssid) }
     }
+    private func safeError(_ error: Error) -> String {
+        if let error = error as? SmartHomeError {
+            switch error {
+            case .rejected(let status, let code): return "HTTP \(status), code=\(code)"
+            case .invalidResponse: return "响应结构无效"
+            case .unavailable: return "服务不可用"
+            case .keychain: return "Keychain 读取或写入失败"
+            default: return "请求失败：\(String(describing: error))"
+            }
+        }
+        if let error = error as? URLError { return "网络错误：\(error.code.rawValue)" }
+        return String(describing: error)
+    }
+    public func diagnosticSnapshot() -> [String] { registrationDiagnostics }
+
     private func checkedSession(_ value: SetupJournal) async throws -> ProvisioningSession {
-        let session = try await remote.provisioning(sessionID: value.sessionID)
-        guard session.hardwareId == value.hardwareID, session.homeId == value.homeID,
-              session.id == value.sessionID else { throw SetupIssue.proof }
+        let suffix = String(value.sessionID.suffix(8))
+        registrationDiagnostics = ["Session 查询：请求中（ID 尾码 \(suffix)）",
+                                   "二维码 Hardware ID：\(value.hardwareID)",
+                                   "目标 Home ID：\(value.homeID)"]
+        let session: ProvisioningSession
+        do {
+            session = try await remote.provisioning(sessionID: value.sessionID)
+        } catch {
+            registrationDiagnostics.append("Session 查询：失败，\(safeError(error))")
+            throw error
+        }
+        registrationDiagnostics[0] = "Session 查询：HTTP 200，status=\(session.status)，deviceId=\(session.deviceId ?? "空")"
+        let hardwareMatches = session.hardwareId == value.hardwareID
+        let homeMatches = session.homeId == value.homeID
+        let idMatches = session.id == value.sessionID
+        registrationDiagnostics.append("Session Hardware ID：\(hardwareMatches ? "匹配" : "不匹配")")
+        registrationDiagnostics.append("Session Home ID：\(homeMatches ? "匹配" : "不匹配")")
+        registrationDiagnostics.append("Session ID：\(idMatches ? "匹配" : "不匹配")")
+        guard hardwareMatches, homeMatches, idMatches else { throw SetupIssue.proof }
         return session
     }
     public func registration() async throws -> SetupRegistration {
-        var value = try active()
+        let value: SetupJournal
+        do { value = try active() }
+        catch {
+            registrationDiagnostics = ["本地配网记录：读取失败，\(safeError(error))"]
+            throw error
+        }
         let session = try await checkedSession(value)
         switch session.status {
-        case "PENDING": return .waiting
-        case "EXPIRED": throw SetupIssue.expired
-        case "CANCELLED": throw SetupIssue.cancelled
+        case "PENDING":
+            registrationDiagnostics.append("服务端判定：设备尚未注册（PENDING）")
+            return .waiting
+        case "EXPIRED":
+            registrationDiagnostics.append("服务端判定：配网会话已过期")
+            throw SetupIssue.expired
+        case "CANCELLED":
+            registrationDiagnostics.append("服务端判定：配网会话已取消")
+            throw SetupIssue.cancelled
         case "REGISTERED", "COMPLETED":
-            guard let id = session.deviceId, value.registeredID == nil || value.registeredID == id else { throw SetupIssue.proof }
-            let device = try await remote.deviceInfo(deviceID: id)
-            guard device.id == id, device.hardwareId == value.hardwareID, device.homeId == value.homeID else { throw SetupIssue.proof }
-            value.registeredID = id
-            try persist(value)
-            // Registration is an identity/binding milestone. Do not gate it on telemetry:
-            // a newly registered device may need time to publish its first sensor reading.
-            // Device liveness is evaluated independently by the device detail experience.
+            guard let id = session.deviceId else {
+                registrationDiagnostics.append("设备查询：未执行，Session 缺少 Device ID")
+                throw SetupIssue.proof
+            }
+            guard value.registeredID == nil || value.registeredID == id else {
+                registrationDiagnostics.append("设备查询：未执行，本地记录与 Session Device ID 不一致")
+                throw SetupIssue.proof
+            }
+            registrationDiagnostics.append("设备详情查询：请求中（Device ID 尾码 \(id.suffix(8))）")
+            let device: Device
+            do {
+                device = try await remote.deviceInfo(deviceID: id)
+            } catch {
+                registrationDiagnostics.append("设备详情查询：失败，\(safeError(error))")
+                throw error
+            }
+            registrationDiagnostics.append("设备详情查询：HTTP 200")
+            let deviceIDMatches = device.id == id
+            let hardwareMatches = device.hardwareId == value.hardwareID
+            let homeMatches = device.homeId == value.homeID
+            registrationDiagnostics.append("Device ID：\(deviceIDMatches ? "匹配" : "不匹配")")
+            registrationDiagnostics.append("Device Hardware ID：\(hardwareMatches ? "匹配" : "不匹配")")
+            registrationDiagnostics.append("Device Home ID：\(homeMatches ? "匹配" : "不匹配")")
+            guard deviceIDMatches, hardwareMatches, homeMatches else { throw SetupIssue.proof }
+            var updated = value
+            updated.registeredID = id
+            try persist(updated)
+            registrationDiagnostics.append("最终结果：身份验证通过")
             if session.status == "COMPLETED" { return .completed(device) }
             return .ready(device)
-        default: throw SetupIssue.unknown
+        default:
+            registrationDiagnostics.append("服务端返回未知 Session Status：\(session.status)")
+            throw SetupIssue.unknown
         }
     }
     public func finish(name: String, roomID: String?) async throws -> Device {
