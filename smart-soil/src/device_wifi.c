@@ -163,16 +163,33 @@ int device_wifi_rssi(void)
 
 bool device_wifi_scan(device_wifi_ap_t *items, size_t capacity, unsigned *count)
 {
-    if (!items || !count || !capacity || capacity > 12 || !started) return false;
+    if (!items || !count || !capacity || capacity > DEVICE_WIFI_SCAN_MAX || !started) {
+        printf("WiFi scan rejected: capacity=%u started=%d\\r\\n", (unsigned)capacity, started);
+        return false;
+    }
     *count = 0;
     wifi_scan_config_t config = {.show_hidden = false, .scan_type = WIFI_SCAN_TYPE_ACTIVE,
         .scan_time.active = {.min = 40, .max = 120}};
     wifi_ap_record_t *records = calloc(capacity, sizeof *records);
     if (!records) return false;
-    if (esp_wifi_scan_start(&config, true) != ESP_OK) { free(records); return false; }
+    esp_err_t result = esp_wifi_scan_start(&config, true);
+    if (result != ESP_OK) {
+        printf("WiFi scan start failed: %s\\r\\n", esp_err_to_name(result));
+        free(records); return false;
+    }
     uint16_t n = (uint16_t)capacity;
-    esp_err_t result = esp_wifi_scan_get_ap_records(&n, records);
+    result = esp_wifi_scan_get_ap_records(&n, records);
     if (result == ESP_OK) {
+        /* Keep the strongest networks when the number of nearby APs exceeds the UI limit. */
+        for (unsigned i = 0; i < n; i++) {
+            for (unsigned j = i + 1; j < n; j++) {
+                if (records[j].rssi > records[i].rssi) {
+                    wifi_ap_record_t tmp = records[i];
+                    records[i] = records[j];
+                    records[j] = tmp;
+                }
+            }
+        }
         for (unsigned i = 0; i < n; i++) {
             size_t len = strnlen((const char *)records[i].ssid, 32);
             memcpy(items[i].ssid, records[i].ssid, len); items[i].ssid[len] = 0;
@@ -181,6 +198,9 @@ bool device_wifi_scan(device_wifi_ap_t *items, size_t capacity, unsigned *count)
         }
         *count = n;
     }
+    printf("WiFi scan %s: returned=%u capacity=%u\\r\\n",
+        result == ESP_OK ? "completed" : esp_err_to_name(result),
+        result == ESP_OK ? (unsigned)n : 0U, (unsigned)capacity);
     free(records);
     return result == ESP_OK;
 }
