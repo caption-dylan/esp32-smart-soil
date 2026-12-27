@@ -32,7 +32,7 @@ func firmwareDirectory() string {
 	if value := strings.TrimSpace(os.Getenv("SMART_HOME_FIRMWARE_DIR")); value != "" {
 		return filepath.Clean(value)
 	}
-	return filepath.Join("data", "firmware")
+	return filepath.Join("/var/lib/smart-home", "firmware")
 }
 
 func (s *Server) firmwareRoutes() {
@@ -44,7 +44,7 @@ func (s *Server) firmwareRoutes() {
 // connection and binds it to the exact registered device ID in the request.
 func (s *Server) firmwareDevice(w http.ResponseWriter, r *http.Request) (model.Device, bool) {
 	id := r.PathValue("id")
-	if !validID(id) {
+	if !validID(id) || r.Header.Get("X-Device-ID") != id {
 		respond(w, 401, "UNAUTHORIZED", "Invalid device credentials", nil)
 		return model.Device{}, false
 	}
