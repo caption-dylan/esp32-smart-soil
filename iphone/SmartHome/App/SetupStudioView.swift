@@ -355,9 +355,13 @@ struct SetupStudioView: View {
                     Button("续期配网会话") { Task { await model.renewClaim() } }.frame(minHeight: 44)
                 }
             }
-            if !model.registrationDiagnostics.isEmpty {
-                panel {
-                    DisclosureGroup("连接诊断（不含凭证）") {
+            panel {
+                DisclosureGroup("连接诊断（不含凭证）") {
+                    if model.registrationDiagnostics.isEmpty {
+                        Text("尚未取得注册查询结果。请先点击底部「返回家庭 Wi-Fi」，连接家庭网络后，再点击「已返回，检查注册结果」。")
+                            .font(.caption).foregroundStyle(palette.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
                         VStack(alignment: .leading, spacing: 7) {
                             ForEach(model.registrationDiagnostics.indices, id: \.self) { index in
                                 Text(model.registrationDiagnostics[index]).font(.caption.monospaced()).foregroundStyle(palette.secondary)
