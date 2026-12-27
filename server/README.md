@@ -56,7 +56,7 @@ From the repository root, use the update wrapper to fetch and fast-forward the l
     bash server/scripts/update.sh my-ssh-alias
     bash server/scripts/update.sh --health-url http://127.0.0.1:8767/healthz root@your-server
 
-The wrapper requires the local checkout to be on main with a clean working tree. It uses `git fetch origin main` and `git pull --ff-only origin main`; it will not create a merge commit or overwrite local edits. Use `--no-pull` to deploy the current checkout without fetching. All other options are forwarded to `deploy.sh`.
+The wrapper fetches `origin/main` and creates a detached temporary Git worktree at that revision. It does not switch the current branch, modify the current working tree, or require local changes to be committed/stashed. The temporary worktree is removed after deployment. Use `--no-pull` to deploy the already-fetched `origin/main` without fetching. All other options are forwarded to `deploy.sh`.
 
 The lower-level deployment script remains available when the code has already been updated:
 
