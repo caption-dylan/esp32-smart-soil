@@ -7,7 +7,7 @@
 #include <string.h>
 #include <stdio.h>
 
-#define SCAN_MAX 12
+#define SCAN_MAX DEVICE_WIFI_SCAN_MAX
 static device_wifi_ap_t scan_items[SCAN_MAX];
 static unsigned scan_count;
 static bool scan_pending,scan_failed,scan_done;
