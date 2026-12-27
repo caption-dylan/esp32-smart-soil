@@ -3,6 +3,7 @@
 #include "device_runtime.h"
 #include "nvs.h"
 #include "esp_sntp.h"
+#include "esp_system.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -24,6 +25,8 @@ static void on_sntp(struct timeval *tv)
     if (tv && tv->tv_sec >= (time_t)MIN_UNIX_TIME) {
         last_sync_ms=device_now_ms();
         synced=true;
+        printf("Cloud SNTP synchronized: unix=%lu free_heap=%u\r\n",
+            (unsigned long)tv->tv_sec,(unsigned)esp_get_free_heap_size());
     }
 }
 static void load_floor(void)
@@ -50,9 +53,11 @@ void device_time_start(void)
     sntp_set_sync_mode(SNTP_SYNC_MODE_IMMED);
     sntp_set_sync_interval(3600000);
     sntp_set_time_sync_notification_cb(on_sntp);
+    printf("Cloud SNTP starting: server=pool.ntp.org interval_ms=3600000\r\n");
     sntp_init();
     started=true;
-    printf("Cloud UTC synchronization started\r\n");
+    printf("Cloud UTC synchronization started: free_heap=%u\r\n",
+        (unsigned)esp_get_free_heap_size());
 }
 bool device_time_ready(void)
 {
