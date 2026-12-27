@@ -84,8 +84,16 @@ func respond(w http.ResponseWriter,status int,code,msg string,data any){
 	w.Header().Set("Content-Type","application/json");w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"code":code,"message":msg,"data":data,"requestId":secret(),"timestamp":now()})
 }
-func recoverHTTP(w http.ResponseWriter){
-	if v:=recover();v!=nil{if p,ok:=v.(problem);ok{respond(w,p.Status,p.Code,p.Message,nil)}else{slog.Error("request failed","error",fmt.Sprint(v));respond(w,500,"STORAGE_ERROR","Internal service error",nil)}}
+func recoverHTTP(w http.ResponseWriter, route string){
+	if v:=recover();v!=nil{
+		if p,ok:=v.(problem);ok{
+			slog.Warn("api request rejected","route",route,"status",p.Status,"code",p.Code)
+			respond(w,p.Status,p.Code,p.Message,nil)
+		}else{
+			slog.Error("api request failed","route",route,"error",fmt.Sprint(v))
+			respond(w,500,"STORAGE_ERROR","Internal service error",nil)
+		}
+	}
 }
 func(s *Server)limit(r *http.Request){
 	ip,_,e:=net.SplitHostPort(r.RemoteAddr);if e!=nil{ip=r.RemoteAddr}
@@ -95,7 +103,7 @@ func(s *Server)limit(r *http.Request){
 }
 func(s *Server)route(pattern string,auth bool,fn endpoint){
 	s.mux.HandleFunc(pattern,func(w http.ResponseWriter,r *http.Request){
-		defer recoverHTTP(w)
+		defer recoverHTTP(w,pattern)
 		body,e:=io.ReadAll(http.MaxBytesReader(w,r.Body,65536));if e!=nil{invalid("Request body exceeds limit or cannot be read")}
 		r.Body=io.NopCloser(bytes.NewReader(body))
 		res:=func()result{
