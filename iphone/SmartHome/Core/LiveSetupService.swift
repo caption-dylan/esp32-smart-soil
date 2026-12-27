@@ -105,7 +105,7 @@ public actor LiveSetupService: SetupService {
             case .rejected(let status, let code): return "HTTP \(status), code=\(code)"
             case .invalidResponse: return "响应结构无效"
             case .unavailable: return "服务不可用"
-            case .keychain: return "Keychain 读取或写入失败"
+            case .keychain(_): return "Keychain 读取或写入失败"
             default: return "请求失败：\(String(describing: error))"
             }
         }
