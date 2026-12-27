@@ -4,6 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Maximum nearby 2.4 GHz networks returned to the provisioning UI. */
+#define DEVICE_WIFI_SCAN_MAX 32U
+
 typedef enum {
     DEVICE_STA_IDLE, DEVICE_STA_CONNECTING, DEVICE_STA_GOT_IP,
     DEVICE_STA_WRONG_PASSWORD, DEVICE_STA_NO_AP, DEVICE_STA_FAILED
