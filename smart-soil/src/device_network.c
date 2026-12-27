@@ -229,11 +229,21 @@ static void network_task(void *arg)
     last_register=device_now_ms()-5000U;cloud_retry=device_now_ms()-1000U;cloud_wait=1000;
     uint32_t mdns_attempt=device_now_ms()-5000U;
     uint32_t ota_check_at=device_now_ms()-6U*60U*60U*1000U;
+    uint32_t last_network_diag=0;
     for(;;){
         if(!device_runtime_binding(b)||b->revoked){
             cloud_close();listener_close();device_mdns_stop();device_wifi_stop();delay_ms(1000);continue;
         }
         bool bound=b->device_id[0]!=0;
+        if(elapsed(last_network_diag,10000U)){
+            uint32_t now=device_now_ms();
+            uint32_t retry_in=cloud_open||elapsed(cloud_retry,cloud_wait)?0U:cloud_wait-(uint32_t)(now-cloud_retry);
+            last_network_diag=now;
+            printf("NETWORK: loop online=%s bound=%s ap=%s utc_ready=%s cloud=%s retry_in_ms=%u free_heap=%u\r\n",
+                online?"YES":"NO",bound?"YES":"NO",ap_mode?"YES":"NO",
+                device_time_ready()?"YES":"NO",cloud_open?"YES":"NO",
+                (unsigned)retry_in,(unsigned)esp_get_free_heap_size());
+        }
         if(ap_mode&&elapsed(ap_started,AP_TTL_MS)){
             listener_close();device_local_reset_session();device_wifi_stop();ap_mode=false;
             printf("Provisioning window expired; reboot to retry\r\n");
@@ -281,7 +291,10 @@ static void network_task(void *arg)
                 if(cloud_open)retry_cloud(false); /* Only one TLS connection fits safely in ESP8266 RAM. */
                 (void)device_ota_check();
             }
-            if(!cloud_open&&elapsed(cloud_retry,cloud_wait))open_cloud(b);
+            if(!cloud_open&&elapsed(cloud_retry,cloud_wait)){
+                printf("Cloud WSS connection attempt: device_prefix=%.*s\r\n",8,b->device_id);
+                open_cloud(b);
+            }
             if(cloud_open){
                 bool ota_install=false;
                 if(!cloud_step(b,cloud_rx,&ota_install))retry_cloud(true);
