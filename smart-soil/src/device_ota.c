@@ -117,7 +117,7 @@ bool device_ota_check(void)
        !build_manifest_url(manifest_url,sizeof manifest_url,&binding))return false;
     manifest_buffer_t body={0};
     esp_http_client_handle_t client=client_for(manifest_url,&binding,&body,manifest_event);
-    if(!client)return false;
+    if(!client){memset(&binding,0,sizeof binding);return false;}
     esp_err_t result=esp_http_client_perform(client);
     int status=esp_http_client_get_status_code(client);
     esp_http_client_cleanup(client);
@@ -195,8 +195,8 @@ bool device_ota_install(void)
        !device_runtime_binding(&binding) || binding.revoked)return false;
     const esp_partition_t *target=esp_ota_get_next_update_partition(NULL);
     const esp_partition_t *running=esp_ota_get_running_partition();
-    if(!target||!running||offered_size==0||offered_size>target->size)return false;
-    esp_http_client_handle_t client=client_for(offered_url,&binding,NULL,NULL);if(!client)return false;
+    if(!target||!running||offered_size==0||offered_size>target->size){memset(&binding,0,sizeof binding);return false;}
+    esp_http_client_handle_t client=client_for(offered_url,&binding,NULL,NULL);if(!client){memset(&binding,0,sizeof binding);return false;}
     esp_ota_handle_t handle=0;bool begun=false,success=false;
     if(esp_http_client_open(client,0)!=ESP_OK)goto done;
     int length=esp_http_client_fetch_headers(client);
