@@ -243,7 +243,7 @@ const char *device_result_code(device_result_t r)
     case DEVICE_SAFETY:return "SAFETY_LIMIT_REACHED";case DEVICE_STORAGE:return "STORAGE_ERROR";
     default:return "INVALID_ARGUMENT";}
 }
-static bool config_parse(cJSON *p,soil_config_t *cfg,soil_schedule_t *schedule)
+static bool config_parse(cJSON *p,soil_config_t *cfg,soil_schedule_t *schedule,device_power_mode_t *power_mode)
 {
     cJSON *o=item(p,"config");uint32_t v,max,cool,report,dry,wet,expected;
     if(!device_json_uint(p,"expectedVersion",UINT32_MAX-1,&expected)||
@@ -261,6 +261,11 @@ static bool config_parse(cJSON *p,soil_config_t *cfg,soil_schedule_t *schedule)
         if(!device_json_uint(o,"dryRaw",1023,&dry)||!device_json_uint(o,"wetRaw",1023,&wet))return false;
         cfg->dry_raw=(uint16_t)dry;cfg->wet_raw=(uint16_t)wet;cfg->calibrated=true;
     }
+    const char *mode=device_json_string(o,"powerMode");
+    if(!mode || !strcmp(mode,"smart"))*power_mode=DEVICE_POWER_SMART;
+    else if(!strcmp(mode,"normal"))*power_mode=DEVICE_POWER_NORMAL;
+    else if(!strcmp(mode,"super"))*power_mode=DEVICE_POWER_SUPER;
+    else return false;
     *schedule=soil_schedule_default();
     cJSON *window=item(o,"wateringSchedule");
     if(window){
@@ -300,9 +305,11 @@ device_result_t device_execute(cJSON *cmd,bool remote,bool *reboot,bool *config_
     }
     if(!strcmp(action,"CONFIG_SYNC")&&remote){
         soil_config_t cfg;memset(&cfg,0,sizeof cfg);
-        soil_schedule_t schedule;
-        if(!config_parse(params,&cfg,&schedule))return DEVICE_INVALID;
-        device_result_t r=device_runtime_config(id,&cfg,&schedule);*config_changed=r==DEVICE_OK;return r;
+        soil_schedule_t schedule;device_power_mode_t power_mode;
+        if(!config_parse(params,&cfg,&schedule,&power_mode))return DEVICE_INVALID;
+        device_result_t r=device_runtime_config(id,&cfg,&schedule);
+        if(r==DEVICE_OK&&!device_runtime_set_power_mode(power_mode))r=DEVICE_STORAGE;
+        *config_changed=r==DEVICE_OK;return r;
     }
     if(!strcmp(action,"REQUEST_STATE"))return DEVICE_OK;
     if(!strcmp(action,"REBOOT")&&remote){device_runtime_stop();*reboot=true;return DEVICE_OK;}

@@ -136,6 +136,9 @@ public struct DeviceConfig: Codable, Sendable, Equatable {
     public var maxPumpDurationSeconds: Int
     public var pumpCooldownSeconds: Int
     public var reportIntervalSeconds: Int
+    // Optional for backward compatibility with older server config records.
+    public var powerMode: String?
+    public var resolvedPowerMode: String { powerMode ?? "smart" }
     // Optional to decode older server records, which did not include a schedule.
     public var wateringSchedule: WateringSchedule? = nil
     public var resolvedSchedule: WateringSchedule { wateringSchedule ?? .safeDefault }

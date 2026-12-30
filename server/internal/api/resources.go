@@ -206,7 +206,7 @@ func(s *Server)deviceRoutes(){
 	s.route("DELETE "+prefix+"/devices/{id}",true,func(q *request)result{s.removeDevice(q,q.device(q.id()));return ok(map[string]bool{"unbound":true})})
 	s.route("GET "+prefix+"/devices/{id}/state",true,func(q *request)result{d:=q.device(q.id());st:=get[model.DeviceState](q.q,"device_states",d.ID);st.Online=s.online(d.ID);return ok(st)})
 	s.route("GET "+prefix+"/devices/{id}/capabilities",true,func(q *request)result{return ok(map[string]any{"items":q.device(q.id()).Capabilities})})
-	s.route("GET "+prefix+"/devices/{id}/config",true,func(q *request)result{d:=q.device(q.id());if !d.IsSoil(){fail(422,"UNSUPPORTED_COMMAND","Device has no soil configuration")};return ok(get[model.DeviceConfig](q.q,"device_configs",d.ID))})
+	s.route("GET "+prefix+"/devices/{id}/config",true,func(q *request)result{d:=q.device(q.id());if !d.IsSoil(){fail(422,"UNSUPPORTED_COMMAND","Device has no soil configuration")};c:=get[model.DeviceConfig](q.q,"device_configs",d.ID);if c.PowerMode==""{c.PowerMode="smart"};return ok(c)})
 	s.route("GET "+prefix+"/commands/{id}",true,func(q *request)result{return ok(q.command(q.id()))})
 	s.route("GET "+prefix+"/devices/{id}/commands",true,func(q *request)result{
 		d:=q.device(q.id());limit,cursor:=page(q.r);items:=[]model.Command{}

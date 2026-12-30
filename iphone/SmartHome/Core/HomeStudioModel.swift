@@ -603,10 +603,16 @@ public final class HomeStudioModel {
         return card.reading?.route != .cached
     }
 
+    private func supportsPowerMode(_ firmware: String) -> Bool {
+        let parts=firmware.split(separator: ".")
+        guard parts.count>=2,let major=Int(parts[0]),let minor=Int(parts[1]) else{return false}
+        return major>2 || (major==2 && minor>=6)
+    }
     public func saveConfig(deviceID: String, draft: DeviceConfigDraft) async -> ConfigSaveResult {
         guard !refreshing, canEditConfig(deviceID), let card = card(deviceID), let config = card.config else { return .unavailable }
         guard draft.expectedVersion == config.version else { return .conflict }
         guard draft.valid, let changes = draft.changes(from: config), !changes.isEmpty else { return .rejected }
+        if changes.keys.contains("powerMode") && !supportsPowerMode(card.device.firmwareVersion) { return .rejected }
         if changes.keys.contains("autoMode") && !card.device.supports("autoMode", writable: true) { return .rejected }
         if changes.keys.contains("wateringSchedule") && !card.device.supports("autoMode", writable: true) { return .rejected }
         if (changes.keys.contains("moistureThreshold") || changes.keys.contains("moistureHysteresis")) && !card.device.supports("moistureThreshold", writable: true) { return .rejected }

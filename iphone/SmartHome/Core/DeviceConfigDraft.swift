@@ -7,6 +7,7 @@ public struct DeviceConfigDraft: Equatable, Sendable {
     public var hysteresis: Double
     public var maxSeconds: Int
     public var schedule: WateringSchedule
+    public var powerMode: String
     public var dryRaw: Int?
     public var wetRaw: Int?
     public init(config: DeviceConfig) {
@@ -16,6 +17,7 @@ public struct DeviceConfigDraft: Equatable, Sendable {
         hysteresis = config.moistureHysteresis
         maxSeconds = config.maxPumpDurationSeconds
         schedule = config.resolvedSchedule
+        powerMode = config.resolvedPowerMode
         dryRaw = config.dryRaw; wetRaw = config.wetRaw
     }
     public var calibrated: Bool {
@@ -50,11 +52,12 @@ public struct DeviceConfigDraft: Equatable, Sendable {
         expectedVersion > 0 && expectedVersion < Int.max &&
         (0..<100).contains(threshold) && hysteresis >= 1 && threshold + hysteresis <= 100 &&
         (1...30).contains(maxSeconds) && ((dryRaw == nil && wetRaw == nil) || calibrated) &&
-        schedule.valid
+        schedule.valid && ["normal", "smart", "super"].contains(powerMode)
     }
     public func changes(from original: DeviceConfig) -> [String: JSONValue]? {
         guard valid, original.version == expectedVersion else { return nil }
         var values: [String: JSONValue] = [:]
+        if powerMode != original.resolvedPowerMode { values["powerMode"] = .string(powerMode) }
         if autoMode != original.autoMode { values["autoMode"] = .bool(autoMode) }
         if threshold != original.moistureThreshold { values["moistureThreshold"] = .number(threshold) }
         if hysteresis != original.moistureHysteresis { values["moistureHysteresis"] = .number(hysteresis) }

@@ -22,6 +22,12 @@ func parseParams(b json.RawMessage,v any){
 	dec:=json.NewDecoder(strings.NewReader(string(b)));dec.DisallowUnknownFields()
 	if string(b)=="null"||dec.Decode(v)!=nil{invalid("Invalid command parameters")}
 }
+func firmwareHasPowerMode(version string) bool {
+    v:=strings.SplitN(version,".",3)
+    if len(v)<2 {return false}
+    major,e1:=strconv.Atoi(v[0]);minor,e2:=strconv.Atoi(v[1])
+    return e1==nil&&e2==nil&&(major>2 || (major==2&&minor>=6))
+}
 func firmwareHasWateringHours(version string) bool {
     v:=strings.SplitN(version,".",3)
     if len(v)<2 {return false}
@@ -29,6 +35,8 @@ func firmwareHasWateringHours(version string) bool {
     return e1==nil&&e2==nil&&(major>2 || (major==2&&minor>=2))
 }
 func validateConfig(v model.DeviceConfig){
+    if v.PowerMode=="" { v.PowerMode="smart" }
+    if v.PowerMode!="normal" && v.PowerMode!="smart" && v.PowerMode!="super" {invalid("Invalid power mode")}
 	if v.WateringSchedule!=nil && !v.WateringSchedule.Valid(){invalid("Invalid watering schedule") }
 	if v.MoistureThreshold<0||v.MoistureThreshold>=100||v.MoistureHysteresis<1||v.MoistureThreshold+v.MoistureHysteresis>100||v.MaxPumpDurationSeconds<1||v.MaxPumpDurationSeconds>30||v.PumpCooldownSeconds<30||v.PumpCooldownSeconds>86400||v.ReportIntervalSeconds<2||v.ReportIntervalSeconds>300{invalid("Configuration outside safety bounds")}
 	if (v.DryRaw==nil)!=(v.WetRaw==nil){invalid("Both calibration values required")}
@@ -161,10 +169,18 @@ func(s *Server)commandRoutes(){
 		case "maxPumpDurationSeconds","pumpCooldownSeconds":requireCapability(d,"pump")
 		case "reportIntervalSeconds","dryRaw","wetRaw":
         case "wateringSchedule":requireCapability(d,"autoMode")
+        case "powerMode":
+            if !firmwareHasPowerMode(d.FirmwareVersion) {fail(422,"FIRMWARE_INCOMPATIBLE","Upgrade device firmware to 2.6.0 or later to change power mode")}
+            var mode string
+            if json.Unmarshal(v,&mode)!=nil || (mode!="normal"&&mode!="smart"&&mode!="super") {invalid("Invalid power mode")}
 		default:invalid("Unsupported configuration field")
 		};if string(v)=="null"&&k!="dryRaw"&&k!="wetRaw"{invalid("Null configuration value")};m[k]=v}
 		if e:=json.Unmarshal(raw(m),&c);e!=nil{invalid("Invalid configuration value")};
         if c.WateringSchedule==nil { s:=model.DefaultWateringSchedule();c.WateringSchedule=&s }
+        if c.PowerMode=="" { c.PowerMode="smart" }
+        if _,changed:=in.Changes["powerMode"];changed && !firmwareHasPowerMode(d.FirmwareVersion) {
+            fail(422,"FIRMWARE_INCOMPATIBLE","Upgrade device firmware to 2.6.0 or later to change power mode")
+        }
         validateConfig(c)
         if !firmwareHasWateringHours(d.FirmwareVersion) {
             if _,found:=in.Changes["wateringSchedule"];found {

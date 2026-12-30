@@ -122,6 +122,7 @@ type DeviceConfig struct {
 	MaxPumpDurationSeconds int64 `json:"maxPumpDurationSeconds"`
 	PumpCooldownSeconds int64 `json:"pumpCooldownSeconds"`
 	ReportIntervalSeconds int64 `json:"reportIntervalSeconds"`
+	PowerMode string `json:"powerMode"`
 	WateringSchedule *WateringSchedule `json:"wateringSchedule,omitempty"`
 	DryRaw *int64 `json:"dryRaw"`
 	WetRaw *int64 `json:"wetRaw"`
@@ -182,5 +183,5 @@ type Enrollment struct {
 
 func DefaultConfig(id string) DeviceConfig {
 	s:=DefaultWateringSchedule()
-	return DeviceConfig{DeviceID:id, MoistureThreshold:30, MoistureHysteresis:10, MaxPumpDurationSeconds:10, PumpCooldownSeconds:60, ReportIntervalSeconds:5, WateringSchedule:&s, Version:1, UpdatedAt:time.Now().UTC()}
+	return DeviceConfig{DeviceID:id, MoistureThreshold:30, MoistureHysteresis:10, MaxPumpDurationSeconds:10, PumpCooldownSeconds:60, ReportIntervalSeconds:5, PowerMode:"smart", WateringSchedule:&s, Version:1, UpdatedAt:time.Now().UTC()}
 }

@@ -95,9 +95,23 @@ struct DeviceConfigEditor: View {
         guard parts.count >= 2, let major = Int(parts[0]), let minor = Int(parts[1]) else { return false }
         return major > 2 || (major == 2 && minor >= 2)
     }
+    private var powerModeDescription: String {
+        switch draft.powerMode {
+        case "normal": return "保持原有采样和上报频率，Wi-Fi 不启用节能。"
+        case "super": return "空闲采样约 30 秒一次，状态上报至少间隔 120 秒。"
+        default: return "空闲采样约 5 秒一次，状态上报至少间隔 30 秒。"
+        }
+    }
+    private var supportsPowerMode: Bool {
+        if model.isDemo { return true }
+        guard let firmware=model.card(deviceID)?.device.firmwareVersion else{return false}
+        let parts=firmware.split(separator: ".")
+        guard parts.count>=2,let major=Int(parts[0]),let minor=Int(parts[1]) else{return false}
+        return major>2 || (major==2 && minor>=6)
+    }
     private var versionChanged: Bool { model.card(deviceID)?.config?.version != draft.expectedVersion }
     private var canSave: Bool {
-        draft.valid && draft.changes(from: original)?.isEmpty == false &&
+        draft.valid && (supportsPowerMode || draft.powerMode == original.resolvedPowerMode) && draft.changes(from: original)?.isEmpty == false &&
         (supportsLocalSchedule || (draft.changes(from: original)?["wateringSchedule"] == nil && !draft.autoMode)) &&
         model.canEditConfig(deviceID) && !model.refreshing && !saving && result != .conflict && !versionChanged
     }
@@ -105,6 +119,19 @@ struct DeviceConfigEditor: View {
         NavigationStack {
             Form {
                 liveMonitoring
+                    if supportsPowerMode {
+                        Section {
+                            Picker("工作模式", selection: $draft.powerMode) {
+                                Text("正常模式").tag("normal")
+                                Text("智能节能").tag("smart")
+                                Text("超级节能").tag("super")
+                            }
+                            .accessibilityIdentifier("care.powerMode")
+                            Text(powerModeDescription).font(.caption).foregroundStyle(.secondary)
+                        } header: { Text("电源与节能") } footer: {
+                            Text("浇水期间始终保持高频采样；Wi-Fi 节能仅在云端连接稳定且设备空闲时启用。保存后由设备执行并持久化。")
+                        }
+                    }
                     if allowAuto {
                         Section("自动养护") {
                             Toggle("开启自动养护", isOn: $draft.autoMode).frame(minHeight: 44)
