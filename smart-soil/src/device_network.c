@@ -1,6 +1,8 @@
 #include "device_network.h"
 #include "esp_system.h"
 #include "device_wifi.h"
+#include "esp_wifi.h"
+#include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #ifndef SMART_SOIL_PROVISIONED
@@ -37,8 +39,18 @@ static uint32_t last_config;
 static void delay_ms(unsigned ms){TickType_t t=pdMS_TO_TICKS(ms);vTaskDelay(t?t:1);}
 static bool elapsed(uint32_t start,uint32_t ms){return (uint32_t)(device_now_ms()-start)>=ms;}
 static unsigned jitter(unsigned upper){unsigned char b[2];return device_random(b,sizeof b)?(((unsigned)b[0]<<8)|b[1])%upper:0;}
+/* Only the network task changes power save; never restart Wi-Fi to switch. */
+static void wifi_power_save(bool enabled)
+{
+    wifi_ps_type_t desired=enabled?WIFI_PS_MIN_MODEM:WIFI_PS_NONE;
+    wifi_ps_type_t current;
+    if(esp_wifi_get_ps(&current)==ESP_OK&&current==desired)return;
+    esp_err_t rc=esp_wifi_set_ps(desired);
+    printf("WiFi power save %s: %s\r\n",enabled?"MODEM":"NONE",esp_err_to_name(rc));
+}
 static void cloud_close(void)
 {
+    if(cloud_open)wifi_power_save(false);
     if(cloud){device_tls_close(cloud);free(cloud);cloud=NULL;}
     free(cloud_rx);cloud_rx=NULL;
     cloud_open=false;device_clock_reset();cloud_retry=device_now_ms();
@@ -176,6 +188,7 @@ static bool serve_local(device_binding_t *binding,bool *reconfigure)
     if(!listener_open)return false;
     mbedtls_net_context accepted;mbedtls_net_init(&accepted);size_t peer_len=0;
     if(mbedtls_net_accept(&listener,&accepted,NULL,0,&peer_len)!=0){mbedtls_net_free(&accepted);return false;}
+    wifi_power_save(false);
     /* Only one TLS context at a time on this memory-limited MCU. */
     if(cloud_open){printf("Cloud WSS paused for local HTTPS\r\n");retry_cloud(false);}
     int rc=mbedtls_net_set_block(&accepted);
@@ -289,18 +302,24 @@ static void network_task(void *arg)
             if(device_time_ready() && elapsed(ota_check_at,6U*60U*60U*1000U)){
                 ota_check_at=device_now_ms();
                 if(cloud_open)retry_cloud(false); /* Only one TLS connection fits safely in ESP8266 RAM. */
+                wifi_power_save(false);
                 (void)device_ota_check();
             }
             if(!cloud_open&&elapsed(cloud_retry,cloud_wait)){
                 printf("Cloud WSS connection attempt: device_prefix=%.*s\r\n",8,b->device_id);
+                wifi_power_save(false);
                 open_cloud(b);
             }
             if(cloud_open){
+                /* Keep full radio performance until the cloud clock is acknowledged. */
+                soil_control_t power_state;device_runtime_snapshot(&power_state);
+                wifi_power_save(device_clock_fresh()&&!power_state.running);
                 bool ota_install=false;
                 if(!cloud_step(b,cloud_rx,&ota_install))retry_cloud(true);
                 else if(ota_install){
                     device_runtime_stop();
                     retry_cloud(false);
+                    wifi_power_save(false);
                     (void)device_ota_install();
                 }
             }
