@@ -177,7 +177,9 @@ static bool cloud_step(const device_binding_t *b,char *rx,bool *ota_install)
     }
     soil_control_t s;device_runtime_snapshot(&s);
     bool cooling=soil_control_cooldown_remaining(&s,device_now_ms())>0;
-    if(s.running!=last_running||s.healthy!=last_healthy||cooling!=last_cooling||s.config.version!=last_config||elapsed(report_at,s.config.report_seconds*1000U)){
+    uint32_t report_seconds=s.config.report_seconds;
+    if(!s.running&&s.healthy&&report_seconds<30U)report_seconds=30U;
+    if(s.running!=last_running||s.healthy!=last_healthy||cooling!=last_cooling||s.config.version!=last_config||elapsed(report_at,report_seconds*1000U)){
         last_running=s.running;last_healthy=s.healthy;last_cooling=cooling;last_config=s.config.version;report_at=device_now_ms();
         if(!device_send_state(cloud,b->device_id))return false;
     }
