@@ -19,6 +19,9 @@ typedef enum {
     DEVICE_OK, DEVICE_CONFLICT, DEVICE_SAFETY, DEVICE_STORAGE, DEVICE_INVALID
 } device_result_t;
 
+typedef enum { DEVICE_POWER_NORMAL=0, DEVICE_POWER_SMART=1, DEVICE_POWER_SUPER=2 } device_power_mode_t;
+device_power_mode_t device_runtime_power_mode(void);
+bool device_runtime_set_power_mode(device_power_mode_t mode);
 bool device_runtime_init(void);
 uint32_t device_now_ms(void);
 void device_runtime_sample(void);

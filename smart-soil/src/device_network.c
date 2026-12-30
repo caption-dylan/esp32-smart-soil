@@ -178,7 +178,9 @@ static bool cloud_step(const device_binding_t *b,char *rx,bool *ota_install)
     soil_control_t s;device_runtime_snapshot(&s);
     bool cooling=soil_control_cooldown_remaining(&s,device_now_ms())>0;
     uint32_t report_seconds=s.config.report_seconds;
-    if(!s.running&&s.healthy&&report_seconds<30U)report_seconds=30U;
+    device_power_mode_t mode=device_runtime_power_mode();
+    uint32_t idle_min=mode==DEVICE_POWER_SUPER?120U:mode==DEVICE_POWER_SMART?30U:0U;
+    if(!s.running&&s.healthy&&report_seconds<idle_min)report_seconds=idle_min;
     if(s.running!=last_running||s.healthy!=last_healthy||cooling!=last_cooling||s.config.version!=last_config||elapsed(report_at,report_seconds*1000U)){
         last_running=s.running;last_healthy=s.healthy;last_cooling=cooling;last_config=s.config.version;report_at=device_now_ms();
         if(!device_send_state(cloud,b->device_id))return false;
@@ -315,7 +317,7 @@ static void network_task(void *arg)
             if(cloud_open){
                 /* Keep full radio performance until the cloud clock is acknowledged. */
                 soil_control_t power_state;device_runtime_snapshot(&power_state);
-                wifi_power_save(device_clock_fresh()&&!power_state.running);
+                wifi_power_save(device_runtime_power_mode()!=DEVICE_POWER_NORMAL&&device_clock_fresh()&&!power_state.running);
                 bool ota_install=false;
                 if(!cloud_step(b,cloud_rx,&ota_install))retry_cloud(true);
                 else if(ota_install){

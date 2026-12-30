@@ -33,13 +33,15 @@ static void soil_task(void *arg)
         soil_control_t state;
         device_runtime_snapshot(&state);
         /* Keep the control tick at 50 ms; only idle ADC reads are reduced. */
-        uint32_t sample_interval = (state.running || !state.healthy) ? SOIL_INTERVAL_MS : 5000U;
+        device_power_mode_t mode=device_runtime_power_mode();
+        uint32_t sample_interval = (state.running || !state.healthy || mode==DEVICE_POWER_NORMAL) ? SOIL_INTERVAL_MS :
+            (mode==DEVICE_POWER_SUPER ? 30000U : 5000U);
         if ((uint32_t)(now - last_sample) >= sample_interval) {
             last_sample = now;
             device_runtime_sample();
             if (armed) device_runtime_stop();
         }
-        if ((uint32_t)(now - last_log) >= (state.running || !state.healthy ? 1000U : 30000U)) {
+        if ((uint32_t)(now - last_log) >= (state.running || !state.healthy || mode==DEVICE_POWER_NORMAL ? 1000U : 30000U)) {
             last_log = now;
             soil_control_t s;
             device_runtime_snapshot(&s);

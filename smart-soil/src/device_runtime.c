@@ -20,6 +20,7 @@
 #define STORE_NAMESPACE "smartsoil"
 #define STORE_KEY "binding"
 #define STORE_SCHEDULE_KEY "schedule"
+#define STORE_POWER_KEY "power_mode"
 /* Keep old NVS binding layout/CRC unchanged; schedule uses an independent key.
  * Changes to both keys are committed together for config updates. */
 #define SCHEDULE_MAGIC 0x53434844U
@@ -46,6 +47,7 @@ static recent_t recent[DEVICE_RECENT];
 static unsigned recent_next;
 static SemaphoreHandle_t mutex;
 static bool storage_ok;
+static device_power_mode_t power_mode=DEVICE_POWER_SMART;
 
 uint32_t device_now_ms(void) { return (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS; }
 
@@ -76,6 +78,27 @@ static bool binding_ok(const device_binding_t *b)
 }
 static void lock(void) { xSemaphoreTake(mutex, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGive(mutex); }
+device_power_mode_t device_runtime_power_mode(void)
+{
+    lock(); device_power_mode_t mode=power_mode; unlock(); return mode;
+}
+bool device_runtime_set_power_mode(device_power_mode_t mode)
+{
+    if(mode!=DEVICE_POWER_NORMAL && mode!=DEVICE_POWER_SMART && mode!=DEVICE_POWER_SUPER)return false;
+    lock(); bool ok=false;
+    if(storage_ok && !record.binding.revoked){
+        if(mode==power_mode)ok=true;
+        else {
+            nvs_handle handle;
+            if(nvs_open(STORE_NAMESPACE,NVS_READWRITE,&handle)==ESP_OK){
+                ok=nvs_set_u8(handle,STORE_POWER_KEY,(uint8_t)mode)==ESP_OK && nvs_commit(handle)==ESP_OK;
+                nvs_close(handle);
+                if(ok)power_mode=mode;
+            }
+        }
+    }
+    unlock(); return ok;
+}
 static void apply_output(void)
 {
     pump_set_running(soil.running);
@@ -103,10 +126,15 @@ static bool persist(record_t *next, const soil_schedule_t *schedule)
         entry.crc=crc32(&entry,offsetof(schedule_record_t,crc));
         result=nvs_set_blob(handle,STORE_SCHEDULE_KEY,&entry,sizeof entry);
     }
+    if(result==ESP_OK && !next->binding.device_id[0]) {
+        result=nvs_erase_key(handle,STORE_POWER_KEY);
+        if(result==ESP_ERR_NVS_NOT_FOUND)result=ESP_OK;
+    }
     if(result==ESP_OK)result=nvs_commit(handle);
     nvs_close(handle);
     if (result != ESP_OK) return false;
     record = *next;
+    if(!next->binding.device_id[0])power_mode=DEVICE_POWER_SMART;
     return true;
 }
 static void load_schedule(nvs_handle handle)
@@ -161,6 +189,10 @@ bool device_runtime_init(void)
                     if(record.binding.device_id[0] && !record.binding.revoked)
                         soil.config=record.config;
                     load_schedule(handle);
+                    uint8_t saved_mode;
+                    if(record.binding.device_id[0] && !record.binding.revoked &&
+                       nvs_get_u8(handle,STORE_POWER_KEY,&saved_mode)==ESP_OK && saved_mode<=DEVICE_POWER_SUPER)
+                        power_mode=(device_power_mode_t)saved_mode;
                 }
             } else if (result != ESP_ERR_NVS_NOT_FOUND) storage_ok = false;
             nvs_close(handle);
