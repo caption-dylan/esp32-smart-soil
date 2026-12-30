@@ -307,8 +307,10 @@ device_result_t device_execute(cJSON *cmd,bool remote,bool *reboot,bool *config_
         soil_config_t cfg;memset(&cfg,0,sizeof cfg);
         soil_schedule_t schedule;device_power_mode_t power_mode;
         if(!config_parse(params,&cfg,&schedule,&power_mode))return DEVICE_INVALID;
+        device_power_mode_t previous=device_runtime_power_mode();
+        if(!device_runtime_set_power_mode(power_mode))return DEVICE_STORAGE;
         device_result_t r=device_runtime_config(id,&cfg,&schedule);
-        if(r==DEVICE_OK&&!device_runtime_set_power_mode(power_mode))r=DEVICE_STORAGE;
+        if(r!=DEVICE_OK && previous!=power_mode)(void)device_runtime_set_power_mode(previous);
         *config_changed=r==DEVICE_OK;return r;
     }
     if(!strcmp(action,"REQUEST_STATE"))return DEVICE_OK;
