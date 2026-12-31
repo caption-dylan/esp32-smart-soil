@@ -26,6 +26,9 @@ bool device_network_start(void)
 #include <string.h>
 
 #define AP_TTL_MS 300000U
+#define OTA_CHECK_SUCCESS_MS (6U*60U*60U*1000U)
+#define OTA_CHECK_BACKOFF_MIN_MS 30000U
+#define OTA_CHECK_BACKOFF_MAX_MS 900000U
 static bool ap_mode;
 static uint32_t ap_started,sta_attempt,last_register,cloud_retry,cloud_wait,heartbeat_at,report_at;
 static const char *registration_error;
@@ -36,6 +39,7 @@ static char *cloud_rx;
 static bool cloud_open,listener_open,network_busy;
 static bool last_running,last_healthy,last_cooling;
 static uint32_t last_config;
+static uint32_t ota_check_at,ota_check_interval,ota_check_failures;
 
 #define NETWORK_DIAG_INTERVAL_MS 30000U
 typedef struct {
@@ -47,6 +51,19 @@ static network_diag_t net_diag;
 static void delay_ms(unsigned ms){TickType_t t=pdMS_TO_TICKS(ms);vTaskDelay(t?t:1);}
 static bool elapsed(uint32_t start,uint32_t ms){return (uint32_t)(device_now_ms()-start)>=ms;}
 static unsigned jitter(unsigned upper){unsigned char b[2];return device_random(b,sizeof b)?(((unsigned)b[0]<<8)|b[1])%upper:0;}
+static void ota_sched_diag(const char *stage)
+{
+    printf("OTA SCHED %s: stack_hwm=%u free_heap=%u min_free_heap=%u\r\n",
+           stage,(unsigned)uxTaskGetStackHighWaterMark(NULL),
+           (unsigned)esp_get_free_heap_size(),(unsigned)esp_get_minimum_free_heap_size());
+}
+static uint32_t ota_check_backoff(uint32_t failures)
+{
+    uint32_t shift=failures-1U;if(shift>5U)shift=5U;
+    uint32_t base=OTA_CHECK_BACKOFF_MIN_MS<<shift;
+    if(base>OTA_CHECK_BACKOFF_MAX_MS)base=OTA_CHECK_BACKOFF_MAX_MS;
+    return base+jitter(base/10U);
+}
 static void network_diag_print(uint32_t now)
 {
     uint32_t window=now-net_diag.window_start;
@@ -125,10 +142,13 @@ static bool register_cloud(const device_binding_t *b)
     network_busy=true;wifi_power_save(false);
     printf("REGISTRATION: attempt session_prefix=%.*s hardware_id=%s\r\n",
         8,b->session_id,DEVICE_HARDWARE_ID);
-    cJSON *body=device_registration_json(b);if(!body){registration_error="INVALID_DEVICE_PROOF";printf("REGISTRATION: request build failed\r\n");return false;}
+    cJSON *body=device_registration_json(b);
+    if(!body){registration_error="INVALID_DEVICE_PROOF";printf("REGISTRATION: request build failed\r\n");network_busy=false;return false;}
     char *json=cJSON_PrintUnformatted(body);cJSON_Delete(body);
     char *reply=malloc(HTTP_LIMIT+1);device_tls_t *tls=calloc(1,sizeof *tls);
-    if(!json||!reply||!tls){free(json);free(reply);free(tls);registration_error="STORAGE_ERROR";return false;}
+    if(!json||!reply||!tls){
+        free(json);free(reply);free(tls);registration_error="STORAGE_ERROR";network_busy=false;return false;
+    }
     device_tls_init(tls);int status=0;
     bool tls_ok=device_tls_cloud(tls);
     bool received=tls_ok&&device_http_register(tls,json,reply,HTTP_LIMIT+1,&status);
@@ -234,7 +254,10 @@ static bool serve_local(device_binding_t *binding,bool *reconfigure)
     /* Only one TLS context at a time on this memory-limited MCU. */
     if(cloud_open){printf("Cloud WSS paused for local HTTPS\r\n");retry_cloud(false);}
     int rc=mbedtls_net_set_block(&accepted);
-    if(rc!=0){printf("Local TCP blocking mode failed: rc=%d\r\n",rc);mbedtls_net_free(&accepted);return true;}
+    if(rc!=0){
+        printf("Local TCP blocking mode failed: rc=%d\r\n",rc);
+        mbedtls_net_free(&accepted);network_busy=false;return true;
+    }
     device_tls_t *tls=calloc(1,sizeof *tls);
     if(tls){
         device_tls_init(tls);
@@ -283,7 +306,8 @@ static void network_task(void *arg)
     if(b->device_id[0])configure_station(b);
     last_register=device_now_ms()-5000U;cloud_retry=device_now_ms()-1000U;cloud_wait=1000;
     uint32_t mdns_attempt=device_now_ms()-5000U;
-    uint32_t ota_check_at=device_now_ms()-6U*60U*60U*1000U;
+    ota_check_at=device_now_ms()-OTA_CHECK_SUCCESS_MS;
+    ota_check_interval=OTA_CHECK_SUCCESS_MS;ota_check_failures=0;
     uint32_t last_network_diag=0;
     uint32_t fast_returns=0;
     net_diag.window_start=device_now_ms();
@@ -345,14 +369,29 @@ static void network_task(void *arg)
             uint32_t ip;
             if(elapsed(mdns_attempt,5000U)){mdns_attempt=device_now_ms();if(device_wifi_ip(&ip))device_mdns_start(ip);}
             device_mdns_poll();
-            if(device_time_ready() && elapsed(ota_check_at,6U*60U*60U*1000U)){
+            soil_control_t ota_power;device_runtime_snapshot(&ota_power);
+            if(device_time_ready() && !ota_power.running &&
+               elapsed(ota_check_at,ota_check_interval)){
                 ota_check_at=device_now_ms();
+                ota_sched_diag("check_start");
                 if(cloud_open)retry_cloud(false); /* Only one TLS connection fits safely in ESP8266 RAM. */
                 network_busy=true;wifi_power_save(false);
                 device_runtime_lock(SOIL_LOCK_OTA);
                 (void)device_ota_check();
                 device_runtime_unlock(SOIL_LOCK_OTA);
                 network_busy=false;
+                ota_check_result_t check=device_ota_last_check();
+                if(check==OTA_CHECK_ERROR){
+                    ota_check_failures++;
+                    ota_check_interval=ota_check_backoff(ota_check_failures);
+                    printf("OTA check failed; retry_in_ms=%u failures=%u\r\n",
+                           (unsigned)ota_check_interval,(unsigned)ota_check_failures);
+                }else{
+                    ota_check_failures=0;ota_check_interval=OTA_CHECK_SUCCESS_MS;
+                    printf("OTA check %s; next_in_ms=%u\r\n",
+                           check==OTA_CHECK_UPDATE?"update available":"no update",
+                           (unsigned)ota_check_interval);
+                }
             }
             if(!cloud_open&&elapsed(cloud_retry,cloud_wait)){
                 printf("Cloud WSS connection attempt: device_prefix=%.*s\r\n",8,b->device_id);
@@ -368,8 +407,10 @@ static void network_task(void *arg)
                     device_runtime_lock(SOIL_LOCK_OTA);
                     retry_cloud(false);
                     network_busy=true;wifi_power_save(false);
+                    ota_sched_diag("install_start");
                     (void)device_ota_install();
                     network_busy=false;
+                    ota_sched_diag("install_done");
                     /* On failure, unlock so normal operation resumes; on success esp_restart() never returns. */
                     device_runtime_unlock(SOIL_LOCK_OTA);
                 }else{
