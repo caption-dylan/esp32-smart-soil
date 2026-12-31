@@ -20,6 +20,7 @@ bool device_network_start(void)
 #include "device_local.h"
 #include "device_mdns.h"
 #include "device_ota.h"
+#include "network_policy.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,7 +33,7 @@ static mbedtls_net_context listener;
 static device_tls_t *cloud;
 /* Cloud-only buffer: don't reserve 4 KiB throughout local AP provisioning. */
 static char *cloud_rx;
-static bool cloud_open,listener_open;
+static bool cloud_open,listener_open,network_busy;
 static bool last_running,last_healthy,last_cooling;
 static uint32_t last_config;
 
@@ -100,6 +101,7 @@ static bool register_cloud(const device_binding_t *b)
     if(!b->session_id[0]||!b->claim_token[0]){
         printf("REGISTRATION: skipped; session or claim missing\r\n");return false;
     }
+    network_busy=true;wifi_power_save(false);
     printf("REGISTRATION: attempt session_prefix=%.*s hardware_id=%s\r\n",
         8,b->session_id,DEVICE_HARDWARE_ID);
     cJSON *body=device_registration_json(b);if(!body){registration_error="INVALID_DEVICE_PROOF";printf("REGISTRATION: request build failed\r\n");return false;}
@@ -130,7 +132,7 @@ static bool register_cloud(const device_binding_t *b)
             status==403?"INVALID_DEVICE_PROOF":status==409?"RESOURCE_CONFLICT":"PROVISIONING_FAILED";
         printf("REGISTRATION: rejected error=%s http_status=%d\r\n",registration_error,status);
     }
-    memset(reply,0,HTTP_LIMIT+1);free(reply);return ok;
+    memset(reply,0,HTTP_LIMIT+1);free(reply);network_busy=false;return ok;
 }
 static void retry_cloud(bool increase)
 {
@@ -141,7 +143,8 @@ static void retry_cloud(bool increase)
 }
 static bool open_cloud(const device_binding_t *b)
 {
-    cloud=calloc(1,sizeof *cloud);if(!cloud){retry_cloud(true);return false;}
+    network_busy=true;wifi_power_save(false);
+    cloud=calloc(1,sizeof *cloud);if(!cloud){retry_cloud(true);network_busy=false;return false;}
     device_tls_init(cloud);int status=0;
     if(!device_tls_cloud(cloud)||!device_ws_upgrade(cloud,b->device_id,b->device_token,&status)){
         if(status==401){
@@ -150,18 +153,19 @@ static bool open_cloud(const device_binding_t *b)
         }else if(status>0){
             printf("Cloud WebSocket upgrade rejected: HTTP %d\r\n",status);
         }
-        retry_cloud(true);return false;
+        retry_cloud(true);network_busy=false;return false;
     }
     cloud_rx=malloc(HTTP_LIMIT+1);
-    if(!cloud_rx){printf("Cloud RX allocation failed: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());retry_cloud(true);return false;}
+    if(!cloud_rx){printf("Cloud RX allocation failed: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());retry_cloud(true);network_busy=false;return false;}
     device_tls_timeout(cloud,200);
-    if(!device_send_hello(cloud,b->device_id)){retry_cloud(true);return false;}
+    if(!device_send_hello(cloud,b->device_id)){retry_cloud(true);network_busy=false;return false;}
     cloud_open=true;cloud_wait=1000;
     device_ota_confirm();
     printf("Cloud WSS connected: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());
     heartbeat_at=report_at=device_now_ms();
     soil_control_t s;device_runtime_snapshot(&s);last_running=s.running;last_healthy=s.healthy;last_config=s.config.version;
     last_cooling=soil_control_cooldown_remaining(&s,device_now_ms())>0;
+    network_busy=false;
     return true;
 }
 static bool cloud_step(const device_binding_t *b,char *rx,bool *ota_install)
@@ -177,11 +181,9 @@ static bool cloud_step(const device_binding_t *b,char *rx,bool *ota_install)
     }
     soil_control_t s;device_runtime_snapshot(&s);
     bool cooling=soil_control_cooldown_remaining(&s,device_now_ms())>0;
-    uint32_t report_seconds=s.config.report_seconds;
-    device_power_mode_t mode=device_runtime_power_mode();
-    uint32_t idle_min=mode==DEVICE_POWER_SUPER?120U:mode==DEVICE_POWER_SMART?30U:0U;
-    if(!s.running&&s.healthy&&report_seconds<idle_min)report_seconds=idle_min;
-    if(s.running!=last_running||s.healthy!=last_healthy||cooling!=last_cooling||s.config.version!=last_config||elapsed(report_at,report_seconds*1000U)){
+    uint32_t report_ms=network_report_interval_ms(s.config.report_seconds,
+        (network_power_mode_t)device_runtime_power_mode(),s.running,s.healthy);
+    if(s.running!=last_running||s.healthy!=last_healthy||cooling!=last_cooling||s.config.version!=last_config||elapsed(report_at,report_ms)){
         last_running=s.running;last_healthy=s.healthy;last_cooling=cooling;last_config=s.config.version;report_at=device_now_ms();
         if(!device_send_state(cloud,b->device_id))return false;
     }
@@ -192,7 +194,7 @@ static bool serve_local(device_binding_t *binding,bool *reconfigure)
     if(!listener_open)return false;
     mbedtls_net_context accepted;mbedtls_net_init(&accepted);size_t peer_len=0;
     if(mbedtls_net_accept(&listener,&accepted,NULL,0,&peer_len)!=0){mbedtls_net_free(&accepted);return false;}
-    wifi_power_save(false);
+    network_busy=true;wifi_power_save(false);
     /* Only one TLS context at a time on this memory-limited MCU. */
     if(cloud_open){printf("Cloud WSS paused for local HTTPS\r\n");retry_cloud(false);}
     int rc=mbedtls_net_set_block(&accepted);
@@ -206,7 +208,7 @@ static bool serve_local(device_binding_t *binding,bool *reconfigure)
         }
         device_tls_close(tls);free(tls);
     }else printf("Local TLS context allocation failed: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());
-    mbedtls_net_free(&accepted);return true;
+    mbedtls_net_free(&accepted);network_busy=false;return true;
 }
 static void network_task(void *arg)
 {
@@ -306,8 +308,9 @@ static void network_task(void *arg)
             if(device_time_ready() && elapsed(ota_check_at,6U*60U*60U*1000U)){
                 ota_check_at=device_now_ms();
                 if(cloud_open)retry_cloud(false); /* Only one TLS connection fits safely in ESP8266 RAM. */
-                wifi_power_save(false);
+                network_busy=true;wifi_power_save(false);
                 (void)device_ota_check();
+                network_busy=false;
             }
             if(!cloud_open&&elapsed(cloud_retry,cloud_wait)){
                 printf("Cloud WSS connection attempt: device_prefix=%.*s\r\n",8,b->device_id);
@@ -315,20 +318,26 @@ static void network_task(void *arg)
                 open_cloud(b);
             }
             if(cloud_open){
-                /* Keep full radio performance until the cloud clock is acknowledged. */
-                soil_control_t power_state;device_runtime_snapshot(&power_state);
-                wifi_power_save(device_runtime_power_mode()!=DEVICE_POWER_NORMAL&&device_clock_fresh()&&!power_state.running);
                 bool ota_install=false;
                 if(!cloud_step(b,cloud_rx,&ota_install))retry_cloud(true);
                 else if(ota_install){
                     device_runtime_stop();
                     retry_cloud(false);
-                    wifi_power_save(false);
+                    network_busy=true;wifi_power_save(false);
                     (void)device_ota_install();
+                    network_busy=false;
                 }
             }
         }
-        delay_ms(100);
+        /* Single power-save policy: always restored after provisioning, TLS
+         * handshake, local HTTPS or OTA completes, and during active watering. */
+        soil_control_t power_state;device_runtime_snapshot(&power_state);
+        bool clock_fresh=device_clock_fresh();
+        bool busy=ap_mode||network_busy||!online||power_state.running||!clock_fresh;
+        wifi_power_save(network_modem_sleep_allowed((network_power_mode_t)device_runtime_power_mode(),
+                                                    clock_fresh,power_state.running,busy));
+        bool waiting_backoff=!cloud_open&&bound&&online&&!elapsed(cloud_retry,cloud_wait);
+        delay_ms(network_loop_delay_ms(cloud_open,waiting_backoff));
     }
 }
 bool device_network_start(void)
