@@ -1,6 +1,8 @@
 #ifndef DEVICE_RUNTIME_H
 #define DEVICE_RUNTIME_H
 #include "soil_control.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include <stddef.h>
 
 #define DEVICE_ID_CAP 129
@@ -37,4 +39,10 @@ device_result_t device_runtime_pump(const char *id, bool enabled, uint32_t secon
 device_result_t device_runtime_config(const char *id, const soil_config_t *cfg, const soil_schedule_t *schedule);
 bool device_runtime_command_status(const char *id, device_result_t *out);
 void device_runtime_stop(void);
+
+/* Control task notification registration; NULL disables wakeups safely. */
+void device_runtime_control_attach(TaskHandle_t task);
+TaskHandle_t device_runtime_control_task(void);
+void device_runtime_notify_control(void);
+uint32_t device_runtime_last_wake_ms(void);
 #endif

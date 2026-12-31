@@ -48,6 +48,8 @@ static unsigned recent_next;
 static SemaphoreHandle_t mutex;
 static bool storage_ok;
 static device_power_mode_t power_mode=DEVICE_POWER_SMART;
+static TaskHandle_t control_task;
+static volatile uint32_t last_wake_ms;
 
 uint32_t device_now_ms(void) { return (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS; }
 
@@ -78,6 +80,20 @@ static bool binding_ok(const device_binding_t *b)
 }
 static void lock(void) { xSemaphoreTake(mutex, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGive(mutex); }
+/* Notify outside the state mutex to avoid lock-order inversion with the control task. */
+static void wake_control(void)
+{
+    TaskHandle_t task;
+    lock();
+    task = (control_task && control_task != xTaskGetCurrentTaskHandle()) ? control_task : NULL;
+    if (task) last_wake_ms = device_now_ms();
+    unlock();
+    if (task) (void)xTaskNotify(task, 1U, eSetBits);
+}
+void device_runtime_notify_control(void) { wake_control(); }
+void device_runtime_control_attach(TaskHandle_t task) { lock(); control_task = task; unlock(); }
+TaskHandle_t device_runtime_control_task(void) { TaskHandle_t task; lock(); task = control_task; unlock(); return task; }
+uint32_t device_runtime_last_wake_ms(void) { return last_wake_ms; }
 device_power_mode_t device_runtime_power_mode(void)
 {
     lock(); device_power_mode_t mode=power_mode; unlock(); return mode;
@@ -97,7 +113,7 @@ bool device_runtime_set_power_mode(device_power_mode_t mode)
             }
         }
     }
-    unlock(); return ok;
+    unlock(); wake_control(); return ok;
 }
 static void apply_output(void)
 {
@@ -239,7 +255,7 @@ bool device_runtime_provision(const device_binding_t *next)
         record_t *n = malloc(sizeof *n);
         if (n) { *n = record; n->binding = *next; ok = persist(n,NULL); memset(n,0,sizeof *n); free(n); }
     }
-    unlock(); return ok;
+    unlock(); if (ok) wake_control(); return ok;
 }
 bool device_runtime_register(const char *id, const char *token)
 {
@@ -256,7 +272,7 @@ bool device_runtime_register(const char *id, const char *token)
             ok = persist(n,NULL); memset(n,0,sizeof *n); free(n);
         }
     }
-    unlock(); return ok;
+    unlock(); if (ok) wake_control(); return ok;
 }
 static bool clear_binding(bool revoke, bool only_pending)
 {
@@ -273,12 +289,12 @@ static bool clear_binding(bool revoke, bool only_pending)
         if (ok) storage_ok = true;
         else { storage_ok = false; memset(&record.binding,0,sizeof record.binding); record.binding.revoked=true; }
     }
-    unlock(); return ok;
+    unlock(); wake_control(); return ok;
 }
 bool device_runtime_cancel(void) { return clear_binding(false, true); }
 void device_runtime_revoke(void) { (void)clear_binding(true, false); }
 bool device_runtime_reset(void) { return clear_binding(false, false); }
-void device_runtime_stop(void) { lock(); stop_locked(); unlock(); }
+void device_runtime_stop(void) { lock(); stop_locked(); unlock(); wake_control(); }
 
 static bool find_locked(const char *id, device_result_t *out)
 {
@@ -325,7 +341,7 @@ device_result_t device_runtime_pump(const char *id, bool enabled, uint32_t secon
             }
         }
     }
-    remember(id,result); unlock(); return result;
+    remember(id,result); unlock(); wake_control(); return result;
 }
 device_result_t device_runtime_config(const char *id,const soil_config_t *cfg,const soil_schedule_t *schedule)
 {
@@ -349,5 +365,5 @@ device_result_t device_runtime_config(const char *id,const soil_config_t *cfg,co
             }
         }
     }
-    remember(id,result); unlock(); return result;
+    remember(id,result); unlock(); wake_control(); return result;
 }

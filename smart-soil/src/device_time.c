@@ -25,6 +25,7 @@ static void on_sntp(struct timeval *tv)
     if (tv && tv->tv_sec >= (time_t)MIN_UNIX_TIME) {
         last_sync_ms=device_now_ms();
         synced=true;
+        device_runtime_notify_control();
         printf("Cloud SNTP synchronized: unix=%lu free_heap=%u\r\n",
             (unsigned long)tv->tv_sec,(unsigned)esp_get_free_heap_size());
     }
