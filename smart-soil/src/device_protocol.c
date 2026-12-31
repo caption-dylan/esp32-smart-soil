@@ -174,10 +174,11 @@ cJSON *device_state_json(const char *id,bool online)
     cJSON_AddNumberToObject(p,"pumpRemainingSeconds",pump_remaining_ms/1000U+(pump_remaining_ms%1000U!=0U));
     cJSON_AddBoolToObject(p,"sensorHealthy",s.healthy);
     uint32_t cooldown=soil_control_cooldown_remaining(&s,device_now_ms());
-    cJSON_AddBoolToObject(p,"safetyLocked",!PUMP_ENABLED||!s.healthy||cooldown>0);
+    bool locked=device_runtime_start_lock()!=0;
+    cJSON_AddBoolToObject(p,"safetyLocked",!PUMP_ENABLED||!s.healthy||cooldown>0||locked);
     cJSON_AddBoolToObject(p,"interactivePumpSupported",true);
     cJSON_AddNumberToObject(p,"cooldownRemainingSeconds",cooldown);
-    const char *reason=!PUMP_ENABLED?"PUMP_DISABLED":!s.healthy?"SENSOR_ERROR":cooldown?"COOLDOWN":NULL;
+    const char *reason=!PUMP_ENABLED?"PUMP_DISABLED":!s.healthy?"SENSOR_ERROR":locked?"START_LOCKED":cooldown?"COOLDOWN":NULL;
     if(reason)cJSON_AddStringToObject(p,"pumpSafetyReason",reason);
     else cJSON_AddNullToObject(p,"pumpSafetyReason");
     cJSON_AddItemToObject(o,"properties",p);
@@ -314,7 +315,7 @@ device_result_t device_execute(cJSON *cmd,bool remote,bool *reboot,bool *config_
         *config_changed=r==DEVICE_OK;return r;
     }
     if(!strcmp(action,"REQUEST_STATE"))return DEVICE_OK;
-    if(!strcmp(action,"REBOOT")&&remote){device_runtime_stop();*reboot=true;return DEVICE_OK;}
+    if(!strcmp(action,"REBOOT")&&remote){device_runtime_lock(SOIL_LOCK_REBOOT);*reboot=true;return DEVICE_OK;}
     return DEVICE_INVALID;
 }
 bool device_send_message(device_tls_t *t,const char *type,const char *id,cJSON *payload)

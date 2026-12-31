@@ -23,9 +23,16 @@ int main(void)
     assert(network_report_interval_ms(5, NETWORK_POWER_SUPER, true, true) == 5000U);
     assert(network_report_interval_ms(5, NETWORK_POWER_SUPER, false, false) == 5000U);
 
-    assert(network_loop_delay_ms(true, false) == 0U);
-    assert(network_loop_delay_ms(false, false) == 100U);
-    assert(network_loop_delay_ms(false, true) == 200U);
+    assert(network_no_progress_backoff_ms(0U) == 0U);
+    assert(network_no_progress_backoff_ms(1U) == 0U);
+    assert(network_no_progress_backoff_ms(2U) == 10U);
+    assert(network_no_progress_backoff_ms(3U) == 20U);
+    assert(network_no_progress_backoff_ms(6U) == NETWORK_NO_PROGRESS_BACKOFF_MAX_MS);
+    assert(network_no_progress_backoff_ms(1000U) == NETWORK_NO_PROGRESS_BACKOFF_MAX_MS);
+    assert(network_loop_delay_ms(true, false, 10U) == NETWORK_NO_PROGRESS_BACKOFF_MAX_MS);
+    assert(network_loop_delay_ms(true, false, 1U) == 0U);
+    assert(network_loop_delay_ms(false, false, 10U) == 100U);
+    assert(network_loop_delay_ms(false, true, 10U) == 200U);
     puts("network policy tests passed");
     return 0;
 }

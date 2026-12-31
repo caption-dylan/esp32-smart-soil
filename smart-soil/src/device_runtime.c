@@ -50,6 +50,7 @@ static bool storage_ok;
 static device_power_mode_t power_mode=DEVICE_POWER_SMART;
 static TaskHandle_t control_task;
 static volatile uint32_t last_wake_ms;
+static uint32_t max_stop_overrun_ms;
 
 uint32_t device_now_ms(void) { return (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS; }
 
@@ -88,10 +89,14 @@ static void wake_control(void)
     task = (control_task && control_task != xTaskGetCurrentTaskHandle()) ? control_task : NULL;
     if (task) last_wake_ms = device_now_ms();
     unlock();
-    if (task) (void)xTaskNotify(task, 1U, eSetBits);
+    if (task) (void)xTaskNotify(task, DEVICE_NOTIFY_WAKE, eSetBits);
 }
 void device_runtime_notify_control(void) { wake_control(); }
-void device_runtime_control_attach(TaskHandle_t task) { lock(); control_task = task; unlock(); }
+void device_runtime_control_attach(TaskHandle_t task)
+{
+    pump_deadline_attach(task, DEVICE_NOTIFY_DEADLINE);
+    lock(); control_task = task; unlock();
+}
 TaskHandle_t device_runtime_control_task(void) { TaskHandle_t task; lock(); task = control_task; unlock(); return task; }
 uint32_t device_runtime_last_wake_ms(void) { return last_wake_ms; }
 device_power_mode_t device_runtime_power_mode(void)
@@ -115,17 +120,80 @@ bool device_runtime_set_power_mode(device_power_mode_t mode)
     }
     unlock(); wake_control(); return ok;
 }
+static uint32_t effective_lock(void)
+{
+    uint32_t mask = soil.start_lock;
+    if (!storage_ok || record.binding.revoked) mask |= SOIL_LOCK_STORAGE;
+    if (!pump_guard_ready()) mask |= SOIL_LOCK_GUARD;
+    return mask;
+}
+static void record_stop_overrun(uint32_t now)
+{
+    if (!soil.running) return;
+    int32_t overshoot = (int32_t)(now - soil.deadline_ms);
+    if (overshoot > 0 && (uint32_t)overshoot > max_stop_overrun_ms)
+        max_stop_overrun_ms = (uint32_t)overshoot;
+}
 static void apply_output(void)
 {
-    pump_set_running(soil.running);
-    if (soil.running && !pump_is_running()) soil_control_stop(&soil, device_now_ms());
+    uint32_t now = device_now_ms();
+    record_stop_overrun(now);
+    if (soil.running) {
+        uint32_t lock_mask = effective_lock();
+        if (lock_mask != 0 || !pump_set_running(true, soil.deadline_ms)) {
+            soil_control_lock(&soil, lock_mask ? lock_mask : SOIL_LOCK_GUARD, now);
+            pump_set_running(false, 0);
+        } else if (!pump_is_running()) {
+            soil_control_stop(&soil, now);
+            soil.stopped_ms = now;
+        }
+    } else {
+        pump_set_running(false, 0);
+    }
 }
 static void stop_locked(void)
 {
-    soil_control_stop(&soil, device_now_ms());
-    soil.stopped_ms = device_now_ms();
+    uint32_t now = device_now_ms();
+    soil_control_stop(&soil, now);
+    soil.stopped_ms = now;
     apply_output();
 }
+void device_runtime_lock(uint32_t reasons)
+{
+    if (!reasons) return;
+    lock();
+    uint32_t now = device_now_ms();
+    record_stop_overrun(now);
+    soil_control_lock(&soil, reasons, now);
+    apply_output();
+    unlock();
+    wake_control();
+}
+void device_runtime_unlock(uint32_t reasons)
+{
+    lock(); soil_control_unlock(&soil, reasons); unlock();
+    wake_control();
+}
+uint32_t device_runtime_start_lock(void)
+{
+    lock(); uint32_t mask = effective_lock(); unlock(); return mask;
+}
+void device_runtime_deadline_trip(void)
+{
+    lock();
+    uint32_t now = device_now_ms();
+    record_stop_overrun(now);
+    soil_control_stop(&soil, now);
+    soil.stopped_ms = now;
+    apply_output();
+    unlock();
+    wake_control();
+}
+uint32_t device_runtime_max_stop_overrun_ms(void)
+{
+    lock(); uint32_t value = max_stop_overrun_ms; max_stop_overrun_ms = 0; unlock(); return value;
+}
+uint32_t device_runtime_hardware_trips(void) { return pump_guard_trips(); }
 static bool persist(record_t *next, const soil_schedule_t *schedule)
 {
     nvs_handle handle;
@@ -220,6 +288,7 @@ bool device_runtime_init(void)
         record.config = soil.config;
     }
     if (record.binding.revoked) soil.config.auto_mode = false;
+    soil.start_lock = effective_lock();
     apply_output();
     return true;
 }
@@ -230,13 +299,16 @@ void device_runtime_sample(void)
     lock();
     uint32_t now=device_now_ms();
     update_clock(now);
+    soil.start_lock = effective_lock();
     soil_control_sample(&soil, healthy, raw, now);
     apply_output();
     unlock();
 }
 void device_runtime_tick(void)
 {
-    lock(); uint32_t now=device_now_ms(); update_clock(now); soil_control_tick(&soil,now); apply_output(); unlock();
+    lock(); uint32_t now=device_now_ms(); update_clock(now);
+    soil.start_lock = effective_lock();
+    soil_control_tick(&soil,now); apply_output(); unlock();
 }
 void device_runtime_snapshot(soil_control_t *out) { lock(); *out = soil; unlock(); }
 bool device_runtime_binding(device_binding_t *out)
@@ -287,7 +359,12 @@ static bool clear_binding(bool revoke, bool only_pending)
             ok = persist(n,&soil.schedule); memset(n,0,sizeof *n); free(n);
         }
         if (ok) storage_ok = true;
-        else { storage_ok = false; memset(&record.binding,0,sizeof record.binding); record.binding.revoked=true; }
+        else {
+            storage_ok = false;
+            memset(&record.binding,0,sizeof record.binding); record.binding.revoked=true;
+            soil_control_lock(&soil, SOIL_LOCK_STORAGE, device_now_ms());
+        }
+        soil.start_lock = effective_lock();
     }
     unlock(); wake_control(); return ok;
 }
@@ -322,7 +399,11 @@ device_result_t device_runtime_pump(const char *id, bool enabled, uint32_t secon
     if (!storage_ok || record.binding.revoked || !record.binding.device_id[0]) result=DEVICE_STORAGE;
     else if (!enabled) {
         soil_control_manual(&soil,false,0,device_now_ms()); apply_output(); result=DEVICE_OK;
+    } else if (effective_lock() != 0) {
+        uint32_t lock_mask = effective_lock();
+        result = (lock_mask & SOIL_LOCK_STORAGE) ? DEVICE_STORAGE : DEVICE_SAFETY;
     } else {
+        soil.start_lock = 0;
         soil_control_t candidate = soil;
         if (!(interactive ? soil_control_interactive(&candidate,true,seconds,device_now_ms()) :
                             soil_control_manual(&candidate,true,seconds,device_now_ms()))) result=DEVICE_SAFETY;
@@ -334,7 +415,9 @@ device_result_t device_runtime_pump(const char *id, bool enabled, uint32_t secon
                 *n=record; strcpy(n->starts[n->next_start++ % DEVICE_RECENT],id);
                 if (!persist(n,NULL)) result=DEVICE_STORAGE;
                 else {
-                    soil=candidate; soil.started_ms=device_now_ms(); apply_output();
+                    soil=candidate; soil.started_ms=device_now_ms();
+                    soil.deadline_ms=soil.started_ms+soil.duration_ms;
+                    apply_output();
                     result=pump_is_running()?DEVICE_OK:DEVICE_SAFETY;
                 }
                 memset(n,0,sizeof *n); free(n);

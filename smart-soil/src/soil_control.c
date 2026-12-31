@@ -73,6 +73,24 @@ void soil_control_stop(soil_control_t *s, uint32_t now)
     s->requested = false;
     s->manual = false;
     s->duration_ms = 0;
+    s->deadline_ms = 0;
+    s->generation++;
+}
+
+uint32_t soil_control_deadline_ms(const soil_control_t *s) { return s->deadline_ms; }
+uint32_t soil_control_generation(const soil_control_t *s) { return s->generation; }
+uint32_t soil_control_start_lock(const soil_control_t *s) { return s->start_lock; }
+
+void soil_control_lock(soil_control_t *s, uint32_t reasons, uint32_t now)
+{
+    s->start_lock |= reasons;
+    soil_control_stop(s, now);
+    s->stopped_ms = now; /* Prevent immediate automatic restart after unlock. */
+}
+
+void soil_control_unlock(soil_control_t *s, uint32_t reasons)
+{
+    s->start_lock &= ~reasons;
 }
 
 bool soil_control_configure(soil_control_t *s, const soil_config_t *c, uint32_t now)
@@ -95,14 +113,24 @@ uint32_t soil_control_cooldown_remaining(const soil_control_t *s, uint32_t now)
 
 static bool can_start(const soil_control_t *s, uint32_t now)
 {
-    return PUMP_ENABLED && s->healthy && !s->running &&
+    return PUMP_ENABLED && s->start_lock == 0 && s->healthy && !s->running &&
         soil_control_cooldown_remaining(s, now) == 0;
+}
+
+static bool deadline_reached(const soil_control_t *s, uint32_t now)
+{
+    return (int32_t)(now - s->deadline_ms) >= 0;
 }
 
 static void start(soil_control_t *s, uint32_t seconds, bool manual, uint32_t now)
 {
+    uint32_t limit = s->config.max_seconds;
+    if (limit > SOIL_PUMP_HARD_LIMIT_MS / 1000U) limit = SOIL_PUMP_HARD_LIMIT_MS / 1000U;
+    if (seconds < 1U || seconds > limit) return;
     s->started_ms = now;
     s->duration_ms = seconds * 1000U;
+    s->deadline_ms = now + s->duration_ms;
+    s->generation++;
     s->manual = manual;
     s->running = true;
 }
@@ -114,10 +142,10 @@ static bool command_pump(soil_control_t *s, bool enabled, uint32_t seconds, uint
         s->stopped_ms = now; /* Prevent immediate automatic restart. */
         return true;
     }
-    if (!PUMP_ENABLED || !s->healthy || s->running ||
+    if (!PUMP_ENABLED || s->start_lock != 0 || !s->healthy || s->running ||
         (!interactive && !can_start(s, now)) || seconds < 1 || seconds > s->config.max_seconds) return false;
     start(s, seconds, true, now);
-    return true;
+    return s->running;
 }
 
 bool soil_control_manual(soil_control_t *s, bool enabled, uint32_t seconds, uint32_t now)
@@ -132,13 +160,12 @@ void soil_control_set_clock(soil_control_t *s, bool valid, uint16_t minute, uint
 {
     s->clock_valid=valid && minute<1440;
     if (s->clock_valid) s->local_minute=minute;
-    if (s->running && !s->manual && !automatic_allowed(s)) soil_control_stop(s,now);
+    if (s->running && (s->start_lock != 0 || (!s->manual && !automatic_allowed(s)))) soil_control_stop(s,now);
 }
 void soil_control_tick(soil_control_t *s, uint32_t now)
 {
-    if (s->running && (!s->healthy || (!s->manual && !automatic_allowed(s)) ||
-        elapsed(now, s->started_ms) >= s->duration_ms ||
-        elapsed(now, s->started_ms) >= 30000U)) soil_control_stop(s, now);
+    if (s->running && (s->start_lock != 0 || !s->healthy || (!s->manual && !automatic_allowed(s)) ||
+        deadline_reached(s, now))) soil_control_stop(s, now);
 }
 
 void soil_control_sample(soil_control_t *s, bool healthy, uint16_t raw, uint32_t now)

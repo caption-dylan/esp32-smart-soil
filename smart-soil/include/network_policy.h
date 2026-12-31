@@ -35,11 +35,28 @@ static inline uint32_t network_report_interval_ms(uint32_t configured_seconds,
     return ms < floor ? floor : ms;
 }
 
-/* An open cloud socket already blocks up to 200 ms in device_ws_read();
- * avoid stacking an extra 100 ms idle tick on top of it. */
-static inline uint32_t network_loop_delay_ms(bool cloud_open, bool waiting_backoff)
+/* A read returning with no data faster than this is a fast no-progress return,
+ * not a normal 200 ms TLS read timeout. */
+#define NETWORK_FAST_RETURN_MS           20U
+#define NETWORK_NO_PROGRESS_BACKOFF_MAX_MS 160U
+
+/* Only consecutive fast no-progress returns get bounded backoff (10..160 ms);
+ * normal message traffic and blocking reads never pay an added fixed delay. */
+static inline uint32_t network_no_progress_backoff_ms(uint32_t consecutive_fast_returns)
 {
-    return cloud_open ? 0U : (waiting_backoff ? 200U : 100U);
+    if (consecutive_fast_returns < 2U) return 0U;
+    uint32_t shift = consecutive_fast_returns - 2U;
+    if (shift > 4U) shift = 4U;
+    uint32_t ms = 10U << shift;
+    return ms > NETWORK_NO_PROGRESS_BACKOFF_MAX_MS ? NETWORK_NO_PROGRESS_BACKOFF_MAX_MS : ms;
+}
+
+static inline uint32_t network_loop_delay_ms(bool cloud_open, bool waiting_backoff,
+                                             uint32_t consecutive_fast_returns)
+{
+    uint32_t base = cloud_open ? 0U : (waiting_backoff ? 200U : 100U);
+    uint32_t backoff = cloud_open ? network_no_progress_backoff_ms(consecutive_fast_returns) : 0U;
+    return base > backoff ? base : backoff;
 }
 
 #endif

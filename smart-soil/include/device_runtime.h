@@ -41,8 +41,22 @@ bool device_runtime_command_status(const char *id, device_result_t *out);
 void device_runtime_stop(void);
 
 /* Control task notification registration; NULL disables wakeups safely. */
+#define DEVICE_NOTIFY_WAKE     1U
+#define DEVICE_NOTIFY_DEADLINE 2U
+#define DEVICE_NOTIFY_BUTTON   4U
 void device_runtime_control_attach(TaskHandle_t task);
 TaskHandle_t device_runtime_control_task(void);
 void device_runtime_notify_control(void);
 uint32_t device_runtime_last_wake_ms(void);
+
+/* Unified start prohibition: stop + lock in one protected state transition.
+ * Stop commands remain allowed while locked; unlocking never replays starts. */
+void device_runtime_lock(uint32_t reasons);
+void device_runtime_unlock(uint32_t reasons);
+uint32_t device_runtime_start_lock(void);
+
+/* Called by the control task after the hardware deadline notification. */
+void device_runtime_deadline_trip(void);
+uint32_t device_runtime_max_stop_overrun_ms(void);
+uint32_t device_runtime_hardware_trips(void);
 #endif

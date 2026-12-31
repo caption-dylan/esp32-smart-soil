@@ -18,6 +18,50 @@ static inline uint32_t control_next_due(uint32_t now, uint32_t last, uint32_t in
     return passed >= interval ? 0U : interval - passed;
 }
 
+/* Task-context GPIO0 debounce: raw edges notify via ISR, state commits only
+ * after the level stays stable for the window. 30 ms < 50 ms active tick. */
+#define BUTTON_DEBOUNCE_MS 30U
+#define BUTTON_HOLD_MS     5000U
+
+typedef struct {
+    bool pressed;         /* Debounced down state. */
+    bool armed;           /* Debounced 5 s long press armed. */
+    uint32_t changed_ms;  /* First raw sample differing from debounced state. */
+    uint32_t pressed_at;  /* Commit time of the debounced press. */
+} button_state_t;
+
+typedef enum {
+    BUTTON_EVENT_NONE = 0,
+    BUTTON_EVENT_ARMED,
+    BUTTON_EVENT_RELEASE_ARMED
+} button_event_t;
+
+static inline void button_state_init(button_state_t *b, uint32_t now)
+{
+    b->pressed = false;
+    b->armed = false;
+    b->changed_ms = now;
+    b->pressed_at = now;
+}
+
+static inline button_event_t button_update(button_state_t *b, bool raw_down, uint32_t now)
+{
+    if (raw_down != b->pressed) {
+        if ((uint32_t)(now - b->changed_ms) < BUTTON_DEBOUNCE_MS) return BUTTON_EVENT_NONE;
+        b->pressed = raw_down;
+        b->changed_ms = now;
+        if (raw_down) b->pressed_at = now;
+        else if (b->armed) { b->armed = false; return BUTTON_EVENT_RELEASE_ARMED; }
+        return BUTTON_EVENT_NONE;
+    }
+    b->changed_ms = now;
+    if (b->pressed && !b->armed && (uint32_t)(now - b->pressed_at) >= BUTTON_HOLD_MS) {
+        b->armed = true;
+        return BUTTON_EVENT_ARMED;
+    }
+    return BUTTON_EVENT_NONE;
+}
+
 /* Maximum blocking wait for the control task between two iterations. */
 static inline uint32_t control_wait_ms(uint32_t now, uint32_t last_sample, uint32_t sample_interval,
                                        uint32_t last_log, uint32_t log_interval,

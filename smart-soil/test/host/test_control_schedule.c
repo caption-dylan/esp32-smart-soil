@@ -56,6 +56,34 @@ int main(void)
     assert(normal == 1200U);
     assert(smart * 4U <= normal);    /* >= 75% reduction */
     assert(super_mode * 10U <= normal); /* >= 90% reduction */
+
+    /* GPIO0 debounce: short glitches never arm reset; 5 s stable hold arms
+     * on release; bounce during hold does not cancel the armed state. */
+    button_state_t b;
+    button_state_init(&b, 1000U);
+    assert(button_update(&b, true, 1010U) == BUTTON_EVENT_NONE);
+    assert(!b.pressed);
+    assert(button_update(&b, false, 1020U) == BUTTON_EVENT_NONE); /* 10 ms glitch */
+    assert(!b.pressed);
+    assert(button_update(&b, true, 2000U) == BUTTON_EVENT_NONE);
+    assert(button_update(&b, true, 2030U) == BUTTON_EVENT_NONE);
+    assert(b.pressed && !b.armed);
+    assert(button_update(&b, false, 2040U) == BUTTON_EVENT_NONE); /* short press */
+    assert(button_update(&b, false, 2070U) == BUTTON_EVENT_NONE);
+    assert(!b.pressed && !b.armed);
+    button_state_init(&b, 10000U);
+    for (uint32_t t = 10010U; t < 15030U; t += 10U)
+        assert(button_update(&b, true, t) == BUTTON_EVENT_NONE);
+    assert(b.pressed && !b.armed);
+    assert(button_update(&b, true, 15030U) == BUTTON_EVENT_ARMED);
+    assert(b.armed);
+    assert(button_update(&b, false, 15040U) == BUTTON_EVENT_NONE); /* bounce */
+    assert(button_update(&b, true, 15050U) == BUTTON_EVENT_NONE);
+    assert(button_update(&b, true, 15080U) == BUTTON_EVENT_NONE);
+    assert(b.armed);
+    assert(button_update(&b, false, 15090U) == BUTTON_EVENT_NONE);
+    assert(button_update(&b, false, 15120U) == BUTTON_EVENT_RELEASE_ARMED);
+    assert(!b.pressed && !b.armed);
     puts("control schedule tests passed");
     return 0;
 }

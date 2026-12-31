@@ -115,6 +115,62 @@ int main(void)
     assert(soil_control_interactive(&s,true,1,191000));
     soil_control_sample(&s,true,690,191200);assert(s.running && s.manual);
     soil_control_tick(&s,192000);assert(!s.running);
+
+    /* Unified deadline: identical cutoff for manual, interactive and auto starts,
+     * honoring max_seconds and the 30 s hard limit with wrap-safe arithmetic. */
+    soil_control_init(&s,0);
+    soil_control_sample(&s,true,712,60000);
+    assert(soil_control_manual(&s,true,10,60000));
+    uint32_t gen=s.generation,deadline=soil_control_deadline_ms(&s);
+    assert(deadline==70000U);
+    soil_control_tick(&s,69999);assert(s.running);
+    soil_control_tick(&s,70000);assert(!s.running && soil_control_deadline_ms(&s)==0);
+    assert(s.generation>gen);
+    assert(soil_control_interactive(&s,true,10,130000));
+    assert(soil_control_deadline_ms(&s)==140000U);
+    soil_control_tick(&s,140000);assert(!s.running);
+    /* Maximum allowed duration is 30 s and cannot exceed the hard limit. */
+    soil_config_t cap=s.config;cap.version++;cap.max_seconds=30;
+    assert(soil_control_configure(&s,&cap,200000));
+    soil_control_sample(&s,true,712,260000);
+    assert(soil_control_manual(&s,true,30,260000));
+    assert(soil_control_deadline_ms(&s)==290000U);
+    soil_control_tick(&s,289999);assert(s.running);
+    soil_control_tick(&s,290000);assert(!s.running);
+    /* Wrap-safe deadline check. */
+    soil_control_init(&s,UINT32_MAX-100000);
+    soil_control_sample(&s,true,712,UINT32_MAX-500);
+    assert(soil_control_manual(&s,true,1,UINT32_MAX-500));
+    assert(soil_control_deadline_ms(&s)==499U);
+    soil_control_tick(&s,498);assert(s.running);
+    soil_control_tick(&s,500);assert(!s.running);
+
+    /* Unified start lock: every start path blocked, stop always allowed,
+     * unlock never replays a start or resets cooldown. */
+    soil_control_init(&s,0);
+    soil_control_sample(&s,true,712,60000);
+    soil_control_set_clock(&s,true,8*60,60000);
+    soil_control_lock(&s,SOIL_LOCK_RESET,60000);
+    assert(soil_control_start_lock(&s)==SOIL_LOCK_RESET);
+    assert(!soil_control_manual(&s,true,1,60000));
+    assert(!soil_control_interactive(&s,true,1,60000));
+    soil_config_t locked_cfg=s.config;locked_cfg.version++;locked_cfg.auto_mode=true;
+    assert(soil_control_configure(&s,&locked_cfg,60000));
+    assert(soil_control_start_lock(&s)==SOIL_LOCK_RESET);
+    soil_control_sample(&s,true,712,130000);
+    assert(!s.running);
+    soil_control_unlock(&s,SOIL_LOCK_RESET);
+    assert(soil_control_start_lock(&s)==0);
+    assert(soil_control_interactive(&s,true,1,130000));
+    soil_control_lock(&s,SOIL_LOCK_OTA|SOIL_LOCK_REBOOT,130500);
+    assert(!s.running);
+    assert(soil_control_start_lock(&s)==(SOIL_LOCK_OTA|SOIL_LOCK_REBOOT));
+    assert(soil_control_interactive(&s,false,0,131000)); /* stop stays allowed */
+    soil_control_unlock(&s,SOIL_LOCK_OTA);
+    assert(!soil_control_manual(&s,true,1,131000)); /* REBOOT still locked */
+    soil_control_unlock(&s,SOIL_LOCK_REBOOT);
+    assert(soil_control_start_lock(&s)==0);
+    assert(!soil_control_manual(&s,true,1,131000)); /* cooldown after forced stop */
     puts("soil safety tests passed");
     return 0;
 }

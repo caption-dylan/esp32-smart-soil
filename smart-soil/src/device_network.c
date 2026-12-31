@@ -37,17 +37,38 @@ static bool cloud_open,listener_open,network_busy;
 static bool last_running,last_healthy,last_cooling;
 static uint32_t last_config;
 
+#define NETWORK_DIAG_INTERVAL_MS 30000U
+typedef struct {
+    uint32_t window_start, cycles, messages, fast_returns, backoffs;
+    uint32_t reconnects, read_total_ms, read_max_ms, ps_failures, errors;
+} network_diag_t;
+static network_diag_t net_diag;
+
 static void delay_ms(unsigned ms){TickType_t t=pdMS_TO_TICKS(ms);vTaskDelay(t?t:1);}
 static bool elapsed(uint32_t start,uint32_t ms){return (uint32_t)(device_now_ms()-start)>=ms;}
 static unsigned jitter(unsigned upper){unsigned char b[2];return device_random(b,sizeof b)?(((unsigned)b[0]<<8)|b[1])%upper:0;}
+static void network_diag_print(uint32_t now)
+{
+    uint32_t window=now-net_diag.window_start;
+    uint32_t reads=net_diag.cycles?net_diag.read_total_ms/net_diag.cycles:0U;
+    printf("NETWORK DIAG: window_ms=%u cycles=%u messages=%u fast_idle=%u backoffs=%u "
+           "reconnects=%u read_avg_ms=%u read_max_ms=%u ps_failures=%u errors=%u\r\n",
+           (unsigned)window,(unsigned)net_diag.cycles,(unsigned)net_diag.messages,
+           (unsigned)net_diag.fast_returns,(unsigned)net_diag.backoffs,
+           (unsigned)net_diag.reconnects,(unsigned)reads,(unsigned)net_diag.read_max_ms,
+           (unsigned)net_diag.ps_failures,(unsigned)net_diag.errors);
+    memset(&net_diag,0,sizeof net_diag);net_diag.window_start=now;
+}
 /* Only the network task changes power save; never restart Wi-Fi to switch. */
-static void wifi_power_save(bool enabled)
+static bool wifi_power_save(bool enabled)
 {
     wifi_ps_type_t desired=enabled?WIFI_PS_MIN_MODEM:WIFI_PS_NONE;
     wifi_ps_type_t current;
-    if(esp_wifi_get_ps(&current)==ESP_OK&&current==desired)return;
+    if(esp_wifi_get_ps(&current)==ESP_OK&&current==desired)return true;
     esp_err_t rc=esp_wifi_set_ps(desired);
-    printf("WiFi power save %s: %s\r\n",enabled?"MODEM":"NONE",esp_err_to_name(rc));
+    if(rc!=ESP_OK){net_diag.ps_failures++;printf("WiFi power save %s failed: %s\r\n",enabled?"MODEM":"NONE",esp_err_to_name(rc));}
+    else printf("WiFi power save %s: %s\r\n",enabled?"MODEM":"NONE",esp_err_to_name(rc));
+    return rc==ESP_OK;
 }
 static void cloud_close(void)
 {
@@ -136,7 +157,7 @@ static bool register_cloud(const device_binding_t *b)
 }
 static void retry_cloud(bool increase)
 {
-    cloud_close();
+    cloud_close();net_diag.reconnects++;
     if(increase){cloud_wait=cloud_wait<1000?1000:cloud_wait>=15000?30000:cloud_wait*2;}
     else cloud_wait=1000;
     cloud_wait+=jitter(250);
@@ -168,16 +189,29 @@ static bool open_cloud(const device_binding_t *b)
     network_busy=false;
     return true;
 }
-static bool cloud_step(const device_binding_t *b,char *rx,bool *ota_install)
+/* read_ms and fast_idle classify the read without penalizing normal traffic. */
+static bool cloud_step(const device_binding_t *b,char *rx,bool *ota_install,
+                       uint32_t *read_ms,bool *fast_idle)
 {
-    int n=device_ws_read(cloud,rx,HTTP_LIMIT+1);bool reboot=false;*ota_install=false;
-    if(n<0){printf("Cloud WSS read failed: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());return false;}
-    if(n>0&&!device_cloud_message(cloud,b->device_id,rx,&reboot,ota_install)){printf("Cloud WSS message rejected\r\n");return false;}
-    if(reboot){device_runtime_stop();delay_ms(100);esp_restart();return false;}
+    uint32_t read_start=device_now_ms();
+    int n=device_ws_read(cloud,rx,HTTP_LIMIT+1);
+    *read_ms=(uint32_t)(device_now_ms()-read_start);
+    *fast_idle=false;bool reboot=false,sent=false;*ota_install=false;
+    if(n<0){net_diag.errors++;printf("Cloud WSS read failed: free_heap=%u\r\n",(unsigned)esp_get_free_heap_size());return false;}
+    if(n>0){
+        net_diag.messages++;
+        if(!device_cloud_message(cloud,b->device_id,rx,&reboot,ota_install)){
+            net_diag.errors++;printf("Cloud WSS message rejected\r\n");return false;
+        }
+    }
+    if(reboot){device_runtime_lock(SOIL_LOCK_REBOOT);delay_ms(100);esp_restart();return false;}
     if(*ota_install)return true;
-    if(!device_clock_fresh()&&elapsed(heartbeat_at,12000U)){printf("Cloud heartbeat acknowledgement expired\r\n");return false;}
+    if(!device_clock_fresh()&&elapsed(heartbeat_at,12000U)){
+        net_diag.errors++;printf("Cloud heartbeat acknowledgement expired\r\n");return false;
+    }
     if(elapsed(heartbeat_at,15000U)){
-        heartbeat_at=device_now_ms();if(!device_send_message(cloud,"HEARTBEAT",b->device_id,cJSON_CreateObject()))return false;
+        heartbeat_at=device_now_ms();sent=true;
+        if(!device_send_message(cloud,"HEARTBEAT",b->device_id,cJSON_CreateObject())){net_diag.errors++;return false;}
     }
     soil_control_t s;device_runtime_snapshot(&s);
     bool cooling=soil_control_cooldown_remaining(&s,device_now_ms())>0;
@@ -185,8 +219,10 @@ static bool cloud_step(const device_binding_t *b,char *rx,bool *ota_install)
         (network_power_mode_t)device_runtime_power_mode(),s.running,s.healthy);
     if(s.running!=last_running||s.healthy!=last_healthy||cooling!=last_cooling||s.config.version!=last_config||elapsed(report_at,report_ms)){
         last_running=s.running;last_healthy=s.healthy;last_cooling=cooling;last_config=s.config.version;report_at=device_now_ms();
-        if(!device_send_state(cloud,b->device_id))return false;
+        sent=true;
+        if(!device_send_state(cloud,b->device_id)){net_diag.errors++;return false;}
     }
+    *fast_idle=n==0&&!sent&&*read_ms<NETWORK_FAST_RETURN_MS;
     return true;
 }
 static bool serve_local(device_binding_t *binding,bool *reconfigure)
@@ -249,7 +285,11 @@ static void network_task(void *arg)
     uint32_t mdns_attempt=device_now_ms()-5000U;
     uint32_t ota_check_at=device_now_ms()-6U*60U*60U*1000U;
     uint32_t last_network_diag=0;
+    uint32_t fast_returns=0;
+    net_diag.window_start=device_now_ms();
     for(;;){
+        net_diag.cycles++;
+        if(elapsed(net_diag.window_start,NETWORK_DIAG_INTERVAL_MS))network_diag_print(device_now_ms());
         if(!device_runtime_binding(b)||b->revoked){
             cloud_close();listener_close();device_mdns_stop();device_wifi_stop();delay_ms(1000);continue;
         }
@@ -296,7 +336,7 @@ static void network_task(void *arg)
             last_register=device_now_ms();
             if(register_cloud(b)){
                 listener_close();device_local_reset_session();
-                if(!device_wifi_start_station()){device_wifi_stop();printf("STA mode transition failed; rebooting safely\r\n");device_runtime_stop();esp_restart();}
+                if(!device_wifi_start_station()){device_wifi_stop();printf("STA mode transition failed; rebooting safely\r\n");device_runtime_lock(SOIL_LOCK_REBOOT);esp_restart();}
                 ap_mode=false;
                 cloud_retry=device_now_ms()-1000U;
                 printf("Device registration complete\r\n");
@@ -309,7 +349,9 @@ static void network_task(void *arg)
                 ota_check_at=device_now_ms();
                 if(cloud_open)retry_cloud(false); /* Only one TLS connection fits safely in ESP8266 RAM. */
                 network_busy=true;wifi_power_save(false);
+                device_runtime_lock(SOIL_LOCK_OTA);
                 (void)device_ota_check();
+                device_runtime_unlock(SOIL_LOCK_OTA);
                 network_busy=false;
             }
             if(!cloud_open&&elapsed(cloud_retry,cloud_wait)){
@@ -318,26 +360,38 @@ static void network_task(void *arg)
                 open_cloud(b);
             }
             if(cloud_open){
-                bool ota_install=false;
-                if(!cloud_step(b,cloud_rx,&ota_install))retry_cloud(true);
-                else if(ota_install){
-                    device_runtime_stop();
+                bool ota_install=false,fast_idle=false;uint32_t read_ms=0;
+                if(!cloud_step(b,cloud_rx,&ota_install,&read_ms,&fast_idle)){
+                    fast_returns=0;retry_cloud(true);
+                }else if(ota_install){
+                    fast_returns=0;
+                    device_runtime_lock(SOIL_LOCK_OTA);
                     retry_cloud(false);
                     network_busy=true;wifi_power_save(false);
                     (void)device_ota_install();
                     network_busy=false;
+                    /* On failure, unlock so normal operation resumes; on success esp_restart() never returns. */
+                    device_runtime_unlock(SOIL_LOCK_OTA);
+                }else{
+                    net_diag.read_total_ms+=read_ms;
+                    if(read_ms>net_diag.read_max_ms)net_diag.read_max_ms=read_ms;
+                    if(fast_idle){
+                        fast_returns++;net_diag.fast_returns++;
+                        if(network_no_progress_backoff_ms(fast_returns)>0)net_diag.backoffs++;
+                    }else fast_returns=0;
                 }
             }
         }
+        if(!cloud_open||!bound||!online)fast_returns=0;
         /* Single power-save policy: always restored after provisioning, TLS
          * handshake, local HTTPS or OTA completes, and during active watering. */
         soil_control_t power_state;device_runtime_snapshot(&power_state);
         bool clock_fresh=device_clock_fresh();
         bool busy=ap_mode||network_busy||!online||power_state.running||!clock_fresh;
-        wifi_power_save(network_modem_sleep_allowed((network_power_mode_t)device_runtime_power_mode(),
+        (void)wifi_power_save(network_modem_sleep_allowed((network_power_mode_t)device_runtime_power_mode(),
                                                     clock_fresh,power_state.running,busy));
         bool waiting_backoff=!cloud_open&&bound&&online&&!elapsed(cloud_retry,cloud_wait);
-        delay_ms(network_loop_delay_ms(cloud_open,waiting_backoff));
+        delay_ms(network_loop_delay_ms(cloud_open,waiting_backoff,fast_returns));
     }
 }
 bool device_network_start(void)

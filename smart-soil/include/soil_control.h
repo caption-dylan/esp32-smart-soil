@@ -25,18 +25,38 @@ typedef struct {
     bool auto_mode, calibrated;
 } soil_config_t;
 
+/* Unified pump stop deadline: configured max_seconds, capped by this hard limit. */
+#define SOIL_PUMP_HARD_LIMIT_MS 30000U
+
+/* Single start-prohibition bitmask shared by all start paths. */
+#define SOIL_LOCK_NONE    0U
+#define SOIL_LOCK_STORAGE 1U
+#define SOIL_LOCK_RESET   2U
+#define SOIL_LOCK_OTA     4U
+#define SOIL_LOCK_REBOOT  8U
+#define SOIL_LOCK_GUARD   16U
+
 typedef struct {
     soil_config_t config;
     soil_schedule_t schedule;
     bool schedule_valid, clock_valid;
     uint16_t local_minute;
     uint32_t started_ms, stopped_ms, duration_ms;
+    uint32_t deadline_ms;   /* Absolute stop deadline; zero while idle. */
+    uint32_t generation;    /* Invalidates stale start/stop callbacks. */
+    uint32_t start_lock;    /* Non-zero blocks every pump start. */
     uint16_t raw;
     double moisture;
     bool healthy, requested, running, manual;
 } soil_control_t;
 
 void soil_control_init(soil_control_t *s, uint32_t now);
+uint32_t soil_control_deadline_ms(const soil_control_t *s);
+uint32_t soil_control_generation(const soil_control_t *s);
+uint32_t soil_control_start_lock(const soil_control_t *s);
+/* Atomically prohibit starts and stop the pump; stop commands stay allowed. */
+void soil_control_lock(soil_control_t *s, uint32_t reasons, uint32_t now);
+void soil_control_unlock(soil_control_t *s, uint32_t reasons);
 bool soil_config_valid(const soil_config_t *c);
 bool soil_control_configure(soil_control_t *s, const soil_config_t *c, uint32_t now);
 void soil_control_sample(soil_control_t *s, bool healthy, uint16_t raw, uint32_t now);
